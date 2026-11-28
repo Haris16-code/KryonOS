@@ -1,16 +1,29 @@
-finally we get some output we train the model you see in the 800 epoch folder we train this model on pokemon datasets this model able to generate the image it will output the pokemon characters we use 800 epochs for that and it will able to output the practical image even it not clear but we get some output we finished train this model on kaggle using 2xT4 GPU's and it take about 6Hours and 50 minutes to train.
-if you open the 800_epoch folder you find the kaggle notebook you get the .krai model as well 
+<h2>Our First Successful Image Generation Results</h2>
 
-but the best part is that we use the checkpoints so we will continue at 800 epochs to train more epoch steps to it as well
+<p>We finally have some results! We successfully trained the model using a Pokémon dataset, and the model is now capable of generating images of Pokémon characters.</p>
 
-now lets talk about is the AI Model we train is open source ?
-Yes, the model is absolutly open source for everyone 
+<p>We trained the model for <strong>800 epochs</strong>. Although the generated images are not yet perfectly clear, we have successfully achieved practical image generation results. This is an important milestone for the project.</p>
 
-under the GPLv3 
+<p>The training was completed on Kaggle using <strong>2× NVIDIA T4 GPUs</strong>, taking approximately <strong>6 hours and 50 minutes</strong>.</p>
 
-you can use it do what you want 😉
+<p>Inside the <code>800_epoch</code> folder, you will find:</p>
 
+<ul>
+  <li>The Kaggle training notebook.</li>
+  <li>The trained <code>.krai</code> model file.</li>
+  <li>The training checkpoints.</li>
+</ul>
 
-Specs model is specifically designed to run on the esp32-s3-n16r8 variant you need KryonOS 
+<h2>Continuing Training Beyond 800 Epochs</h2>
 
-but you can run that model on pc we will soon opensource the script that we use to run that AI Model on PC
+<p>One of the best parts of this training process is that we used checkpoints. This means we do not have to start training from scratch. We can resume training from the 800-epoch checkpoint and continue with additional training steps to improve the model's image generation capabilities.</p>
+
+<h2>Is This AI Model Open Source?</h2>
+
+<p><strong>Absolutely! The model is fully open source and available for everyone.</strong></p>
+
+<p>It is released under the <strong>Apache License 2.0</strong>. You are free to use, modify, and distribute it in accordance with the license.</p>
+
+<h2>Model Specifications and Compatibility</h2>
+
+<p>This AI model is specifically designed to run on the <strong>ESP32-S3-N16R8</strong> variant. To run it on supported hardware, you will need <a href="https://github.com/Haris16-code/KryonOS">KryonOS</a>.</p>
