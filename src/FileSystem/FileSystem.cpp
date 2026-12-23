@@ -454,6 +454,7 @@ bool FileSystem::copyFile(const char* srcPath, const char* dstPath) {
     }
 
     size_t n = 0;
+    size_t expectedSize = srcFile.size();
     bool writeError = false;
     while ((n = srcFile.read(buf, actualBufSize)) > 0) {
         size_t written = dstFile.write(buf, n);
@@ -476,7 +477,16 @@ bool FileSystem::copyFile(const char* srcPath, const char* dstPath) {
 
     dstFile.flush(); // Flush FAT sector cache to physical SD card
     dstFile.close();
-    return true;
+
+    // The last block is written by flush() and close(), which report no error: check what arrived
+    File check = dstFS->open(dstRel.c_str(), FILE_READ);
+    bool complete = check && check.size() == expectedSize;
+    if (check) check.close();
+    if (!complete) {
+        Serial.println("[FS] copyFile: Destination is incomplete! Rolling back.");
+        dstFS->remove(dstRel.c_str());
+    }
+    return complete;
 }
 
 int FileSystem::countFilesInDir(const char* dirPath) {
@@ -523,6 +533,7 @@ bool FileSystem::copyDirectory(const char* srcDir, const char* destDir, void (*p
         isTopLevel = false;
     }
     
+    bool allCopied = true; // Callers delete the source after a copy, so a failure must reach them
     File file = dir.openNextFile();
     while (file) {
         String fileName = file.name();
@@ -541,10 +552,10 @@ bool FileSystem::copyDirectory(const char* srcDir, const char* destDir, void (*p
         if (file.isDirectory()) {
             bool wasTopLevel = isTopLevel;
             isTopLevel = false;
-            copyDirectory(srcFilePath.c_str(), dstFilePath.c_str(), progressCb);
+            if (!copyDirectory(srcFilePath.c_str(), dstFilePath.c_str(), progressCb)) allCopied = false;
             isTopLevel = wasTopLevel;
         } else {
-            copyFile(srcFilePath.c_str(), dstFilePath.c_str());
+            if (!copyFile(srcFilePath.c_str(), dstFilePath.c_str())) allCopied = false;
             copiedFiles++;
             if (progressCb) progressCb(copiedFiles, totalFiles);
             yield();
@@ -553,7 +564,7 @@ bool FileSystem::copyDirectory(const char* srcDir, const char* destDir, void (*p
     }
     
     isTopLevel = true;
-    return true;
+    return allCopied;
 }
 
 String FileSystem::parseJsonValue(const String& json, const char* key) {

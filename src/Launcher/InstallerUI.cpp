@@ -301,6 +301,8 @@ void InstallerUI::draw() {
         
         isUpdatingApp = false;
         installSyntaxError = false;
+        installApiError = false;
+        installNoMetadata = false;
         
         if (FileSystem::exists(destFolder.c_str())) {
             String installedJsonPath = destFolder + "app.json";
@@ -524,6 +526,8 @@ void InstallerUI::drawActionDialog() {
                 tftInstance->setTextDatum(MC_DATUM);
             } else {
                 tftInstance->drawString("Failed!", sw / 2, boxY + 50, 4);
+                tftInstance->setTextColor(TFT_WHITE, TFT_DARKGREY);
+                tftInstance->drawString("Not all files were copied.", sw / 2, boxY + 85, 2);
             }
         }
         
@@ -745,6 +749,18 @@ void InstallerUI::performInstall(const String& srcFolder, const String& appName,
     
     String destBase = defaultSD ? "/sd/apps/" : "/local/apps/";
     String destFolder = destBase + appName + "/";
+
+    // The installer also lists the apps that are already installed. Installing one of those onto
+    // itself would delete the only copy before copying it, so there is nothing to do.
+    String source = srcFolder;
+    if (!source.endsWith("/")) source += "/";
+    bool sameFolder = defaultSD ? source.equalsIgnoreCase(destFolder) : (source == destFolder); // FAT ignores case
+    if (sameFolder) {
+        installResultOk = true;
+        installState = 2; // Show result
+        drawActionDialog();
+        return;
+    }
     
     if (overwrite) {
         // Delete existing app folder files first
@@ -765,6 +781,10 @@ void InstallerUI::performInstall(const String& srcFolder, const String& appName,
     
     // Copy entire folder with progress callback
     installResultOk = FileSystem::copyDirectory(srcFolder.c_str(), destFolder.c_str(), installProgressCallback);
+    if (!installResultOk && !FileSystem::exists((destFolder + "main.js").c_str())) {
+        // Without its app.json the unusable remainder is not listed as an app
+        FileSystem::deleteFile((destFolder + "app.json").c_str());
+    }
     
     // Cleanup AppStore temporary download
     if (srcFolder.indexOf("tmp_download") != -1) {

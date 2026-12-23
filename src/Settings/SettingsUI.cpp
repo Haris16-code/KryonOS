@@ -2010,6 +2010,7 @@ void SettingsUI::handleAppsTouch(uint16_t x, uint16_t y) {
                 tftInstance->drawString("Moving...", sw / 2, modalY + 70, 2);
                 
                 if (sel.isDir) {
+                    bool destExisted = FileSystem::exists(destPath.c_str());
                     if (FileSystem::copyDirectory(sel.path.c_str(), destPath.c_str())) {
                         FileEntry existingFiles[50];
                         int existingCount = FileSystem::listDirectory(sel.path.c_str(), existingFiles, 50);
@@ -2019,6 +2020,22 @@ void SettingsUI::handleAppsTouch(uint16_t x, uint16_t y) {
                             }
                         }
                         FileSystem::rmdir(sel.path.c_str());
+                    } else {
+                        // Keep the original, and drop the partial copy that would hide it in the launcher
+                        if (!destExisted) {
+                            FileEntry partialFiles[50];
+                            int partialCount = FileSystem::listDirectory(destPath.c_str(), partialFiles, 50);
+                            for (int i = 0; i < partialCount; i++) {
+                                if (!partialFiles[i].isDir) {
+                                    FileSystem::deleteFile(partialFiles[i].path.c_str());
+                                }
+                            }
+                            FileSystem::rmdir(destPath.c_str());
+                        }
+                        tftInstance->fillRoundRect(modalX + 10, modalY + 50, modalW - 20, 40, 5, TFT_RED);
+                        tftInstance->setTextColor(TFT_WHITE, TFT_RED);
+                        tftInstance->drawString("Move failed", sw / 2, modalY + 70, 2);
+                        delay(1500);
                     }
                 } else {
                     if (FileSystem::copyFile(sel.path.c_str(), destPath.c_str())) {
