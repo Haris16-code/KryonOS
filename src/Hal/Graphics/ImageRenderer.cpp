@@ -93,6 +93,22 @@ static int32_t pngSeekCallback(PNGFILE *pPNGFile, int32_t position) {
     return wrapper->file.seek(position) ? position : 0;
 }
 
+// pushImage() sends the bytes in memory order, but the display wants the high byte first.
+// The chip stores a uint16_t colour low byte first, so the bytes have to be swapped on the way.
+static void pushNativeLine(TFT_eSprite* sp, int x, int y, int w, uint16_t* pixels) {
+    if (sp) {
+        bool oldSwap = sp->getSwapBytes();
+        sp->setSwapBytes(true);
+        sp->pushImage(x, y, w, 1, pixels);
+        sp->setSwapBytes(oldSwap);
+    } else {
+        bool oldSwap = tft.getSwapBytes();
+        tft.setSwapBytes(true);
+        tft.pushImage(x, y, w, 1, pixels);
+        tft.setSwapBytes(oldSwap);
+    }
+}
+
 static int pngDrawCallback(PNGDRAW *pDraw) {
     int drawY = s_renderOriginY + pDraw->y;
     int startX = s_renderOriginX;
@@ -119,11 +135,7 @@ static int pngDrawCallback(PNGDRAW *pDraw) {
     bool hasAlpha = s_png->hasAlpha() || pDraw->iHasAlpha;
     if (!hasAlpha) {
         // Fully opaque scanline
-        if (sp) {
-            sp->pushImage(startX, drawY, lineW, 1, lineBuffer);
-        } else {
-            tft.pushImage(startX, drawY, lineW, 1, lineBuffer);
-        }
+        pushNativeLine(sp, startX, drawY, lineW, lineBuffer);
     } else if (pDraw->iPixelType == PNG_PIXEL_TRUECOLOR_ALPHA) {
         // Truecolor RGBA (8-bit alpha per pixel: layout is R, G, B, A, ...)
         uint8_t* pPix = pDraw->pPixels;
@@ -439,11 +451,7 @@ bool ImageRenderer::drawBMP(const char* path, int x, int y) {
             }
 
             int drawX = x + pixelsRead;
-            if (sp) {
-                sp->pushImage(drawX, drawY, pixelsToRead, 1, tftbuffer);
-            } else {
-                tft.pushImage(drawX, drawY, pixelsToRead, 1, tftbuffer);
-            }
+            pushNativeLine(sp, drawX, drawY, pixelsToRead, tftbuffer);
             pixelsRead += pixelsToRead;
         }
 
