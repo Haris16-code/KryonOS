@@ -163,8 +163,13 @@ void setup() {
         TouchDriver::setTouch(calData);
         currentState = STATE_LAUNCHER;
     } else {
+#if defined(BOARD_CAPACITIVE_TOUCH)
+        // The touch controller already reports screen coordinates: nothing to calibrate.
+        currentState = STATE_LAUNCHER;
+#else
         Serial.println("No valid calibration data. Entering touch calibrator.");
         currentState = STATE_CALIBRATOR;
+#endif
     }
     
     // Check for updates & send zero-auth telemetry ping on boot

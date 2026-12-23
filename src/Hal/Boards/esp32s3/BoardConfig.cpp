@@ -1,4 +1,4 @@
-#if !defined(TARGET_CARDPUTER) && !defined(TARGET_CYD) && !defined(TARGET_T_HMI) && !defined(TARGET_T_DECK)
+#if !defined(TARGET_CARDPUTER) && !defined(TARGET_CYD) && !defined(TARGET_T_HMI) && !defined(TARGET_T_DECK) && !defined(TARGET_ES3C28P)
 
 #include "../Board.h"
 #include "BoardConfig.h"

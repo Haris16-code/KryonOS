@@ -198,6 +198,14 @@ Flash KryonOS directly to your supported ESP32 device from your browser. No manu
       <td>ST7789 240x320 8-Bit Parallel</td>
       <td>XPT2046 Touch &amp; SD_MMC</td>
     </tr>
+    <tr>
+      <td><strong>LCDwiki ES3C28P</strong></td>
+      <td><em>Experimental</em></td>
+      <td>ESP32-S3</td>
+      <td>16MB Flash, 8MB Octal PSRAM</td>
+      <td>ILI9341 240x320 SPI</td>
+      <td>FT6336 Capacitive Touch</td>
+    </tr>
   </tbody>
 </table>
 
@@ -235,6 +243,7 @@ pio run -e lilygo-t-deck -t upload
 pio run -e esp32-s3-devkitc-1-n16r8 -t upload  # ESP32 S3 N16R8 DevKit
 pio run -e m5stack-cardputer -t upload   # M5Stack Cardputer
 pio run -e lilygo-t-hmi -t upload        # LilyGO T-HMI
+pio run -e lcdwiki-es3c28p -t upload     # LCDwiki ES3C28P (ESP32-S3 CYD)
 </pre>
 
 <hr>

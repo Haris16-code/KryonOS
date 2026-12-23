@@ -124,7 +124,7 @@ bool FileSystem::init() {
     // NOTE: key this off the *chip*, never off ARDUINO_USB_CDC_ON_BOOT. The Arduino core always
     // defines that macro -- as 0 when USB CDC is off (cores/esp32/HardwareSerial.h) -- so testing it
     // with a bare defined() compiles the ESP32-S3 pin map into classic-ESP32 builds.
-#if defined(CONFIG_IDF_TARGET_ESP32S3) && !defined(TARGET_T_DECK)
+#if defined(CONFIG_IDF_TARGET_ESP32S3) && !defined(TARGET_T_DECK) && !defined(BOARD_SD_IN_BOARD_LAYER)
     pinMode(42, OUTPUT);
     digitalWrite(42, HIGH);    // De-select SD card CS during startup
     pinMode(39, INPUT_PULLUP); // Enable internal pull-up on MISO/DO for reliable card response
@@ -179,7 +179,7 @@ bool FileSystem::init() {
     } else {
         Serial.println("SD Card: Mount failed (Verify 5V power, FAT32 format, & wiring: CS=42, MOSI=40, MISO=39, SCK=41)");
     }
-#elif defined(TARGET_CYD) || defined(TARGET_T_DECK)
+#elif defined(TARGET_CYD) || defined(TARGET_T_DECK) || defined(BOARD_SD_IN_BOARD_LAYER)
     // CYD has its own micro-SD slot on a dedicated VSPI bus. Delegate to the board layer so the pin
     // map lives in one place (cyd/BoardConfig.cpp). Do not fold this into the #else below: that one
     // is the esp32doit-devkit-v1 map, whose SCK/MOSI 14/13 and CS 15 are this board's TFT pins.
@@ -378,7 +378,7 @@ bool FileSystem::readCalData(uint16_t* calData) {
         // deltaX (calData[1]) and deltaY (calData[3]) must be reasonably large (typically 1500-3800)
         // If they are < 500 or > 4096, or if all are 0, the data is invalid/corrupt
         // Capacitive panels (T-Deck) report small raw ranges (~240x320), so allow smaller deltas.
-#if defined(TARGET_T_DECK)
+#if defined(TARGET_T_DECK) || defined(BOARD_CAPACITIVE_TOUCH)
         const uint16_t kMinDelta = 100;
 #else
         const uint16_t kMinDelta = 500;
@@ -797,7 +797,7 @@ String FileSystem::getFileMD5(const char* path) {
 }
 
 bool FileSystem::mountSD() {
-#if defined(CONFIG_IDF_TARGET_ESP32S3) && !defined(TARGET_T_DECK)
+#if defined(CONFIG_IDF_TARGET_ESP32S3) && !defined(TARGET_T_DECK) && !defined(BOARD_SD_IN_BOARD_LAYER)
     pinMode(42, OUTPUT);
     digitalWrite(42, HIGH);
     pinMode(39, INPUT_PULLUP);
@@ -818,7 +818,7 @@ bool FileSystem::mountSD() {
     sdMounted = (SD.begin(42, *sdSPI, 4000000, "/sd", 5, false) || 
                  SD.begin(42, *sdSPI, 1000000, "/sd", 5, false) || 
                  SD.begin(42, *sdSPI, 400000, "/sd", 5, false));
-#elif defined(TARGET_CYD) || defined(TARGET_T_DECK)
+#elif defined(TARGET_CYD) || defined(TARGET_T_DECK) || defined(BOARD_SD_IN_BOARD_LAYER)
     sdMounted = (initSD() != nullptr);
 #else
     if (!sdSPI) return false;

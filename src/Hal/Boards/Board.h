@@ -106,6 +106,10 @@ bool hasTrackball(void);
 bool hasSpeaker(void);
 bool hasGPS(void);
 const char* getBoardModelName(void);
+
+// Pins wired to the board's own parts, which the JavaScript PWM and I2C calls must not take.
+// Only for boards built with BOARD_RESERVES_PINS.
+bool isBoardPin(int pin);
 void setGpsHardwareConfirmed(bool present);
 
 // Trackball Interface

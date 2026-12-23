@@ -1,4 +1,5 @@
 #include "I2CEngine.h"
+#include "../Boards/Board.h"
 
 bool I2CEngine::s_initialized = false;
 int I2CEngine::s_sdaPin = -1;
@@ -51,6 +52,9 @@ static bool isReservedSystemPin(int pin) {
 #endif
 #ifdef TOUCH_IRQ
     if (pin == TOUCH_IRQ) return true;
+#endif
+#if defined(BOARD_RESERVES_PINS)
+    if (isBoardPin(pin)) return true;
 #endif
 
     return false;
