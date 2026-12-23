@@ -133,6 +133,8 @@ function showResults() {
     drawHeader("Benchmark Results");
     
     var total = scoreMath + score2D + score3D;
+    console.log("[KryonBench] FastMath " + scoreMath + ", 2D " + score2D + ", Kryon3D " + score3D +
+                ", total " + total + " (" + SW + "x" + SH + ")");
     
     System.setTextColor(C_CYAN, C_BLACK);
     System.drawString("FastMath FPU:", 10, 60, 2);
