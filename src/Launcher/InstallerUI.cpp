@@ -28,6 +28,7 @@ static bool installNoMetadata = false;
 String syntaxErrorMessage = "";
 static AppMetadata currentAppMeta;
 static bool isUpdatingApp = false;
+static String pendingFileDest = ""; // where "Overwrite" puts a single file; empty for an app folder
 
 static inline bool isDefaultInstallSD() {
     return FileSystem::exists("/local/system/config_install_sd.txt") || FileSystem::exists("/local/config_install_sd.txt");
@@ -743,6 +744,23 @@ void InstallerUI::drawInstallProgress(int current, int total) {
 // Install Logic
 // ============================================================
 
+// "Overwrite" for a single file. performInstall() is for app folders only.
+static void overwriteFile(const String& source, const String& destination) {
+    installState = 2; // Show result
+    installResultOk = true;
+    if (source.equalsIgnoreCase(destination)) return; // already there
+
+    if (source.endsWith(".js")) {
+        syntaxErrorMessage = HarixKernel::checkSyntax(FileSystem::readTextFile(source.c_str()).c_str());
+        if (syntaxErrorMessage.length() > 0) {
+            installResultOk = false;
+            installSyntaxError = true;
+            return;
+        }
+    }
+    installResultOk = FileSystem::copyFile(source.c_str(), destination.c_str());
+}
+
 void InstallerUI::performInstall(const String& srcFolder, const String& appName, bool overwrite) {
     bool defaultSD = isDefaultInstallSD();
     if (defaultSD && !FileSystem::exists("/sd/")) defaultSD = false;
@@ -881,7 +899,12 @@ void InstallerUI::handleTouch(uint16_t x, uint16_t y) {
                     installSyntaxError = false;
                     installApiError = false;
                     installNoMetadata = false;
-                    performInstall(currentAppMeta.folderPath, currentAppMeta.packageName, true);
+                    if (pendingFileDest.length() > 0) {
+                        overwriteFile(selectedFile, pendingFileDest);
+                        drawActionDialog();
+                    } else {
+                        performInstall(currentAppMeta.folderPath, currentAppMeta.packageName, true);
+                    }
                 } else if (x >= btnNoX && x <= btnNoX + btnW) { // No
                     installState = 0;
                     showActionDialog = false;
@@ -944,6 +967,7 @@ void InstallerUI::handleTouch(uint16_t x, uint16_t y) {
                         installNoMetadata = false;
                         performInstall(currentAppMeta.folderPath, currentAppMeta.packageName, true);
                     } else if (FileSystem::exists(destFolder.c_str())) {
+                        pendingFileDest = "";
                         installState = 1; // Ask overwrite
                         drawActionDialog();
                     } else {
@@ -991,6 +1015,7 @@ void InstallerUI::handleTouch(uint16_t x, uint16_t y) {
                         installNoMetadata = false;
                         performInstall(currentAppMeta.folderPath, currentAppMeta.packageName, true);
                     } else if (FileSystem::exists(destFolder.c_str())) {
+                        pendingFileDest = "";
                         installState = 1; // Ask overwrite
                         drawActionDialog();
                     } else {
@@ -1052,6 +1077,7 @@ void InstallerUI::handleTouch(uint16_t x, uint16_t y) {
                     String otherDest = defaultSD ? "/local/apps/" + filename : "/sd/apps/" + filename;
                     
                     if (FileSystem::exists(dest.c_str()) || FileSystem::exists(otherDest.c_str())) {
+                        pendingFileDest = dest;
                         installState = 1; // Overwrite prompt
                         drawActionDialog();
                     } else {
@@ -1091,6 +1117,7 @@ void InstallerUI::handleTouch(uint16_t x, uint16_t y) {
                     String otherDest = defaultSD ? "/local/apps/" + filename : "/sd/apps/" + filename;
                     
                     if (FileSystem::exists(dest.c_str()) || FileSystem::exists(otherDest.c_str())) {
+                        pendingFileDest = dest;
                         installState = 1; // Overwrite prompt
                         drawActionDialog();
                     } else {
