@@ -3,6 +3,7 @@
 #include "../../Runtime/JSBindings.h"
 #include <TJpg_Decoder.h>
 #include <PNGdec.h>
+#include <vector>
 
 extern TFT_eSPI tft;
 
@@ -102,10 +103,15 @@ static int pngDrawCallback(PNGDRAW *pDraw) {
 
     if (drawY < 0 || drawY >= targetH) return 1;
 
-    uint16_t lineBuffer[480];
-    int lineW = (pDraw->iWidth > 480) ? 480 : pDraw->iWidth;
-
     if (!s_png) return 0;
+
+    // PNGdec writes a whole line of the image, however narrow the screen is. Its ESP32-S3
+    // vector code writes groups of 8 pixels to 16-byte aligned addresses only.
+    int lineW = pDraw->iWidth;
+    static std::vector<uint16_t> s_lineBuffer;
+    size_t lineRoom = ((lineW + 7) & ~7) + 8;
+    if (s_lineBuffer.size() < lineRoom) s_lineBuffer.resize(lineRoom);
+    uint16_t* lineBuffer = (uint16_t*)(((uintptr_t)s_lineBuffer.data() + 15) & ~(uintptr_t)15);
 
     // Convert decoded line to RGB565 format
     s_png->getLineAsRGB565(pDraw, lineBuffer, PNG_RGB565_LITTLE_ENDIAN, 0xFFFFFFFF);
@@ -142,7 +148,10 @@ static int pngDrawCallback(PNGDRAW *pDraw) {
         }
     } else {
         // Palette / Grayscale alpha mask
-        uint8_t mask[64]; // max 512 pixels
+        static std::vector<uint8_t> s_mask; // one bit per pixel
+        size_t maskBytes = (lineW + 7) / 8;
+        if (s_mask.size() < maskBytes) s_mask.resize(maskBytes);
+        uint8_t* mask = s_mask.data();
         s_png->getAlphaMask(pDraw, mask, 1);
         for (int i = 0; i < lineW; i++) {
             int px = startX + i;
@@ -283,7 +292,19 @@ bool ImageRenderer::drawPNG(const char* path, int x, int y, bool enableAlpha) {
     s_png = new (pngMem) PNG();
 
     int rc = s_png->open(path, pngOpenCallback, pngCloseCallback, pngReadCallback, pngSeekCallback, pngDrawCallback);
-    if (rc != PNG_SUCCESS) {
+    // PNGdec also returns PNG_SUCCESS when the file cannot be opened
+    bool usable = (rc == PNG_SUCCESS && s_png->getWidth() > 0 && s_png->getHeight() > 0);
+    if (usable) {
+        // PNGdec keeps two lines, each with a filter byte and up to 15 bytes of alignment,
+        // but only checks that one line fits. A wider image would write past its buffer.
+        int bytesPerLine = s_png->getBufferSize() / s_png->getHeight();
+        if (2 * (bytesPerLine + 16) > PNG_MAX_BUFFERED_PIXELS) {
+            Serial.printf("[Image] PNG too wide for the decoder: %s\n", path);
+            s_png->close();
+            usable = false;
+        }
+    }
+    if (!usable) {
         s_png->~PNG();
         free(pngMem);
         s_png = nullptr;
