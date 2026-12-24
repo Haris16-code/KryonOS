@@ -9,6 +9,13 @@
 #include <vector>
 #include "IPCManager.h"
 #include "../Core/HarixKernel.h"
+#if defined(BOARD_SOUND_IN_BOARD_LAYER)
+#include <Wire.h>
+#include <driver/i2s.h>
+#include "../../Hal/Audio/AudioEngine.h"
+#include "../../Hal/Audio/ES8311.h"
+#include "../../Hal/Boards/Board.h"
+#endif
 
 extern TFT_eSPI tft;
 extern int currentState;
@@ -221,6 +228,76 @@ static void checkFile(const String &fullPath) {
 }
 
 // ============================================================
+// HEAR WHAT THE BOARD PLAYS
+// ============================================================
+// sound <ms> [tone <frequency> <ms> | <file>]: records for that long and plays it meanwhile. The codec sends back what
+// it gets for the speaker in the left slot, and what its microphone hears in the right one. The answer gives
+// the measured sample rate, and the samples follow, some in each line.
+static void sendSound(int ms, const String &what) {
+#if defined(BOARD_SOUND_IN_BOARD_LAYER)
+    if (!AudioEngine::init()) return answer("failed: the sound hardware does not start");
+    int frequency = 0, length = 0;
+    const bool tone = sscanf(what.c_str(), "tone %d %d", &frequency, &length) == 2;
+    auto play = [&]() { return tone ? AudioEngine::playTone(frequency, length, 30) : AudioEngine::play(what.c_str()); };
+    if (getSoundPins().in < 0) { // it can only be heard
+        if (what.length() > 0) play();
+        return answer("failed: no sound comes back on this board");
+    }
+    static const size_t FRAMES = 512; // as many as AudioEngine has in one DMA buffer
+    static int16_t piece[FRAMES * 2];
+    const size_t room = (size_t)ms * 48 + FRAMES;
+    int16_t *recorded = (int16_t *)allocate(room * 2 * sizeof(int16_t));
+    if (!recorded) return answer("failed: no memory");
+
+    ES8311 codec(Wire1);
+    codec.setLoopback(true);
+    size_t bytes = 0;
+    while (i2s_read(I2S_NUM_0, piece, sizeof(piece), &bytes, 0) == ESP_OK && bytes > 0) {} // from before
+    // The next one was partly filled before the switch: with the microphone, also in the left slot
+    for (int i = 0; i < 2; i++) i2s_read(I2S_NUM_0, piece, sizeof(piece), &bytes, pdMS_TO_TICKS(200));
+
+    const bool plays = what.length() == 0 || play();
+
+    // A read ends with the DMA buffer, so the time between two of them gives the real sample rate.
+    size_t frames = 0, halfway = 0;
+    uint32_t start = millis(), halfwayAt = 0, endedAt = 0;
+    while (plays && millis() - start < (uint32_t)ms && frames + FRAMES <= room) {
+        if (i2s_read(I2S_NUM_0, piece, sizeof(piece), &bytes, pdMS_TO_TICKS(200)) != ESP_OK || bytes < sizeof(piece)) break;
+        endedAt = micros();
+        memcpy(recorded + frames * 2, piece, bytes);
+        frames += FRAMES;
+        if (halfway == 0 && millis() - start >= (uint32_t)ms / 2) {
+            halfway = frames;
+            halfwayAt = endedAt;
+        }
+    }
+    codec.setLoopback(false);
+
+    if (halfway == 0 || frames <= halfway) {
+        free(recorded);
+        return answer(plays ? "failed: nothing arrives" : "failed: it is not played");
+    }
+    int rate = (int)((frames - halfway) * 1000000.0 / (endedAt - halfwayAt) + 0.5);
+    answer("sound " + String(rate) + " " + String(frames));
+    static const size_t IN_A_LINE = 128;
+    char text[IN_A_LINE * 6 + 40];
+    for (size_t i = 0; i < frames; i += IN_A_LINE) {
+        size_t written = 0;
+        int begin = snprintf(text, sizeof(text), "[TEST] samples %u ", (unsigned)i);
+        mbedtls_base64_encode((unsigned char *)text + begin, sizeof(text) - begin - 1, &written,
+                              (const uint8_t *)(recorded + i * 2), IN_A_LINE * 2 * sizeof(int16_t));
+        text[begin + written] = '\n';
+        text[begin + written + 1] = '\0';
+        sendLine(text);
+    }
+    free(recorded);
+    answer("ok");
+#else
+    answer("failed: no sound on this board");
+#endif
+}
+
+// ============================================================
 // COMMANDS
 // ============================================================
 static void command(String line) {
@@ -231,7 +308,7 @@ static void command(String line) {
     if (line.startsWith("#") && space > 0) {
         s_number = line.substring(0, space + 1);
         line = line.substring(space + 1);
-        if (s_number == s_answeredNumber && !line.startsWith("screen")) return answer(s_lastAnswer);
+        if (s_number == s_answeredNumber && !line.startsWith("screen") && !line.startsWith("sound")) return answer(s_lastAnswer);
     }
 
     space = line.indexOf(' ');
@@ -255,6 +332,9 @@ static void command(String line) {
     } else if (name == "screen") {
         if (numbers >= 4) sendScreen(a, b, c, d);
         else sendScreen(0, 0, tft.width(), tft.height());
+    } else if (name == "sound" && numbers >= 1) {
+        int space = arguments.indexOf(' ');
+        sendSound(constrain(a, 100, 5000), space < 0 ? "" : arguments.substring(space + 1));
     } else if (name == "run" && arguments.length() > 0) {
         s_appToRun = arguments;
         answer("ok");
@@ -273,7 +353,7 @@ static void command(String line) {
         ESP.restart();
     } else {
         answer("failed: info, tap <x> <y> [ms], press <text>, screen [<x> <y> <w> <h>], run <app folder>, "
-               "receive <path> <size>, check <path>, wifi, reboot");
+               "sound <ms> [tone <frequency> <ms> | <file>], receive <path> <size>, check <path>, wifi, reboot");
     }
 }
 

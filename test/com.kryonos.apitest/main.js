@@ -299,16 +299,12 @@
         return "Volume API OK (Cur: " + origVol + ")";
     });
 
-    addTest("AUDIO", "Speaker.tone() / stop()", function () {
-        if (typeof Speaker === "undefined" || typeof Speaker.tone !== "function") return { skip: true, msg: "Speaker tone missing" };
-        try {
-            Speaker.tone(1200, 20); // 20ms gentle chirp
-            if (typeof Speaker.stop === "function") {
-                Speaker.stop();
-            }
-        } catch (e) {
-            throw new Error("Tone error: " + e);
-        }
+    addTest("AUDIO", "Speaker.playTone() / stop()", function () {
+        if (!Device.hasSpeaker()) return { skip: true, msg: "No speaker" };
+        if (!Speaker.playTone(1200, 200)) throw new Error("The tone is refused");
+        if (!Speaker.isPlaying()) throw new Error("The tone does not play");
+        Speaker.stop();
+        if (Speaker.isPlaying()) throw new Error("stop() does not stop it");
         return "Audio chirp executed";
     });
 

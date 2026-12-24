@@ -13,14 +13,17 @@ Suites (all of them when none is named):
     images      com.kryonos.imagetest: every picture is compared pixel by pixel with the same pattern
     api         com.kryonos.apitest
     crypto      com.kryonos.cryptotest
+    sound       tones and files are played, and what reaches the codec is recorded and measured
     benchmark   com.kryonos.benchmark, only reports the scores
 
 The exit code is 0 when everything passed. Needs pyserial.
 """
 
 import argparse
+import array
 import base64
 import json
+import math
 import os
 import re
 import struct
@@ -45,7 +48,9 @@ class Board:
     def __init__(self, port, baud, log):
         self.serial = serial.Serial()
         self.serial.port, self.serial.baudrate, self.serial.timeout = port, baud, 0.05
-        self.serial.dtr = self.serial.rts = False  # or opening the port would hold the chip in reset
+        # Both on, as the system leaves them. RTS alone resets the chip, and switching them off one after
+        # the other does that for a moment, each time the port is opened.
+        self.serial.dtr = self.serial.rts = True
         self.serial.open()
         self.log = log
         self.rest = b""
@@ -83,6 +88,8 @@ class Board:
         """Sends a command with a number and returns what its answer looks like. Sent again under the same
         number, the board does not do it a second time but repeats the answer that was lost."""
         self.number += not again
+        if self.log:
+            self.log.write(time.strftime("%H:%M:%S ") + f"> #{self.number} {command}\n")
         try:
             self.serial.write(f"#{self.number} {command}\n".encode())
         except serial.SerialException:
@@ -98,9 +105,10 @@ class Board:
         raise BoardError(f'no answer to "{command}"')
 
     def restart(self):
-        self.serial.rts = True
+        """Resets the chip and waits until the system answers."""
+        self.serial.dtr = False
         time.sleep(0.15)
-        self.serial.rts = False
+        self.serial.dtr = True
         self.wait_for(r"KryonOS Booting", 5)
         end = time.time() + START
         while time.time() < end:
@@ -136,6 +144,35 @@ class Board:
                     row += [runs[i + 1] << 8 | runs[i + 2]] * runs[i]
                 rows[int(match[1])] = row
 
+    def sound(self, ms, what=""):
+        """Records for that long and plays "tone <frequency> <ms>" or a file meanwhile. Returns the measured sample rate, the
+        samples the codec got for the speaker, and those from its microphone. None: no sound here."""
+        for _ in range(3):
+            end = self.send(f"sound {ms} {what}".strip())
+            rate, frames, pieces = 0, 0, {}
+            for line in self.lines(ms / 1000 + 20):
+                match = re.search(r"\[TEST\] samples (\d+) ((?:[A-Za-z0-9+/]{4})*[A-Za-z0-9+/=]{4})$", line)
+                if match:
+                    pieces[int(match[1])] = base64.b64decode(match[2])
+                    continue
+                match = re.search(rf"\[TEST\] #{self.number} sound (\d+) (\d+)", line)
+                if match:
+                    rate, frames = int(match[1]), int(match[2])
+                    continue
+                match = re.search(end, line)
+                if match and match[1] == "failed":
+                    if "no sound" in match[2]:
+                        return None
+                    raise BoardError(f"sound {ms} {what}{match[2]}")
+                if match:
+                    break
+            samples = array.array("h", b"".join(pieces[i] for i in sorted(pieces)))
+            if sys.byteorder == "big":
+                samples.byteswap()
+            if frames and len(samples) == frames * 2:
+                return rate, samples[0::2], samples[1::2]
+        raise BoardError("the recording arrived incomplete")
+
     def install(self, app):
         """Copies a test app to the board, only the files that differ. Returns True if there were any."""
         changed = False
@@ -144,17 +181,18 @@ class Board:
                 with open(os.path.join(folder, file), "rb") as f:
                     data = f.read()
                 inside = os.path.relpath(os.path.join(folder, file), APPS).replace(os.sep, "/")
-                path = "/local/apps/" + inside
-                if self.ask("check " + path) == f"{len(data)} {zlib.crc32(data)}":
-                    continue
-                changed = True
-                print(f"  copying {inside}")
-                for _ in range(3):
-                    if self.copy(data, path):
-                        break
-                else:
-                    raise BoardError(f"{inside} could not be copied")
+                changed |= self.put(data, "/local/apps/" + inside)
         return changed
+
+    def put(self, data, path):
+        """Copies a file to the board if it differs from the one there. Returns True if it did."""
+        if self.ask("check " + path) == f"{len(data)} {zlib.crc32(data)}":
+            return False
+        print(f"  copying {path}")
+        for _ in range(3):
+            if self.copy(data, path):
+                return True
+        raise BoardError(f"{path} could not be copied")
 
     def copy(self, data, path):
         if not self.wait_for(self.send(f"receive {path} {len(data)}"), 5):
@@ -319,8 +357,86 @@ def suite_screens(board, report, save):
     report(press("EXIT") == 0, "EXIT leads home")
 
 
+def loudness(samples):
+    middle = sum(samples) / len(samples)
+    return math.sqrt(sum((s - middle) ** 2 for s in samples) / len(samples))
+
+
+def purity(samples, frequency, rate):
+    """Which part of the sound is a sine of this frequency: 0 to 1 (Goertzel's algorithm)."""
+    middle = sum(samples) / len(samples)
+    k = 2 * math.cos(2 * math.pi * frequency / rate)
+    s1 = s2 = energy = 0.0
+    for sample in samples:
+        s1, s2 = (sample - middle) + k * s1 - s2, s1
+        energy += (sample - middle) ** 2
+    return 2 * (s1 * s1 + s2 * s2 - k * s1 * s2) / (len(samples) * energy) if energy else 0.0
+
+
+def sections(samples, rate, frequencies):
+    """How long each of the frequencies can be heard, in ms, looking at 5 ms at a time."""
+    step = rate // 200
+    result = dict.fromkeys(frequencies, 0)
+    for i in range(0, len(samples) - step + 1, step):
+        piece = samples[i:i + step]
+        if loudness(piece) > 100:
+            best = max(frequencies, key=lambda f: purity(piece, f, rate))
+            if purity(piece, best, rate) > 0.7:
+                result[best] += 5
+    return result
+
+
+def wav(rate, parts):
+    """A mono WAV file with one tone after the other, each given as (frequency, ms)."""
+    samples = array.array("h")
+    for frequency, ms in parts:
+        samples.extend(round(8000 * math.sin(2 * math.pi * frequency * i / rate)) for i in range(rate * ms // 1000))
+    if sys.byteorder == "big":
+        samples.byteswap()
+    data = samples.tobytes()
+    return (b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt " +
+            struct.pack("<IHHIIHH", 16, 1, 1, rate, rate * 2, 2, 16) + b"data" + struct.pack("<I", len(data)) + data)
+
+
+def suite_sound(board, report, save):
+    slow, mp3 = "/local/test_tones.wav", "/local/test_tone.mp3"
+    board.put(wav(24000, [(600, 400), (1500, 100)]), slow)
+    with open(os.path.join(APPS, "sounds", "tone_800hz.mp3"), "rb") as f:
+        board.put(f.read(), mp3)
+    board.restart()
+    time.sleep(4.5)  # the start-up sound lasts 3.8 s
+    silence = board.sound(200)
+    if not silence:
+        print("  no sound on this board, or none that comes back")
+        return
+    rate, played, heard = silence
+    report(loudness(played) < 5, "silence", f"level {loudness(played):.0f}")
+
+    # The first tone comes after a sound of 24 kHz, like the one at every start
+    for frequency in (880, 440, 1700):
+        rate, played, heard = board.sound(800, f"tone {frequency} 500")
+        lasts = sections(played, rate, (frequency, frequency * 24000 / 44100))
+        report(480 <= lasts[frequency] <= 520, f"tone of {frequency} Hz for 500 ms",
+               ", ".join(f"{f:.0f} Hz for {ms} ms" for f, ms in lasts.items() if ms) or "not heard")
+
+    rate, played, heard = board.sound(900, slow)
+    lasts = sections(played, rate, (600, 1500))
+    report(abs(rate - 24000) < 240 and lasts[600] >= 380 and lasts[1500] >= 90, "WAV of 24 kHz to its end",
+           f"at {rate} Hz: {lasts[600]} of 400 ms and {lasts[1500]} of the last 100 ms")
+
+    rate, played, heard = board.sound(900, mp3)
+    lasts = sections(played, rate, (800, 800 * 24000 / 44100))
+    report(abs(rate - 44100) < 441 and lasts[800] >= 480, "MP3 of 44.1 kHz after it", f"at {rate} Hz: {lasts[800]} of 500 ms")
+
+    # Whether a speaker is connected is not known here, so this is no failure. Small ones are loudest at 3 kHz.
+    rate, played, heard = board.sound(800, "tone 3000 500")
+    middle = heard[len(heard) // 3:len(heard) * 2 // 3]
+    print(f"        the microphone hears the tone: {100 * purity(middle, 3000, rate):.0f} % of a level of {loudness(middle):.0f}")
+
+
 SUITES = {"screens": (suite_screens, None), "images": (suite_images, "com.kryonos.imagetest"),
           "api": (suite_api, "com.kryonos.apitest"), "crypto": (suite_crypto, "com.kryonos.cryptotest"),
+          "sound": (suite_sound, None),
           "benchmark": (suite_benchmark, "com.kryonos.benchmark")}
 
 
