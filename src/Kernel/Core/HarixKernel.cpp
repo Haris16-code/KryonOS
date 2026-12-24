@@ -2,6 +2,7 @@
 #include "../../Runtime/JSBindings.h"
 #include "../../FileSystem/FileSystem.h"
 #include "../../Settings/TouchDriver.h"
+#include "../../Hal/Audio/Microphone.h"
 #include "../Services/NotificationManager.h"
 #include "../Services/IPCManager.h"
 
@@ -444,6 +445,7 @@ void HarixKernel::runFile(const char* filePath) {
     } // `content` String is destroyed here, freeing 50KB+ of RAM before the app runs
 
     duk_int_t rc = duk_pcall(ctx, 0);
+    Microphone::stop(); // the message about an error may stay on the screen for a long time
     checkJSError(ctx, rc);
     
     // Cleanup active HTTP servers, sockets, sandbox root, and JS callbacks

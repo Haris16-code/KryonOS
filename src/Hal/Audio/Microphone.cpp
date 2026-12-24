@@ -10,6 +10,7 @@
 #include <freertos/stream_buffer.h>
 
 static const uint32_t RECORDING_RATE = 16000;
+static const uint32_t LOWEST_RATE = 8000;         // of the port, which has the rate of the last sound
 static const size_t FRAMES = 256;                 // read at a time
 static const size_t WAITING_BYTES = 64 * 1024;    // two seconds, for when writing the file takes long
 static const UBaseType_t PRIORITY = 1;            // below AudioEngine's task, see listen()
@@ -26,6 +27,7 @@ static StreamBufferHandle_t s_waiting = nullptr;  // from the task that reads to
 static StaticStreamBuffer_t s_waitingState;
 static uint8_t* s_waitingBytes = nullptr;
 static File s_file;
+static String s_path;
 static uint32_t s_samplesWanted = 0;
 
 // ============================================================
@@ -36,6 +38,11 @@ static uint32_t s_samplesWanted = 0;
 class Converter {
 public:
     size_t convert(const int16_t* frames, size_t count, uint32_t rate, int16_t* out) {
+        if (rate < LOWEST_RATE) rate = LOWEST_RATE; // or there would be no room for all the new samples
+        if (rate != _rate) {
+            _rate = rate;
+            _sum = _filled = 0;
+        }
         size_t written = 0;
         for (size_t i = 0; i < count; i++) {
             float sample = frames[i * 2 + 1]; // the right slot
@@ -54,12 +61,13 @@ public:
     }
 
 private:
+    uint32_t _rate = 0;
     float _sum = 0, _filled = 0;
 };
 
 static void listenTask(void*) {
     int16_t frames[FRAMES * 2];
-    int16_t samples[FRAMES * 2 + 1]; // the lowest rate of the port is 8 kHz
+    int16_t samples[FRAMES * RECORDING_RATE / LOWEST_RATE + 1];
     Converter converter;
     size_t bytes = 0;
 
@@ -67,6 +75,10 @@ static void listenTask(void*) {
     while (i2s_read(I2S_NUM_0, frames, sizeof(frames), &bytes, 0) == ESP_OK && bytes > 0) {}
 
     while (s_recording || millis() - s_levelAskedAt < KEEP_LISTENING_MS) {
+        // A sound leaves its rate behind
+        if (AudioEngine::getSampleRate() != RECORDING_RATE && !AudioEngine::isPlaying()) {
+            AudioEngine::setIdleSampleRate(RECORDING_RATE);
+        }
         if (i2s_read(I2S_NUM_0, frames, sizeof(frames), &bytes, pdMS_TO_TICKS(100)) != ESP_OK || bytes == 0) continue;
         const size_t count = bytes / (2 * sizeof(int16_t));
 
@@ -98,6 +110,8 @@ static bool listen() {
 // WRITING THE FILE
 // ============================================================
 
+static const size_t HEADER_BYTES = 44;
+
 static bool writeHeader(uint32_t samples) {
     struct {
         char riff[4] = {'R', 'I', 'F', 'F'};
@@ -110,7 +124,7 @@ static bool writeHeader(uint32_t samples) {
         char data[4] = {'d', 'a', 't', 'a'};
         uint32_t dataSize;
     } header;
-    static_assert(sizeof(header) == 44, "a WAV header has 44 bytes");
+    static_assert(sizeof(header) == HEADER_BYTES, "wrong size");
     header.dataSize = samples * sizeof(int16_t);
     header.riffSize = header.dataSize + 36;
     return s_file.write((const uint8_t*)&header, sizeof(header)) == sizeof(header);
@@ -120,6 +134,7 @@ static void writeTask(void*) {
     static const size_t BLOCK = 4096;
     uint8_t* block = (uint8_t*)malloc(BLOCK);
     uint32_t written = 0;
+    int blocks = 0;
     bool failed = !block;
 
     while (written < s_samplesWanted && !failed) {
@@ -131,15 +146,28 @@ static void writeTask(void*) {
             continue;
         }
         failed = s_file.write(block, got) != got; // the drive is full
+        if (failed) break;
         written += got / sizeof(int16_t);
+        if (++blocks % 8 == 0) s_file.flush(); // once a second: a failed write loses all that came after the last one
     }
     s_recording = false;
     free(block);
 
-    // The header was written for the whole time. Writing it again is slow in the internal storage, which
-    // copies all of the file for it.
-    if (written < s_samplesWanted && s_file.seek(0)) writeHeader(written);
+    s_file.flush(); // close() would not tell that the drive has no room for the rest
+    const size_t size = s_file.size();
     s_file.close();
+
+    // The header was written for the whole time. To change it, the internal storage copies the whole file, which is
+    // slow and needs the room. If there is none, the recording stays as it was closed here.
+    if (size < HEADER_BYTES + s_samplesWanted * sizeof(int16_t)) {
+        if (written == s_samplesWanted) failed = true;
+        if (size >= HEADER_BYTES) s_file = FileSystem::openFile(s_path.c_str(), "r+");
+        if (s_file) {
+            writeHeader((size - HEADER_BYTES) / sizeof(int16_t));
+            s_file.flush(); // if the copy fails in close(), the file counts as open and cannot be deleted
+            s_file.close();
+        }
+    }
     if (s_samplesLost > 0) Serial.printf("[Microphone] %u samples lost\n", (unsigned)s_samplesLost);
     if (failed) Serial.println("[Microphone] The recording is cut short: the file cannot be written");
     s_writing = false;
@@ -176,6 +204,7 @@ bool Microphone::record(const char* path, uint32_t seconds) {
     }
     xStreamBufferReset(s_waiting);
 
+    s_path = path;
     s_file = FileSystem::openFile(path, "w");
     if (!s_file) return false;
     s_samplesWanted = seconds * RECORDING_RATE;
