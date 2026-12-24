@@ -184,7 +184,8 @@ float getBatteryVoltage(void) {
     static float volts = 0;
     static uint32_t readAt = 0;
     if (!s_batteryLinked) return 0;
-    if (volts > 0 && (AudioEngine::isPlaying() || millis() - readAt < 5000)) return volts;
+    const bool pinInUse = AudioEngine::isPlaying() && !AudioEngine::isPaused();
+    if (volts > 0 && (pinInUse || millis() - readAt < 5000)) return volts;
 
     uint32_t millivolts = 0;
     int readings = 0;

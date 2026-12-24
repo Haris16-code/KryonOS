@@ -31,7 +31,8 @@ public:
     static void stop();
     static void pause();
     static void resume();
-    static bool isPlaying();
+    static bool isPlaying(); // also while it is paused
+    static bool isPaused();
     static uint32_t getDuration();   // Total duration in seconds
     static uint32_t getPosition();   // Current elapsed position in seconds
     static uint32_t getDurationMs(); // Total duration in milliseconds

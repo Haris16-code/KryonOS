@@ -584,6 +584,14 @@ void AudioEngine::resume() {
 #endif
 }
 
+bool AudioEngine::isPaused() {
+#if defined(AUDIO_ENGINE_HAS_OUTPUT)
+    return s_is_playing && s_is_paused;
+#else
+    return false;
+#endif
+}
+
 bool AudioEngine::isPlaying() {
 #if defined(AUDIO_ENGINE_HAS_OUTPUT)
     return s_is_playing;

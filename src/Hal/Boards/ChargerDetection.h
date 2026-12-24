@@ -9,14 +9,16 @@
 #endif
 
 // Whether a charger is connected, for boards on which neither the USB voltage nor the charger's status
-// reaches a pin. For boards with a USB socket that goes to the chip's own USB Serial/JTAG port.
+// reaches a pin. A computer is only recognised on a USB socket that goes to the chip's own USB Serial/JTAG port. On
+// any other it counts as a plain charger.
 class ChargerDetection {
 public:
     bool update(float batteryVoltage) {
         const bool first = !_asked;
+        if (millis() - _askedAt > 2000) _high = false; // nobody looked in between, an app was running for instance
         if (computerConnected()) {
             // It charges. The voltage of a full battery stays high after the cable is pulled, so it says nothing
-            // until it has been low once.
+            // until it has been low once. A computer that falls asleep looks just like a pulled cable.
             _full = _high = false;
             _ignoreVoltage = true;
             return true;
