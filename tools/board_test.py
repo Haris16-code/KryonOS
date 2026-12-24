@@ -77,6 +77,8 @@ class Board:
                     self.log.flush()
                 if "Guru Meditation" in line or "abort() was called" in line or "assert failed" in line:
                     raise BoardError("the board crashed: " + line)
+                if "[TEST] finger" in line:
+                    print("  note  a finger is on the screen: what follows may fail because of it", flush=True)
                 yield line
 
     def wait_for(self, pattern, seconds):

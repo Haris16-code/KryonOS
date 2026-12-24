@@ -16,6 +16,9 @@ public:
     // Called for every touch reading, in the system screens and in apps alike, so commands also work while
     // an app or a dialog waits for a touch. Returns true while a press is being simulated.
     static bool getTouch(uint16_t *x, uint16_t *y);
+
+    // Called while the touchscreen itself is touched. A finger gets in the way of a test, so the computer is told.
+    static void reportFinger(uint16_t x, uint16_t y);
 };
 
 #endif // TEST_CONSOLE_H

@@ -128,7 +128,15 @@ bool TouchDriver::getTouchRaw(uint16_t *x, uint16_t *y) {
 bool TouchDriver::getTouch(uint16_t *x, uint16_t *y, uint16_t threshold) {
 #if defined(KRYONOS_TEST_CONSOLE)
     if (TestConsole::getTouch(x, y)) return true;
+    const bool touched = readTouch(x, y, threshold);
+    if (touched) TestConsole::reportFinger(*x, *y);
+    return touched;
+#else
+    return readTouch(x, y, threshold);
 #endif
+}
+
+bool TouchDriver::readTouch(uint16_t *x, uint16_t *y, uint16_t threshold) {
 #if defined(TARGET_T_DECK) || defined(BOARD_CAPACITIVE_TOUCH)
     // T-Deck Plus uses factory-calibrated Goodix GT911 capacitive touch.
     // Fixed hardware coordinate mapping handles upright orientation.

@@ -37,6 +37,8 @@ These applications utilize the **KryonOS API Level 3** and require **KryonOS v3.
 | `microphone` | `com.kryonos.microphonetest` records a tone that the board plays; the file has the right length and header, and "Deny" records nothing. Only on boards with a microphone. How much of the tone is heard depends on the speaker and is only reported. |
 | `benchmark` | Reports the scores of KryonBench 3D. |
 
+Keep your fingers off the screen meanwhile: the board also reacts to them. The tool prints a note when it sees one.
+
 With `--save`, every compared picture is kept, the one on the screen above the expected one. `com.kryonos.imagetest` also works without a computer: the two rows on each of its pages must look the same.
 
 > **Never release an image with the test console.** Whoever is connected to the serial port can then operate the device and allow what an application asks for. Without the build flag it is not in the image.

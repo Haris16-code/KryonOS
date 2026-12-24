@@ -456,6 +456,15 @@ bool TestConsole::getTouch(uint16_t *x, uint16_t *y) {
     return true;
 }
 
+void TestConsole::reportFinger(uint16_t x, uint16_t y) {
+    static uint32_t lastAt = 0;
+    static bool ever = false;
+    const uint32_t now = millis();
+    if (!ever || now - lastAt > 1000) sendLine(("[TEST] finger " + String(x) + " " + y + "\n").c_str());
+    ever = true;
+    lastAt = now;
+}
+
 void TestConsole::loop() {
     readCommands();
     if (s_appToRun.length() == 0) return;
