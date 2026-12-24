@@ -5,6 +5,9 @@
 #include "../ChargerDetection.h"
 #include "../../Audio/ES8311.h"
 #include <SD_MMC.h>
+#include <esp_intr_alloc.h>
+#include <esp_memory_utils.h>
+#include <soc/interrupts.h>
 #include <Wire.h>
 #include "../../Touch/GT911.h"
 
@@ -75,6 +78,35 @@ uint8_t getBacklightLevel(void) { return s_backlightPercent; }
 void setRGBLED(uint8_t, uint8_t, uint8_t, bool) {} // none on this board
 
 // ============================================================
+// THE PICTURE WHILE THE FLASH IS WRITTEN
+// ============================================================
+// The driver of the DSI panel starts the DMA for each picture in an interrupt. The libraries of the Arduino core are
+// built without CONFIG_LCD_DSI_ISR_CACHE_SAFE, so this interrupt has to wait while the flash is written, and the
+// panel flashes blue because it gets no data. The code of the interrupt is in internal memory all the same. What is
+// missing is its data, which must not be in PSRAM, and then the flag that lets it run at any time. The linker sends
+// the driver's calls through here (see jc4880p443c.ini) to add both.
+static bool s_displayStarts = false;
+static bool s_pictureSafe = false;
+
+extern "C" void* __real_heap_caps_calloc(size_t count, size_t size, uint32_t caps);
+extern "C" void* __wrap_heap_caps_calloc(size_t count, size_t size, uint32_t caps) {
+    if (s_displayStarts && caps == MALLOC_CAP_DEFAULT) caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+    return __real_heap_caps_calloc(count, size, caps);
+}
+
+extern "C" esp_err_t __real_esp_intr_alloc_intrstatus(int source, int flags, uint32_t statusRegister, uint32_t statusMask,
+                                                      intr_handler_t handler, void* argument, intr_handle_t* handle);
+extern "C" esp_err_t __wrap_esp_intr_alloc_intrstatus(int source, int flags, uint32_t statusRegister, uint32_t statusMask,
+                                                      intr_handler_t handler, void* argument, intr_handle_t* handle) {
+    // With anything of it in PSRAM or flash, it would stop the system instead
+    if (source == ETS_DW_GDMA_INTR_SOURCE && esp_ptr_in_iram((const void*)handler) && esp_ptr_internal(argument)) {
+        flags |= ESP_INTR_FLAG_IRAM;
+        s_pictureSafe = true;
+    }
+    return __real_esp_intr_alloc_intrstatus(source, flags, statusRegister, statusMask, handler, argument, handle);
+}
+
+// ============================================================
 // HARDWARE LIFECYCLE
 // ============================================================
 
@@ -94,7 +126,10 @@ void initHardware(void) {
 
 void initDisplay(void) {
     Serial.println("[Board JC4880P443C] Initializing 480x800 DSI Display...");
+    s_displayStarts = true;
     if (!tft.init()) Serial.println("[Board JC4880P443C] Display start-up FAILED (no PSRAM for the picture?)");
+    s_displayStarts = false;
+    if (!s_pictureSafe) Serial.println("[Board JC4880P443C] The picture will flicker while the flash is written");
     tft.setRotation(0);
     tft.fillScreen(TFT_BLACK);
     setBacklight(255);
