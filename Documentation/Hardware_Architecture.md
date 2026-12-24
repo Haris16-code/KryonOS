@@ -32,6 +32,10 @@ These boards have a speaker amplifier. The speaker plugs into a 2-pin MX1.25 soc
 > **The two sockets are identical and the print beside them is small.** A speaker in the battery socket gets the
 > charger's voltage: it whistles without end, stays silent when something plays, and can be damaged.
 
+The Guition JC8048W550C charges a battery and runs from it, but cannot measure it as it is sold: the link R31 is empty.
+With a drop of solder across it the system shows the voltage after the next start. A charger is then shown only when
+the battery is nearly full, and an empty socket looks like a battery.
+
 ---
 
 ## 2. Directory Structure

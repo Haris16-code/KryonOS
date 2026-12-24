@@ -64,6 +64,12 @@
 #define AUDIO_WS_PIN 18
 #define AUDIO_OUT_PIN 17
 
+// --- Battery, only if the link R31 is fitted ---
+// The divider has 68K and 100K, which makes 1.68. The rest is measured, on one board: with 4.21 V at the battery
+// socket the pin was a tenth too low, probably because the amplifier's input loads the divider.
+#define BAT_ADC_PIN AUDIO_OUT_PIN
+#define BAT_ADC_DIVIDER 1.86f
+
 #endif // TARGET_JC8048W550C
 
 #endif // JC8048W550C_BOARD_CONFIG_H

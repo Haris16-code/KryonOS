@@ -5,7 +5,12 @@
 #include <SPI.h>
 #include <SD.h>
 #include <Wire.h>
+#include "../../Audio/AudioEngine.h"
 #include "../../Touch/GT911.h"
+#include "../ChargerDetection.h"
+#include <esp_adc_cal.h>
+#include <esp_rom_gpio.h>
+#include <soc/gpio_sig_map.h>
 
 // ============================================================
 // DISPLAY INSTANCE
@@ -19,7 +24,8 @@ TFT_eSPI tft = TFT_eSPI();
 
 bool hasTouch(void) { return true; }
 bool hasKeyboard(void) { return false; }
-bool hasBattery(void) { return false; }
+static bool s_batteryLinked = false; // see findBattery()
+bool hasBattery(void) { return s_batteryLinked; }
 bool hasSpeaker(void) { return true; }
 const char* getBoardModelName(void) { return "JC8048W550C (5.0\")"; }
 
@@ -77,10 +83,35 @@ void setRGBLED(uint8_t, uint8_t, uint8_t, bool) {} // none on this board
 // HARDWARE LIFECYCLE
 // ============================================================
 
+static uint32_t readBatteryPin() { // in millivolts, 0 if Wi-Fi has the ADC
+    static esp_adc_cal_characteristics_t calibration;
+    static bool calibrated = false;
+    if (!calibrated) {
+        esp_adc_cal_characterize(ADC_UNIT_2, ADC_ATTEN_DB_12, ADC_WIDTH_BIT_12, 1100, &calibration);
+        calibrated = true;
+    }
+    const uint16_t raw = analogRead(BAT_ADC_PIN);
+    return raw > 4095 ? 0 : esp_adc_cal_raw_to_voltage(raw, &calibration); // which stops the system for a wrong number
+}
+
+// The divider for the battery voltage ends at the link R31, which the board is sold without. With a drop of solder
+// there it reaches the pin of the sound data. Without it, the pin keeps the low level that it is given here.
+static void findBattery() {
+    pinMode(BAT_ADC_PIN, OUTPUT);
+    digitalWrite(BAT_ADC_PIN, LOW);
+    delay(2);
+    pinMode(BAT_ADC_PIN, INPUT);
+    delay(2);
+    s_batteryLinked = readBatteryPin() > 1000;
+    pinMode(BAT_ADC_PIN, OUTPUT); // or the pin would stay with the ADC, and the board without sound
+    Serial.printf("[Board JC8048W550C] Battery voltage %s\n", s_batteryLinked ? "can be measured" : "not linked (R31)");
+}
+
 void initHardware(void) {
     Serial.println("[Board JC8048W550C] Initializing Hardware...");
     pinMode(TFT_BL, OUTPUT);
     digitalWrite(TFT_BL, LOW); // dark until there is a picture to show
+    findBattery();
     Serial.println("[Board JC8048W550C] Hardware Initialized.");
 }
 
@@ -96,11 +127,14 @@ void initDisplay(void) {
 // SOUND (amplifier on I2S)
 // ============================================================
 
+static bool s_soundRuns = false;
+
 SoundPins getSoundPins(void) { return {-1, AUDIO_BCLK_PIN, AUDIO_WS_PIN, AUDIO_OUT_PIN, -1}; }
 
 bool initSound(void) {
     // The BOOT button connects the bit clock to ground while it is pressed: drive it no harder than needed
     gpio_set_drive_capability((gpio_num_t)AUDIO_BCLK_PIN, GPIO_DRIVE_CAP_0);
+    s_soundRuns = true;
     return true;
 }
 
@@ -146,12 +180,49 @@ bool isSDMounted(void) { return SD.cardType() != CARD_NONE; }
 // BATTERY
 // ============================================================
 
-// The board can run from a cell, but its voltage does not reach a pin that is free for it.
-float getBatteryVoltage(void) { return 0.0f; }
-int getBatteryPercent(void) { return 0; }
-bool isChargerConnected(void) { return false; }
-int getEstimatedChargeTimeMins(void) { return 0; }
-int getEstimatedDischargeTimeMins(void) { return 0; }
+float getBatteryVoltage(void) {
+    static float volts = 0;
+    static uint32_t readAt = 0;
+    if (!s_batteryLinked) return 0;
+    if (volts > 0 && (AudioEngine::isPlaying() || millis() - readAt < 5000)) return volts;
+
+    uint32_t millivolts = 0;
+    int readings = 0;
+    for (int i = 0; i < 16; i++) {
+        const uint32_t reading = readBatteryPin();
+        if (reading == 0) continue;
+        millivolts += reading;
+        readings++;
+    }
+    if (s_soundRuns) { // the pin goes back to the sound data
+        pinMode(BAT_ADC_PIN, OUTPUT);
+        esp_rom_gpio_connect_out_signal(BAT_ADC_PIN, I2S0O_SD_OUT_IDX, false, false);
+    }
+    readAt = millis();
+    if (readings > 0) volts = (float)millivolts / readings * BAT_ADC_DIVIDER / 1000.0f;
+    return volts;
+}
+
+int getBatteryPercent(void) {
+    float v = getBatteryVoltage();
+    if (v >= 4.2f) return 100;
+    if (v <= 3.42f) return 0;
+    return constrain((int)((v - 3.42f) / (4.2f - 3.42f) * 100.0f), 0, 100);
+}
+
+bool isChargerConnected(void) {
+    // The board has no charger status line, and its USB socket does not go to the chip itself, so a computer counts
+    // as a plain charger.
+    static ChargerDetection detection;
+    return s_batteryLinked && detection.update(getBatteryVoltage());
+}
+
+int getEstimatedChargeTimeMins(void) {
+    int pct = getBatteryPercent();
+    return pct >= 95 ? 15 : (int)((100 - pct) * 1.2f);
+}
+
+int getEstimatedDischargeTimeMins(void) { return (int)(getBatteryPercent() * 2.8f); }
 
 // ============================================================
 // KEYBOARD (none on this board)
