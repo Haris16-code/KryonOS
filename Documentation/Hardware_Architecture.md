@@ -19,6 +19,19 @@ All board-specific pinouts, bus initializations, display controllers, and input 
 | **ESP32-CYD-28 (Experimental)** *(Cheap Yellow Display)* | `esp32-cyd-28` | ESP32 | 4MB / None | ILI9341 240x320 SPI | XPT2046 Touch | SPI SD Card |
 | **ESP32 DevKit v1** | `esp32doit-devkit-v1` | ESP32 | 4MB / None | ILI9341 240x320 SPI | XPT2046 Touch | SPI SD Card |
 
+### Speaker and battery sockets
+
+These boards have a speaker amplifier. The speaker plugs into a 2-pin MX1.25 socket, and so does the battery:
+
+| Board Target | Sound | Speaker | Battery | Microphone |
+| :--- | :--- | :--- | :--- | :--- |
+| **LCDwiki ES3C28P** | ES8311 codec | JP3 | JP1 | on the board |
+| **Guition JC8048W550C** | I2S amplifier | P6 | P7 | none |
+| **Guition JC4880P443C** | ES8311 codec | CN1 (SPEAK) | CN4 (BAT) | on the board |
+
+> **The two sockets are identical and the print beside them is small.** A speaker in the battery socket gets the
+> charger's voltage: it whistles without end, stays silent when something plays, and can be damaged.
+
 ---
 
 ## 2. Directory Structure
