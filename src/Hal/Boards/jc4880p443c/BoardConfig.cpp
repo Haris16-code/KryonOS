@@ -179,7 +179,9 @@ int getBatteryPercent(void) {
 }
 
 bool isChargerConnected(void) {
-    static ChargerDetection detection; // the board has no charger status line
+    // The board has no charger status line. A computer is only recognised on the full-speed USB socket: on the
+    // other one it counts as a plain charger.
+    static ChargerDetection detection;
     return detection.update(getBatteryVoltage());
 }
 

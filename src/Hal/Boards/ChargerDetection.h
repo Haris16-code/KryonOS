@@ -9,35 +9,56 @@
 #endif
 
 // Whether a charger is connected, for boards on which neither the USB voltage nor the charger's status
-// reaches a pin. For boards whose USB socket goes to the chip's own USB Serial/JTAG port.
+// reaches a pin. For boards with a USB socket that goes to the chip's own USB Serial/JTAG port.
 class ChargerDetection {
 public:
     bool update(float batteryVoltage) {
-        // A computer on the USB socket sends a frame number every millisecond, and so it also charges
-        if (!_started) { // the first answer is already the right one
-            _started = true;
-            _lastFrame = REG_READ(USB_SERIAL_JTAG_FRAM_NUM_REG);
-            delay(3);
+        const bool first = !_asked;
+        if (computerConnected()) {
+            // It charges. The voltage of a full battery stays high after the cable is pulled, so it says nothing
+            // until it has been low once.
+            _full = _high = false;
+            _ignoreVoltage = true;
+            return true;
         }
-        const uint32_t frame = REG_READ(USB_SERIAL_JTAG_FRAM_NUM_REG);
-        if (frame != _lastFrame) {
-            _lastFrame = frame;
-            _frameAt = millis();
-            _framesSeen = true;
+
+        // A plain charger only shows when it has brought the battery to its full voltage and holds it there.
+        // Without a battery the voltage wanders up and down within seconds.
+        if (batteryVoltage < 4.13f) {
+            _full = _high = _ignoreVoltage = false;
+        } else if (batteryVoltage < 4.16f) {
+            _high = false;
+        } else if (batteryVoltage >= 4.18f && !_high && !_ignoreVoltage) {
+            _high = true;
+            _highSince = millis();
+            if (first) _full = true; // at the start of the system it is not news
         }
-        const bool computer = _framesSeen && millis() - _frameAt < 2500;
-
-        // A plain charger only shows when it has brought the battery to its full voltage. That lasts until the
-        // voltage is clearly lower, or the noise of the reading would switch it on and off.
-        if (batteryVoltage >= 4.18f) _full = true;
-        else if (batteryVoltage < 4.13f) _full = false;
-
-        return computer || _full;
+        if (_high && millis() - _highSince >= 10000) _full = true;
+        return _full;
     }
 
 private:
-    uint32_t _lastFrame = 0, _frameAt = 0;
-    bool _started = false, _framesSeen = false, _full = false;
+    // A computer sends a frame number every millisecond.
+    bool computerConnected() {
+        if (!_asked || millis() - _askedAt > 2000) { // the number from the last time may be from another connection
+            _frame = REG_READ(USB_SERIAL_JTAG_FRAM_NUM_REG);
+            delay(3);
+        }
+        const uint32_t frame = REG_READ(USB_SERIAL_JTAG_FRAM_NUM_REG);
+        if (frame != _frame) {
+            _frame = frame;
+            _frameAt = millis();
+            _framesSeen = true;
+        }
+        _asked = true;
+        _askedAt = millis();
+        if (millis() - _frameAt >= 2500) _framesSeen = false;
+        return _framesSeen;
+    }
+
+    uint32_t _frame = 0, _frameAt = 0, _askedAt = 0, _highSince = 0;
+    bool _asked = false, _framesSeen = false;
+    bool _high = false, _full = false, _ignoreVoltage = false;
 };
 
 #endif // CHARGER_DETECTION_H
