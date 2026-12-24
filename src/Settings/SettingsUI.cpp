@@ -3625,15 +3625,17 @@ void SettingsUI::drawBattery() {
     tftInstance->fillScreen(TFT_BLACK);
     drawSystemTopBar(tftInstance, "Battery & Power", TFT_GREEN);
 
-    // Footer: BACK button
-    int footerH = (sh < 280) ? 28 : 30;
-    int footerY = sh - footerH - 5;
-    tftInstance->drawRoundRect(5, footerY, sw - 10, footerH, 5, TFT_WHITE);
-    tftInstance->setTextColor(TFT_WHITE, TFT_BLACK);
-    tftInstance->setTextDatum(MC_DATUM);
-    tftInstance->drawString("BACK", sw / 2, footerY + footerH / 2, 2);
+    auto drawFooter = [&]() { // the BACK button, last because the card reaches below it on low screens
+        int footerH = (sh < 280) ? 28 : 30;
+        int footerY = sh - footerH - 5;
+        tftInstance->drawRoundRect(5, footerY, sw - 10, footerH, 5, TFT_WHITE);
+        tftInstance->setTextColor(TFT_WHITE, TFT_BLACK);
+        tftInstance->setTextDatum(MC_DATUM);
+        tftInstance->drawString("BACK", sw / 2, footerY + footerH / 2, 2);
+    };
 
     if (!hasBattery()) {
+        drawFooter();
         tftInstance->drawString("No battery gauge on this board", sw / 2, 60, 2);
         return;
     }
@@ -3706,6 +3708,8 @@ void SettingsUI::drawBattery() {
     tftInstance->setTextColor(TFT_DARKGREY, TFT_BLACK);
     tftInstance->setTextDatum(MC_DATUM);
     tftInstance->drawString("Tap screen to refresh", sw / 2, y + 6, 1);
+
+    drawFooter();
 }
 
 void SettingsUI::handleBatteryTouch(uint16_t x, uint16_t y) {
