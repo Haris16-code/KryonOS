@@ -1,17 +1,26 @@
 #include "AudioEngine.h"
 #include "../../FileSystem/FileSystem.h"
 
-#if defined(TARGET_T_DECK)
+#if defined(TARGET_T_DECK) || defined(BOARD_SOUND_IN_BOARD_LAYER)
+#define AUDIO_ENGINE_HAS_OUTPUT
+#endif
+
+#if defined(AUDIO_ENGINE_HAS_OUTPUT)
 #include <driver/i2s.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <freertos/semphr.h>
 
 #define I2S_PORT         I2S_NUM_0
+
+#if defined(BOARD_SOUND_IN_BOARD_LAYER)
+#include "../Boards/Board.h"
+#else
 #define TDECK_I2S_BCK    7
 #define TDECK_I2S_WS     5
 #define TDECK_I2S_DOUT   6
 #define TDECK_POWER_PIN  10
+#endif
 
 #define AUDIO_CHUNK_SIZE    2048 // 2048 bytes per chunk read
 #define DMA_CHUNK_SAMPLES   (AUDIO_CHUNK_SIZE * 2) // 4096 samples (supports 8-bit mono duplicating up to 2x)
@@ -19,6 +28,7 @@
 #define DMA_BUF_LEN         512
 
 static bool s_i2s_installed = false;
+static bool s_start_failed = false; // not tried again for every sound
 static TaskHandle_t s_audio_task_handle = nullptr;
 static SemaphoreHandle_t s_audio_mutex = nullptr;
 static uint8_t* s_raw_chunk = nullptr;
@@ -73,15 +83,18 @@ static uint8_t s_tone_volume = 100; // 0 - 100 relative to master s_volume
 // Software ramp-down baseline
 static int16_t s_last_sample = 0;
 
-#endif // TARGET_T_DECK
+#endif // AUDIO_ENGINE_HAS_OUTPUT
 
 bool AudioEngine::init() {
-#if defined(TARGET_T_DECK)
+#if defined(AUDIO_ENGINE_HAS_OUTPUT)
     if (s_i2s_installed) return true;
+    if (s_start_failed) return false;
 
+#if !defined(BOARD_SOUND_IN_BOARD_LAYER)
     // 1. Ensure peripheral power rail is energized
     pinMode(TDECK_POWER_PIN, OUTPUT);
     digitalWrite(TDECK_POWER_PIN, HIGH);
+#endif
 
     if (!s_audio_mutex) {
         s_audio_mutex = xSemaphoreCreateMutex();
@@ -90,8 +103,20 @@ bool AudioEngine::init() {
     // Default audio config: 44.1kHz 16-bit stereo slot mode
     if (!setupI2S(44100, 16, 2)) {
         Serial.println("[AudioEngine] I2S Driver setup failed!");
+        s_start_failed = true;
         return false;
     }
+
+#if defined(BOARD_SOUND_IN_BOARD_LAYER)
+    // The clocks run now, which a codec needs to start
+    if (!initSound()) {
+        Serial.println("[AudioEngine] The board's sound hardware does not start!");
+        i2s_driver_uninstall(I2S_PORT);
+        s_i2s_installed = false;
+        s_start_failed = true;
+        return false;
+    }
+#endif
 
     // Allocate chunk streaming buffers outside the task stack with safety headroom
     if (!s_raw_chunk) {
@@ -118,7 +143,7 @@ bool AudioEngine::init() {
         );
     }
 
-    Serial.println("[AudioEngine] LilyGO T-Deck I2S Audio Engine ready (Pins 5, 6, 7)");
+    Serial.println("[AudioEngine] I2S Audio Engine ready");
     return true;
 #else
     return false;
@@ -126,19 +151,25 @@ bool AudioEngine::init() {
 }
 
 bool AudioEngine::isSupported() {
-#if defined(TARGET_T_DECK)
-    return true;
+#if defined(AUDIO_ENGINE_HAS_OUTPUT)
+    return !s_start_failed;
 #else
     return false;
 #endif
 }
 
-#if defined(TARGET_T_DECK)
+#if defined(AUDIO_ENGINE_HAS_OUTPUT)
 bool AudioEngine::setupI2S(uint32_t sampleRate, uint8_t bitsPerSample, uint8_t channels) {
     if (sampleRate < 8000 || sampleRate > 48000) sampleRate = 44100;
 
+    int mode = I2S_MODE_MASTER | I2S_MODE_TX;
+#if defined(BOARD_SOUND_IN_BOARD_LAYER)
+    const SoundPins pins = getSoundPins();
+    if (pins.in >= 0) mode |= I2S_MODE_RX; // the microphone runs on the same clocks
+#endif
+
     i2s_config_t i2s_config = {
-        .mode = (i2s_mode_t)(I2S_MODE_MASTER | I2S_MODE_TX),
+        .mode = (i2s_mode_t)mode,
         .sample_rate = sampleRate,
         .bits_per_sample = (bitsPerSample == 8) ? I2S_BITS_PER_SAMPLE_16BIT : (i2s_bits_per_sample_t)bitsPerSample,
         // Always configure stereo slot mode so DAC accepts data regardless of SD_MODE pin strap
@@ -152,6 +183,15 @@ bool AudioEngine::setupI2S(uint32_t sampleRate, uint8_t bitsPerSample, uint8_t c
         .fixed_mclk = 0
     };
 
+#if defined(BOARD_SOUND_IN_BOARD_LAYER)
+    i2s_pin_config_t pin_config = {
+        .mck_io_num = pins.mclk, // -1 is I2S_PIN_NO_CHANGE
+        .bck_io_num = pins.bclk,
+        .ws_io_num = pins.ws,
+        .data_out_num = pins.out,
+        .data_in_num = pins.in
+    };
+#else
     i2s_pin_config_t pin_config = {
         .mck_io_num = I2S_PIN_NO_CHANGE, // CRITICAL: Do NOT default to 0 (GPIO 0 is Trackball Click!)
         .bck_io_num = TDECK_I2S_BCK,
@@ -159,6 +199,7 @@ bool AudioEngine::setupI2S(uint32_t sampleRate, uint8_t bitsPerSample, uint8_t c
         .data_out_num = TDECK_I2S_DOUT,
         .data_in_num = I2S_PIN_NO_CHANGE
     };
+#endif
 
     if (s_i2s_installed) {
         i2s_set_clk(I2S_PORT, sampleRate, (i2s_bits_per_sample_t)16, I2S_CHANNEL_STEREO);
@@ -193,10 +234,10 @@ void AudioEngine::applyRampDown() {
     i2s_write(I2S_PORT, rampBuf, sizeof(rampBuf), &bytesWritten, portMAX_DELAY);
     s_last_sample = 0;
 }
-#endif // TARGET_T_DECK
+#endif // AUDIO_ENGINE_HAS_OUTPUT
 
 bool AudioEngine::playWav(const char* path) {
-#if defined(TARGET_T_DECK)
+#if defined(AUDIO_ENGINE_HAS_OUTPUT)
     if (!init()) return false;
     if (!path || strlen(path) == 0) return false;
 
@@ -271,7 +312,7 @@ bool AudioEngine::playWav(const char* path) {
 }
 
 bool AudioEngine::playWavMemory(const uint8_t* data, size_t length) {
-#if defined(TARGET_T_DECK)
+#if defined(AUDIO_ENGINE_HAS_OUTPUT)
     if (!init() || !data || length < 44) return false;
 
     if (data != s_psram_file_buffer) {
@@ -297,7 +338,7 @@ bool AudioEngine::playWavMemory(const uint8_t* data, size_t length) {
 }
 
 bool AudioEngine::playMp3(const char* path) {
-#if defined(TARGET_T_DECK)
+#if defined(AUDIO_ENGINE_HAS_OUTPUT)
     if (!init() || !path || strlen(path) == 0) return false;
 
     stop();
@@ -364,7 +405,7 @@ bool AudioEngine::playMp3(const char* path) {
 }
 
 bool AudioEngine::playMp3Memory(const uint8_t* data, size_t length) {
-#if defined(TARGET_T_DECK)
+#if defined(AUDIO_ENGINE_HAS_OUTPUT)
     if (!init() || !data || length < 128) return false;
 
     if (data != s_psram_file_buffer) {
@@ -410,7 +451,7 @@ bool AudioEngine::play(const char* path) {
 }
 
 bool AudioEngine::seek(uint32_t positionMs) {
-#if defined(TARGET_T_DECK)
+#if defined(AUDIO_ENGINE_HAS_OUTPUT)
     if (!s_is_playing) return false;
     s_seek_requested_ms = (int32_t)positionMs;
     return true;
@@ -420,7 +461,7 @@ bool AudioEngine::seek(uint32_t positionMs) {
 }
 
 bool AudioEngine::playTone(uint32_t freq, uint32_t durationMs, uint8_t volume) {
-#if defined(TARGET_T_DECK)
+#if defined(AUDIO_ENGINE_HAS_OUTPUT)
     if (!init()) return false;
     if (freq == 0 || durationMs == 0) {
         stop();
@@ -467,7 +508,8 @@ bool AudioEngine::playBeep(const char* presetName) {
 }
 
 void AudioEngine::stop() {
-#if defined(TARGET_T_DECK)
+#if defined(AUDIO_ENGINE_HAS_OUTPUT)
+    if (!s_i2s_installed) return;
     if (s_audio_mutex) xSemaphoreTake(s_audio_mutex, portMAX_DELAY);
 
     if (s_is_playing) {
@@ -502,7 +544,7 @@ void AudioEngine::stop() {
 }
 
 void AudioEngine::pause() {
-#if defined(TARGET_T_DECK)
+#if defined(AUDIO_ENGINE_HAS_OUTPUT)
     if (s_is_playing && !s_is_paused) {
         applyRampDown();
         s_is_paused = true;
@@ -511,7 +553,7 @@ void AudioEngine::pause() {
 }
 
 void AudioEngine::resume() {
-#if defined(TARGET_T_DECK)
+#if defined(AUDIO_ENGINE_HAS_OUTPUT)
     if (s_is_playing && s_is_paused) {
         s_is_paused = false;
     }
@@ -519,7 +561,7 @@ void AudioEngine::resume() {
 }
 
 bool AudioEngine::isPlaying() {
-#if defined(TARGET_T_DECK)
+#if defined(AUDIO_ENGINE_HAS_OUTPUT)
     return s_is_playing;
 #else
     return false;
@@ -527,7 +569,7 @@ bool AudioEngine::isPlaying() {
 }
 
 uint32_t AudioEngine::getDuration() {
-#if defined(TARGET_T_DECK)
+#if defined(AUDIO_ENGINE_HAS_OUTPUT)
     return s_audio_duration_ms / 1000;
 #else
     return 0;
@@ -535,7 +577,7 @@ uint32_t AudioEngine::getDuration() {
 }
 
 uint32_t AudioEngine::getPosition() {
-#if defined(TARGET_T_DECK)
+#if defined(AUDIO_ENGINE_HAS_OUTPUT)
     return s_audio_position_ms / 1000;
 #else
     return 0;
@@ -543,7 +585,7 @@ uint32_t AudioEngine::getPosition() {
 }
 
 uint32_t AudioEngine::getDurationMs() {
-#if defined(TARGET_T_DECK)
+#if defined(AUDIO_ENGINE_HAS_OUTPUT)
     return s_audio_duration_ms;
 #else
     return 0;
@@ -551,7 +593,7 @@ uint32_t AudioEngine::getDurationMs() {
 }
 
 uint32_t AudioEngine::getPositionMs() {
-#if defined(TARGET_T_DECK)
+#if defined(AUDIO_ENGINE_HAS_OUTPUT)
     return s_audio_position_ms;
 #else
     return 0;
@@ -559,13 +601,13 @@ uint32_t AudioEngine::getPositionMs() {
 }
 
 void AudioEngine::setVolume(uint8_t volumePercent) {
-#if defined(TARGET_T_DECK)
+#if defined(AUDIO_ENGINE_HAS_OUTPUT)
     s_volume = constrain(volumePercent, 0, 100);
 #endif
 }
 
 uint8_t AudioEngine::getVolume() {
-#if defined(TARGET_T_DECK)
+#if defined(AUDIO_ENGINE_HAS_OUTPUT)
     return s_volume;
 #else
     return 0;
@@ -573,14 +615,14 @@ uint8_t AudioEngine::getVolume() {
 }
 
 void AudioEngine::mute(bool m) {
-#if defined(TARGET_T_DECK)
+#if defined(AUDIO_ENGINE_HAS_OUTPUT)
     s_is_muted = m;
     if (m) applyRampDown();
 #endif
 }
 
 bool AudioEngine::isMuted() {
-#if defined(TARGET_T_DECK)
+#if defined(AUDIO_ENGINE_HAS_OUTPUT)
     return s_is_muted;
 #else
     return false;
@@ -591,7 +633,7 @@ void AudioEngine::poll() {
     // Non-blocking tick called from main loop if needed
 }
 
-#if defined(TARGET_T_DECK)
+#if defined(AUDIO_ENGINE_HAS_OUTPUT)
 struct WavHeaderInfo {
     uint16_t audioFormat;
     uint16_t numChannels;
@@ -1096,6 +1138,6 @@ void AudioEngine::audioTask(void* parameter) {
         }
     }
 }
-#endif // TARGET_T_DECK
+#endif // AUDIO_ENGINE_HAS_OUTPUT
 
 

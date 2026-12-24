@@ -110,6 +110,13 @@ const char* getBoardModelName(void);
 // Pins wired to the board's own parts, which the JavaScript PWM and I2C calls must not take.
 // Only for boards built with BOARD_RESERVES_PINS.
 bool isBoardPin(int pin);
+
+// Sound over I2S. Only for boards built with BOARD_SOUND_IN_BOARD_LAYER.
+struct SoundPins {
+    int mclk, bclk, ws, out, in; // as seen from the ESP32, -1 where there is no such line
+};
+SoundPins getSoundPins(void);
+bool initSound(void); // starts codec and amplifier, called once when the I2S clocks run
 void setGpsHardwareConfirmed(bool present);
 
 // Trackball Interface
