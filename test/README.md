@@ -32,6 +32,7 @@ These applications utilize the **KryonOS API Level 3** and require **KryonOS v3.
 | `images` | PNG, BMP and JPEG pictures of many kinds and widths are compared pixel by pixel with the same pattern drawn by `fillRect()`: also cut off at the edge of the screen, in a sprite, and with files that are missing or broken. |
 | `api` | `com.kryonos.apitest` reports no failure. |
 | `crypto` | SHA-256 runs, and text comes back unchanged from AES-256-CBC. |
+| `permissions` | "Deny", "Allow Once" and "Always Allow" do what they say, and nothing that was allowed before is lost. |
 | `sound` | A tone, a WAV and an MP3 file come out at the right pitch and to their end. Only on boards with an ES8311 codec, which sends back what it plays; no speaker is needed. It also says how much of a tone the microphone hears. |
 | `benchmark` | Reports the scores of KryonBench 3D. |
 

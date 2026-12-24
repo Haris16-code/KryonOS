@@ -1,6 +1,7 @@
 #if defined(KRYONOS_TEST_CONSOLE)
 
 #include "TestConsole.h"
+#include <ArduinoJson.h>
 #include <LittleFS.h>
 #include <TFT_eSPI.h>
 #include <WiFi.h>
@@ -9,6 +10,8 @@
 #include <vector>
 #include "IPCManager.h"
 #include "../Core/HarixKernel.h"
+#include "../../FileSystem/FileSystem.h"
+#include "../../Runtime/JSBindings.h"
 #if defined(BOARD_SOUND_IN_BOARD_LAYER)
 #include <Wire.h>
 #include <driver/i2s.h>
@@ -21,12 +24,15 @@ extern TFT_eSPI tft;
 extern int currentState;
 
 static const uint32_t PRESS_MS = 150;     // long enough for the slowest screen, too short to repeat
+static const uint32_t ARRIVES_MS = 100;   // a finger is not there in the moment in which a button is drawn
 static const size_t MAX_LINE = 200;
 static const size_t TRANSFER_BLOCK = 64;  // tools/board_test.py has the same number
 static const int TEXT_HEIGHT = 16;        // font 2, the font of every button in the system
 
 static uint16_t s_pressX = 0, s_pressY = 0;
-static uint32_t s_pressedAt = 0, s_pressMs = 0; // 0 ms: nothing is pressed
+static uint32_t s_pressMs = 0;            // 0: nothing is pressed or about to be
+static uint32_t s_pressAfter = 0, s_pressedAt = 0;
+static bool s_pressBegan = false;
 static String s_line = "";
 static String s_appToRun = "";
 static String s_number = "";              // of the command being carried out, like "#12 "
@@ -59,7 +65,8 @@ static uint8_t *allocate(size_t bytes) {
 static void press(int x, int y, int ms) {
     s_pressX = x;
     s_pressY = y;
-    s_pressedAt = millis();
+    s_pressAfter = millis() + ARRIVES_MS;
+    s_pressBegan = false;
     s_pressMs = ms;
 }
 
@@ -298,6 +305,37 @@ static void sendSound(int ms, const String &what) {
 }
 
 // ============================================================
+// STORED PERMISSIONS
+// ============================================================
+// permissions <package> [<name>,<name> | none]: what the user has allowed this app for good. With names, or
+// "none", that is changed first.
+static void storedPermissions(const String &arguments) {
+    static const char *PATH = "/local/system/app_permissions.json"; // as in JSBindings.cpp
+    int space = arguments.indexOf(' ');
+    String package = (space < 0) ? arguments : arguments.substring(0, space);
+
+    JsonDocument stored;
+    if (FileSystem::exists(PATH)) deserializeJson(stored, FileSystem::readTextFile(PATH));
+    if (space >= 0) {
+        String names = arguments.substring(space + 1);
+        stored.remove(package);
+        while (names.length() > 0 && names != "none") {
+            int comma = names.indexOf(',');
+            stored[package].add((comma < 0) ? names : names.substring(0, comma));
+            names = (comma < 0) ? "" : names.substring(comma + 1);
+        }
+        String text;
+        serializeJson(stored, text);
+        FileSystem::writeTextFile(PATH, text.c_str());
+        JSBindings::revokeSessionPermission(package);
+    }
+
+    String names;
+    for (JsonVariant name : stored[package].as<JsonArray>()) names += (names.length() > 0 ? "," : "") + name.as<String>();
+    answer("ok " + (names.length() > 0 ? names : String("none")));
+}
+
+// ============================================================
 // COMMANDS
 // ============================================================
 static void command(String line) {
@@ -338,6 +376,8 @@ static void command(String line) {
     } else if (name == "run" && arguments.length() > 0) {
         s_appToRun = arguments;
         answer("ok");
+    } else if (name == "permissions" && arguments.length() > 0) {
+        storedPermissions(arguments);
     } else if (name == "receive") {
         receiveFile(arguments);
     } else if (name == "check") {
@@ -353,7 +393,8 @@ static void command(String line) {
         ESP.restart();
     } else {
         answer("failed: info, tap <x> <y> [ms], press <text>, screen [<x> <y> <w> <h>], run <app folder>, "
-               "sound <ms> [tone <frequency> <ms> | <file>], receive <path> <size>, check <path>, wifi, reboot");
+               "sound <ms> [tone <frequency> <ms> | <file>], permissions <package> [<name>,<name> | none], "
+               "receive <path> <size>, check <path>, wifi, reboot");
     }
 }
 
@@ -377,6 +418,11 @@ static void readCommands() {
 bool TestConsole::getTouch(uint16_t *x, uint16_t *y) {
     readCommands();
     if (s_pressMs == 0) return false;
+    if (!s_pressBegan) {
+        if ((int32_t)(millis() - s_pressAfter) < 0) return false;
+        s_pressBegan = true; // counted from here, so that an app that rarely looks sees it too
+        s_pressedAt = millis();
+    }
     if (millis() - s_pressedAt >= s_pressMs) {
         s_pressMs = 0;
         return false;

@@ -13,6 +13,7 @@ Suites (all of them when none is named):
     images      com.kryonos.imagetest: every picture is compared pixel by pixel with the same pattern
     api         com.kryonos.apitest
     crypto      com.kryonos.cryptotest
+    permissions com.kryonos.permissiontest: "Deny", "Allow Once" and "Always Allow" do what they say
     sound       tones and files are played, and what reaches the codec is recorded and measured
     benchmark   com.kryonos.benchmark, only reports the scores
 
@@ -173,6 +174,14 @@ class Board:
                 return rate, samples[0::2], samples[1::2]
         raise BoardError("the recording arrived incomplete")
 
+    def press(self, text, seconds=5):
+        """Presses a text on the screen, which may still have to appear. False if it does not."""
+        end = time.time() + seconds
+        while self.ask("press " + text) is None:
+            if time.time() > end:
+                return False
+        return True
+
     def install(self, app):
         """Copies a test app to the board, only the files that differ. Returns True if there were any."""
         changed = False
@@ -311,6 +320,39 @@ def suite_crypto(board, report, save):
     report(match is not None and match[1] == "true", "AES-256-CBC there and back")
 
 
+def suite_permissions(board, report, save):
+    app = "com.kryonos.permissiontest"
+
+    def run(button):
+        """Lets the app write a file outside its folder, and presses that button when the system asks. Returns what
+        the app was told, and what is stored for it afterwards."""
+        board.ask(f"run /local/apps/{app}")
+        place = board.wait_for(r"\[PermissionTest\] button (\d+) (\d+)", 8)
+        if place:
+            board.ask(f"tap {place[1]} {place[2]} 1000")  # a finger that stays until the question is there
+            time.sleep(1.2)
+        asked = board.press(button, 3) if button else False
+        match = board.wait_for(r"\[PermissionTest\] storage (\w+)", 8)
+        time.sleep(1)  # back to the home screen
+        return ("asked, " if asked else "not asked, ") + (match[1] if match else "no answer") + \
+               ", stored: " + (board.ask(f"permissions {app}") or "?")
+
+    def check(what, button, expected):
+        result = run(button)
+        report(result == expected, what, "" if result == expected else result)
+
+    board.restart()
+    board.ask(f"permissions {app} location")  # as if this had been allowed earlier
+    check("Deny", "Deny", "asked, denied, stored: location")
+    check("Allow Once", "Allow Once", "asked, allowed, stored: location")
+    check("Once is enough until the next start", None, "not asked, allowed, stored: location")
+    board.restart()
+    check("Always Allow keeps what was allowed before", "Always Allow", "asked, allowed, stored: location,storage")
+    board.restart()
+    check("Always is remembered after a restart", None, "not asked, allowed, stored: location,storage")
+    board.ask(f"permissions {app} none")
+
+
 def suite_benchmark(board, report, save):
     board.run("com.kryonos.benchmark")
     match = board.wait_for(r"\[KryonBench\] (.*)", 120)
@@ -436,6 +478,7 @@ def suite_sound(board, report, save):
 
 SUITES = {"screens": (suite_screens, None), "images": (suite_images, "com.kryonos.imagetest"),
           "api": (suite_api, "com.kryonos.apitest"), "crypto": (suite_crypto, "com.kryonos.cryptotest"),
+          "permissions": (suite_permissions, "com.kryonos.permissiontest"),
           "sound": (suite_sound, None),
           "benchmark": (suite_benchmark, "com.kryonos.benchmark")}
 

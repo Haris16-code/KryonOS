@@ -2280,11 +2280,17 @@ void SettingsUI::drawPermissions() {
             if ((int)sub.length() > maxChars + 4) sub = sub.substring(0, maxChars + 2) + "..";
             tftInstance->drawString(sub, 16, yPos + 24, 1);
 
-            // Permission Badge
-            tftInstance->fillRoundRect(16, yPos + 38, 110, 18, 3, 0x03E0);
+            // Permission Badge: "Storage, GPS", short enough to end before the button
+            String granted;
+            for (const String& permission : entry.permissions) {
+                if (granted.length() > 0) granted += ", ";
+                granted += (permission == "storage") ? "Storage" : (permission == "location") ? "GPS" : permission;
+            }
+            int badgeW = tftInstance->textWidth(granted, 1) + 14;
+            tftInstance->fillRoundRect(16, yPos + 38, badgeW, 18, 3, 0x03E0);
             tftInstance->setTextColor(TFT_WHITE, 0x03E0);
             tftInstance->setTextDatum(MC_DATUM);
-            tftInstance->drawString("Storage: GRANTED", 71, yPos + 47, 1);
+            tftInstance->drawString(granted, 16 + badgeW / 2, yPos + 47, 1);
 
             // Revoke Button
             tftInstance->fillRoundRect(sw - 85, yPos + 22, 75, 30, 4, TFT_RED);

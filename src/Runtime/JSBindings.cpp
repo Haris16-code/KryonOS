@@ -2498,8 +2498,7 @@ duk_ret_t JSBindings::js_http_notFound(duk_context *ctx) {
 // =====================================================
 
 static String s_sandboxRoot = "";
-static std::vector<String> s_sessionGrantedPackages;
-static std::vector<String> s_sessionLocationPackages;
+static std::vector<std::pair<String, String>> s_sessionPermissions; // package and permission, until the next start
 
 void JSBindings::setSandboxRoot(const String& root) {
     s_sandboxRoot = root;
@@ -2513,16 +2512,9 @@ String JSBindings::getSandboxRoot() {
 }
 
 void JSBindings::revokeSessionPermission(const String& pkg) {
-    for (auto it = s_sessionGrantedPackages.begin(); it != s_sessionGrantedPackages.end(); ) {
-        if (*it == pkg) {
-            it = s_sessionGrantedPackages.erase(it);
-        } else {
-            ++it;
-        }
-    }
-    for (auto it = s_sessionLocationPackages.begin(); it != s_sessionLocationPackages.end(); ) {
-        if (*it == pkg) {
-            it = s_sessionLocationPackages.erase(it);
+    for (auto it = s_sessionPermissions.begin(); it != s_sessionPermissions.end(); ) {
+        if (it->first == pkg) {
+            it = s_sessionPermissions.erase(it);
         } else {
             ++it;
         }
@@ -2530,8 +2522,7 @@ void JSBindings::revokeSessionPermission(const String& pkg) {
 }
 
 void JSBindings::clearAllSessionPermissions() {
-    s_sessionGrantedPackages.clear();
-    s_sessionLocationPackages.clear();
+    s_sessionPermissions.clear();
 }
 
 String JSBindings::getAppPackageName() {
@@ -2547,11 +2538,13 @@ static String getAppPackageName() {
     return JSBindings::getAppPackageName();
 }
 
-static bool isStoragePermissionPersisted(const String& pkg) {
+// What "Always Allow" was pressed for: {"com.example.app": ["storage", "location"]}
+static const char* PERMISSIONS_FILE = "/local/system/app_permissions.json";
+
+static bool isPermissionPersisted(const String& pkg, const char* permission) {
     if (pkg.length() == 0) return true;
-    String path = "/local/system/app_permissions.json";
-    if (!FileSystem::exists(path.c_str())) return false;
-    String content = FileSystem::readTextFile(path.c_str());
+    if (!FileSystem::exists(PERMISSIONS_FILE)) return false;
+    String content = FileSystem::readTextFile(PERMISSIONS_FILE);
     if (content.length() == 0) return false;
     JsonDocument doc;
     DeserializationError err = deserializeJson(doc, content);
@@ -2559,48 +2552,45 @@ static bool isStoragePermissionPersisted(const String& pkg) {
     JsonArray arr = doc[pkg].as<JsonArray>();
     if (arr.isNull()) return false;
     for (JsonVariant v : arr) {
-        if (v.as<String>() == "storage") return true;
+        if (v.as<String>() == permission) return true;
     }
     return false;
 }
 
-static void persistStoragePermission(const String& pkg) {
-    if (pkg.length() == 0) return;
-    String path = "/local/system/app_permissions.json";
+static void persistPermission(const String& pkg, const char* permission) {
+    if (pkg.length() == 0 || isPermissionPersisted(pkg, permission)) return;
     JsonDocument doc;
-    if (FileSystem::exists(path.c_str())) {
-        String existing = FileSystem::readTextFile(path.c_str());
+    if (FileSystem::exists(PERMISSIONS_FILE)) {
+        String existing = FileSystem::readTextFile(PERMISSIONS_FILE);
         deserializeJson(doc, existing);
     }
-    JsonArray arr = doc[pkg].to<JsonArray>();
-    bool found = false;
-    for (JsonVariant v : arr) {
-        if (v.as<String>() == "storage") { found = true; break; }
-    }
-    if (!found) {
-        arr.add("storage");
-    }
+    JsonArray arr = doc[pkg].as<JsonArray>();
+    if (arr.isNull()) arr = doc[pkg].to<JsonArray>(); // to() empties a list that is there
+    arr.add(permission);
     String out;
     serializeJson(doc, out);
-    FileSystem::writeTextFile(path.c_str(), out.c_str());
+    FileSystem::writeTextFile(PERMISSIONS_FILE, out.c_str());
 }
 
-static bool isSessionStorageGranted(const String& pkg) {
-    for (const auto& p : s_sessionGrantedPackages) {
-        if (p == pkg) return true;
+static bool isGrantedForSession(const String& pkg, const String& permission) {
+    for (const auto& granted : s_sessionPermissions) {
+        if (granted.first == pkg && granted.second == permission) return true;
     }
     return false;
 }
 
-static void grantSessionStorage(const String& pkg) {
-    if (!isSessionStorageGranted(pkg)) {
-        s_sessionGrantedPackages.push_back(pkg);
+static void grantForSession(const String& pkg, const String& permission) {
+    if (!isGrantedForSession(pkg, permission)) {
+        s_sessionPermissions.push_back({pkg, permission});
     }
 }
 
-static bool promptStoragePermission(const String& pkg, const String& targetPath) {
+enum PermissionAnswer { PERMISSION_DENIED, PERMISSION_ONCE, PERMISSION_ALWAYS };
+
+// The dialog in which the user decides about a permission. The detail says what for, in 22 characters.
+static PermissionAnswer promptPermission(const char* title, const char* request, String detail, uint16_t borderColor) {
     TFT_eSPI* tft = JSBindings::getTFT();
-    if (!tft) return false;
+    if (!tft) return PERMISSION_DENIED;
 
     int sw = tft->width();
     int sh = tft->height();
@@ -2619,22 +2609,20 @@ static bool promptStoragePermission(const String& pkg, const String& targetPath)
 
     // Draw native modal dialog (centered)
     tft->fillRoundRect(boxX, boxY, boxW, boxH, 8, TFT_DARKGREY);
-    tft->drawRoundRect(boxX, boxY, boxW, boxH, 8, TFT_WHITE);
+    tft->drawRoundRect(boxX, boxY, boxW, boxH, 8, borderColor);
 
     tft->setTextDatum(MC_DATUM);
     tft->setTextColor(TFT_GOLD, TFT_DARKGREY);
-    tft->drawString("Storage Permission", cx, boxY + 18, 2);
+    tft->drawString(title, cx, boxY + 18, 2);
 
     tft->setTextColor(TFT_WHITE, TFT_DARKGREY);
-    tft->drawString("App requests external access:", cx, boxY + 42, 2);
+    tft->drawString(request, cx, boxY + 42, 2);
 
-    // Target path snippet
-    String displayPath = targetPath;
-    if (displayPath.length() > 22) {
-        displayPath = displayPath.substring(0, 19) + "...";
+    if (detail.length() > 22) {
+        detail = detail.substring(0, 19) + "...";
     }
     tft->setTextColor(TFT_CYAN, TFT_DARKGREY);
-    tft->drawString(displayPath, cx, boxY + 62, 2);
+    tft->drawString(detail, cx, boxY + 62, 2);
 
     // Buttons
     // 1. Allow Once (Session)
@@ -2652,27 +2640,28 @@ static bool promptStoragePermission(const String& pkg, const String& targetPath)
     tft->setTextColor(TFT_WHITE, TFT_RED);
     tft->drawString("Deny", cx, btn3Y + btnH / 2, 2);
 
-    // Wait for touch with watchdog reset
+    // The finger that is still on the app's own button must not answer the question: one of these buttons may
+    // have appeared right below it.
     uint16_t tx = 0, ty = 0;
+    while (TouchDriver::getTouch(&tx, &ty)) { delay(10); esp_task_wdt_reset(); }
+
+    // Wait for touch with watchdog reset
     while (true) {
         if (TouchDriver::getTouch(&tx, &ty)) {
             // Button 1: Allow Once
             if (tx >= btnX && tx <= (btnX + btnW) && ty >= btn1Y && ty <= (btn1Y + btnH)) {
                 while (TouchDriver::getTouch(&tx, &ty)) { delay(10); esp_task_wdt_reset(); }
-                grantSessionStorage(pkg);
-                return true;
+                return PERMISSION_ONCE;
             }
             // Button 2: Always Allow
             else if (tx >= btnX && tx <= (btnX + btnW) && ty >= btn2Y && ty <= (btn2Y + btnH)) {
                 while (TouchDriver::getTouch(&tx, &ty)) { delay(10); esp_task_wdt_reset(); }
-                grantSessionStorage(pkg);
-                persistStoragePermission(pkg);
-                return true;
+                return PERMISSION_ALWAYS;
             }
             // Button 3: Deny
             else if (tx >= btnX && tx <= (btnX + btnW) && ty >= btn3Y && ty <= (btn3Y + btnH)) {
                 while (TouchDriver::getTouch(&tx, &ty)) { delay(10); esp_task_wdt_reset(); }
-                return false;
+                return PERMISSION_DENIED;
             }
         }
         delay(20);
@@ -2680,134 +2669,22 @@ static bool promptStoragePermission(const String& pkg, const String& targetPath)
     }
 }
 
-static bool isLocationPermissionPersisted(const String& pkg) {
-    if (pkg.length() == 0) return true;
-    String path = "/local/system/app_permissions.json";
-    if (!FileSystem::exists(path.c_str())) return false;
-    String content = FileSystem::readTextFile(path.c_str());
-    if (content.length() == 0) return false;
-    JsonDocument doc;
-    DeserializationError err = deserializeJson(doc, content);
-    if (err) return false;
-    JsonArray arr = doc[pkg].as<JsonArray>();
-    if (arr.isNull()) return false;
-    for (JsonVariant v : arr) {
-        if (v.as<String>() == "location") return true;
-    }
-    return false;
-}
+// Asks the user unless this app already has the permission.
+static bool requestPermission(const String& pkg, const char* permission, const char* title, const char* request,
+                              const String& detail, uint16_t borderColor) {
+    if (isGrantedForSession(pkg, permission) || isPermissionPersisted(pkg, permission)) return true;
 
-static void persistLocationPermission(const String& pkg) {
-    if (pkg.length() == 0) return;
-    String path = "/local/system/app_permissions.json";
-    JsonDocument doc;
-    if (FileSystem::exists(path.c_str())) {
-        String existing = FileSystem::readTextFile(path.c_str());
-        deserializeJson(doc, existing);
-    }
-    JsonArray arr = doc[pkg].to<JsonArray>();
-    bool found = false;
-    for (JsonVariant v : arr) {
-        if (v.as<String>() == "location") { found = true; break; }
-    }
-    if (!found) {
-        arr.add("location");
-    }
-    String out;
-    serializeJson(doc, out);
-    FileSystem::writeTextFile(path.c_str(), out.c_str());
-}
-
-static bool isSessionLocationGranted(const String& pkg) {
-    for (const auto& p : s_sessionLocationPackages) {
-        if (p == pkg) return true;
-    }
-    return false;
-}
-
-static void grantSessionLocation(const String& pkg) {
-    if (!isSessionLocationGranted(pkg)) {
-        s_sessionLocationPackages.push_back(pkg);
-    }
-}
-
-static bool promptLocationPermission(const String& pkg) {
-    TFT_eSPI* tft = JSBindings::getTFT();
-    if (!tft) return false;
-
-    int sw = tft->width();
-    int sh = tft->height();
-    int boxW = 220;
-    int boxH = (sh < 260) ? 200 : 220;
-    int boxX = (sw - boxW) / 2;
-    int boxY = (sh - boxH) / 2;
-    int cx = sw / 2;
-    int btnX = boxX + 10;
-    int btnW = boxW - 20;
-    int btnH = (sh < 260) ? 28 : 32;
-    int btnStep = (sh < 260) ? 35 : 40;
-    int btn1Y = boxY + ((sh < 260) ? 82 : 90);
-    int btn2Y = btn1Y + btnStep;
-    int btn3Y = btn2Y + btnStep;
-
-    tft->fillRoundRect(boxX, boxY, boxW, boxH, 8, TFT_DARKGREY);
-    tft->drawRoundRect(boxX, boxY, boxW, boxH, 8, TFT_GOLD);
-
-    tft->setTextDatum(MC_DATUM);
-    tft->setTextColor(TFT_GOLD, TFT_DARKGREY);
-    tft->drawString("Location Permission", cx, boxY + 18, 2);
-
-    tft->setTextColor(TFT_WHITE, TFT_DARKGREY);
-    tft->drawString("App requests GPS location:", cx, boxY + 42, 2);
-
-    String displayPkg = pkg.length() > 0 ? pkg : "Application";
-    if (displayPkg.length() > 22) displayPkg = displayPkg.substring(0, 19) + "...";
-    tft->setTextColor(TFT_CYAN, TFT_DARKGREY);
-    tft->drawString(displayPkg, cx, boxY + 62, 2);
-
-    // 1. Allow Once
-    tft->fillRoundRect(btnX, btn1Y, btnW, btnH, 4, TFT_BLUE);
-    tft->setTextColor(TFT_WHITE, TFT_BLUE);
-    tft->drawString("Allow Once", cx, btn1Y + btnH / 2, 2);
-
-    // 2. Always Allow
-    tft->fillRoundRect(btnX, btn2Y, btnW, btnH, 4, TFT_GREEN);
-    tft->setTextColor(TFT_BLACK, TFT_GREEN);
-    tft->drawString("Always Allow", cx, btn2Y + btnH / 2, 2);
-
-    // 3. Deny
-    tft->fillRoundRect(btnX, btn3Y, btnW, btnH, 4, TFT_RED);
-    tft->setTextColor(TFT_WHITE, TFT_RED);
-    tft->drawString("Deny", cx, btn3Y + btnH / 2, 2);
-
-    uint16_t tx = 0, ty = 0;
-    while (true) {
-        if (TouchDriver::getTouch(&tx, &ty)) {
-            if (tx >= btnX && tx <= (btnX + btnW) && ty >= btn1Y && ty <= (btn1Y + btnH)) {
-                while (TouchDriver::getTouch(&tx, &ty)) { delay(10); esp_task_wdt_reset(); }
-                grantSessionLocation(pkg);
-                return true;
-            } else if (tx >= btnX && tx <= (btnX + btnW) && ty >= btn2Y && ty <= (btn2Y + btnH)) {
-                while (TouchDriver::getTouch(&tx, &ty)) { delay(10); esp_task_wdt_reset(); }
-                grantSessionLocation(pkg);
-                persistLocationPermission(pkg);
-                return true;
-            } else if (tx >= btnX && tx <= (btnX + btnW) && ty >= btn3Y && ty <= (btn3Y + btnH)) {
-                while (TouchDriver::getTouch(&tx, &ty)) { delay(10); esp_task_wdt_reset(); }
-                return false;
-            }
-        }
-        delay(20);
-        esp_task_wdt_reset();
-    }
+    PermissionAnswer answer = promptPermission(title, request, detail, borderColor);
+    if (answer == PERMISSION_DENIED) return false;
+    grantForSession(pkg, permission);
+    if (answer == PERMISSION_ALWAYS) persistPermission(pkg, permission);
+    return true;
 }
 
 bool JSBindings::checkLocationPermission() {
     String pkg = getAppPackageName();
-    if (isSessionLocationGranted(pkg) || isLocationPermissionPersisted(pkg)) {
-        return true;
-    }
-    return promptLocationPermission(pkg);
+    return requestPermission(pkg, "location", "Location Permission", "App requests GPS location:",
+                             pkg.length() > 0 ? pkg : "Application", TFT_GOLD);
 }
 
 bool JSBindings::promptEnableGPSMasterSwitch() {
@@ -2848,6 +2725,7 @@ bool JSBindings::promptEnableGPSMasterSwitch() {
     tft->drawString("Cancel", btn2X + btnW / 2, btnY + btnH / 2, 2);
 
     uint16_t tx = 0, ty = 0;
+    while (TouchDriver::getTouch(&tx, &ty)) { delay(10); esp_task_wdt_reset(); } // still on the app's button
     while (true) {
         if (TouchDriver::getTouch(&tx, &ty)) {
             if (tx >= btn1X && tx <= (btn1X + btnW) && ty >= btnY && ty <= (btnY + btnH)) {
@@ -2908,13 +2786,8 @@ static bool isPathAllowed(const char* rawPath) {
     }
 
     // Accessing outside app folder: Check if granted or prompt user
-    String pkg = getAppPackageName();
-    if (isSessionStorageGranted(pkg) || isStoragePermissionPersisted(pkg)) {
-        return true;
-    }
-
-    // Trigger native permission dialog
-    return promptStoragePermission(pkg, normalized);
+    return requestPermission(getAppPackageName(), "storage", "Storage Permission", "App requests external access:",
+                             normalized, TFT_WHITE);
 }
 
 duk_ret_t JSBindings::js_readTextFile(duk_context *ctx) {
@@ -3391,13 +3264,7 @@ duk_ret_t JSBindings::js_fs_pick(duk_context *ctx) {
     }
 
     String pkg = getAppPackageName();
-    if (pkg.length() > 0) {
-        bool found = false;
-        for (const auto& p : s_sessionGrantedPackages) {
-            if (p == pkg) { found = true; break; }
-        }
-        if (!found) s_sessionGrantedPackages.push_back(pkg);
-    }
+    if (pkg.length() > 0) grantForSession(pkg, "storage");
 
     duk_push_string(ctx, result.c_str());
     return 1;
@@ -3436,13 +3303,7 @@ duk_ret_t JSBindings::js_fs_pickDir(duk_context *ctx) {
     }
 
     String pkg = getAppPackageName();
-    if (pkg.length() > 0) {
-        bool found = false;
-        for (const auto& p : s_sessionGrantedPackages) {
-            if (p == pkg) { found = true; break; }
-        }
-        if (!found) s_sessionGrantedPackages.push_back(pkg);
-    }
+    if (pkg.length() > 0) grantForSession(pkg, "storage");
 
     duk_push_string(ctx, result.c_str());
     return 1;
