@@ -29,6 +29,7 @@ static uint8_t* s_waitingBytes = nullptr;
 static File s_file;
 static String s_path;
 static uint32_t s_samplesWanted = 0;
+static bool s_noRoom = false;                     // for all the samples the app asked for
 
 // ============================================================
 // READING THE MICROPHONE
@@ -112,6 +113,13 @@ static bool listen() {
 
 static const size_t HEADER_BYTES = 44;
 
+// How many samples the internal storage still has room for. The system needs some of it for its own files.
+static uint32_t samplesThatFit() {
+    const size_t kept = 32 * 1024;
+    const size_t room = FileSystem::getFreeSpace("/local");
+    return room > kept ? (room - kept) / 100 * 99 / sizeof(int16_t) : 0; // 1 %: what the storage adds to each block
+}
+
 static bool writeHeader(uint32_t samples) {
     struct {
         char riff[4] = {'R', 'I', 'F', 'F'};
@@ -170,6 +178,7 @@ static void writeTask(void*) {
     }
     if (s_samplesLost > 0) Serial.printf("[Microphone] %u samples lost\n", (unsigned)s_samplesLost);
     if (failed) Serial.println("[Microphone] The recording is cut short: the file cannot be written");
+    else if (s_noRoom && written == s_samplesWanted) Serial.println("[Microphone] The recording is cut short: the drive is full");
     s_writing = false;
     vTaskDelete(nullptr);
 }
@@ -209,7 +218,16 @@ bool Microphone::record(const char* path, uint32_t seconds) {
     if (!s_file) return false;
     s_samplesWanted = seconds * RECORDING_RATE;
     s_samplesLost = 0;
-    if (!writeHeader(s_samplesWanted)) {
+    s_noRoom = false;
+    if (strncmp(path, "/sd/", 4) != 0) {
+        // Once the drive is full, the header cannot be corrected any more, see writeTask(). So it must be right from
+        // the beginning, for a recording that ends before that.
+        s_file.flush(); // gives back the room of an older file with this name
+        const uint32_t fit = samplesThatFit();
+        s_noRoom = fit < s_samplesWanted;
+        if (s_noRoom) s_samplesWanted = fit;
+    }
+    if (s_samplesWanted == 0 || !writeHeader(s_samplesWanted)) {
         s_file.close();
         return false;
     }
