@@ -41,6 +41,8 @@ Keep your fingers off the screen meanwhile: the board also reacts to them. The t
 
 With `--save`, every compared picture is kept, the one on the screen above the expected one. `com.kryonos.imagetest` also works without a computer: the two rows on each of its pages must look the same.
 
+`com.kryonos.ledtest` shows the colours of the RGB LED on boards that have one. No suite can see the LED, so compare it with the framed square on the screen.
+
 > **Never release an image with the test console.** Whoever is connected to the serial port can then operate the device and allow what an application asks for. Without the build flag it is not in the image.
 
 To add a picture, add it to `tools/make_test_pictures.py` and to the list of pages in `com.kryonos.imagetest/main.js`. To add a test for a system screen, use `press`: it looks for a text on the screen and presses it where it is drawn, so it works on every screen size and also finds buttons that react in the wrong place.
