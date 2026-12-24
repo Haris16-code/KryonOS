@@ -79,11 +79,22 @@
     function allow() {
         allowed = Microphone.requestPermission();
         draw();                                 // the question has covered the screen
-        if (!allowed) showState("Not allowed to listen");
-        return allowed;
+        if (!allowed) {
+            showState("Not allowed to listen");
+            console.log("[Recorder] level without permission: " + Microphone.getLevel());
+        }
+    }
+
+    function record() {
+        Speaker.stop();
+        var started = Microphone.record(RECORDING, SECONDS);  // asks if the answer was "Deny" before
+        if (!allowed) draw();
+        if (started) allowed = true;
+        else showState("Not recorded");
     }
 
     draw();
+    console.log("[Recorder] microphone: " + Device.hasMicrophone());
     if (!Device.hasMicrophone()) {
         showState("This board has no microphone");
         System.delay(3000);
@@ -104,12 +115,9 @@
             Microphone.stop();
             Speaker.stop();
         }
-        if (button === "RECORD" && (allowed || allow())) {
-            Speaker.stop();
-            if (!Microphone.record(RECORDING, SECONDS)) showState("The file cannot be written");
-        }
+        if (button === "RECORD") record();
 
-        if (allowed) {
+        if (allowed || Microphone.isRecording()) {
             showLevel(Microphone.getLevel());
             showState(Microphone.isRecording() ? "Recording" : Speaker.isPlaying() ? "Playing" : "Ready");
         }

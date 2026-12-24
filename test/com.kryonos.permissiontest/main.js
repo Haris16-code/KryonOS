@@ -19,5 +19,6 @@
     while (!System.getTouch().touched) System.delay(10);
     var written = FS.writeTextFile("/local/permission_test.txt", "written by the permission test");
     if (written) FS.deleteFile("/local/permission_test.txt");
+    while (System.getTouch().touched) System.delay(10);  // or the home screen would take this finger
     console.log("[PermissionTest] storage " + (written ? "allowed" : "denied"));
 })();

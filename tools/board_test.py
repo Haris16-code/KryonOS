@@ -330,7 +330,7 @@ def suite_api(board, report, save):
             report(False, match[1][5:])
         else:
             answered += match[3] == "ok"
-            time.sleep(0.4)
+            time.sleep(0.8)  # until this press is over: the next one would take its place
             answer = board.send("press Allow Once")  # there may be another one
     report(False, "API suite", "did not finish")
 
@@ -353,7 +353,7 @@ def suite_permissions(board, report, save):
         place = board.wait_for(r"\[PermissionTest\] button (\d+) (\d+)", 8)
         if place:
             board.ask(f"tap {place[1]} {place[2]} 1000")  # a finger that stays until the question is there
-            time.sleep(1.2)
+            time.sleep(1.6)
         asked = board.press(button, 3) if button else False
         match = board.wait_for(r"\[PermissionTest\] storage (\w+)", 8)
         time.sleep(1)  # back to the home screen
@@ -381,11 +381,13 @@ def suite_microphone(board, report, save):
     recording = f"/local/apps/{app}/recording.wav"
 
     def state(text, seconds=8):
-        return board.wait_for(r"\[Recorder\] " + text, seconds) is not None
+        return board.wait_for(r"\[Recorder\] " + text, seconds)
 
     def fetch():
         """The recording's header and samples."""
         data = board.get(recording)
+        if len(data) < 44 + 3 * 3200 or len(data) % 2:
+            raise BoardError(f"the recording has only {len(data)} bytes")
         samples = array.array("h", data[44:])
         if sys.byteorder == "big":
             samples.byteswap()
@@ -393,10 +395,16 @@ def suite_microphone(board, report, save):
 
     board.ask(f"permissions {app} none")
     board.run(app)
-    if not board.press("Deny"):
+    there = state(r"microphone: \w+")
+    if there and there[0].endswith("false"):
+        if board.sound(200) is not None:  # a codec that hears itself has one
+            return report(False, "The microphone is there", "")
         print("  no microphone on this board")
         return
-    report(state("Not allowed to listen"), "Deny", "")
+    denied = board.press("Deny") and state("Not allowed to listen") and state("level without permission: 0")
+    report(denied, "Deny", "")
+    denied = board.press("RECORD") and board.press("Deny") and state("Not recorded")
+    report(denied and not state("Recording", 1.5), "Deny records nothing", "")
     asked = board.press("RECORD") and board.press("Allow Once")
     report(asked and state("Recording"), "RECORD asks again", "")
 

@@ -2329,6 +2329,8 @@ void JSBindings::pollActiveWebSockets(duk_context *ctx) {
     }
 }
 
+static bool s_microphoneDenied = false; // by the last answer in this app
+
 void JSBindings::cleanup(duk_context *ctx) {
     if (tftSprite) {
         tftSprite->deleteSprite();
@@ -2349,6 +2351,7 @@ void JSBindings::cleanup(duk_context *ctx) {
     PWMEngine::reset();
     I2CEngine::reset();
     Microphone::stop();
+    s_microphoneDenied = false;
     if (hasRGBLED()) setRGBLED(0, 0, 0);
     IPCManager::clearMessageCallback();
     LocalAI::AIEngine::getInstance().unload();
@@ -2592,6 +2595,17 @@ static void grantForSession(const String& pkg, const String& permission) {
 
 enum PermissionAnswer { PERMISSION_DENIED, PERMISSION_ONCE, PERMISSION_ALWAYS };
 
+// The finger that is on the app's own button must not answer a question: the button for "yes" may have appeared
+// right below it. Nor must a second tap or a bouncing contact, so the screen has to be free for a while.
+static void waitForFreeScreen() {
+    uint16_t x = 0, y = 0;
+    for (uint32_t freeSince = millis(); millis() - freeSince < 400;) {
+        if (TouchDriver::getTouch(&x, &y)) freeSince = millis();
+        delay(10);
+        esp_task_wdt_reset();
+    }
+}
+
 // The dialog in which the user decides about a permission. The detail says what for, in 22 characters.
 static PermissionAnswer promptPermission(const char* title, const char* request, String detail, uint16_t borderColor) {
     TFT_eSPI* tft = JSBindings::getTFT();
@@ -2645,28 +2659,31 @@ static PermissionAnswer promptPermission(const char* title, const char* request,
     tft->setTextColor(TFT_WHITE, TFT_RED);
     tft->drawString("Deny", cx, btn3Y + btnH / 2, 2);
 
-    // The finger that is still on the app's own button must not answer the question: one of these buttons may
-    // have appeared right below it.
-    uint16_t tx = 0, ty = 0;
-    while (TouchDriver::getTouch(&tx, &ty)) { delay(10); esp_task_wdt_reset(); }
+    waitForFreeScreen();
+
+    // Not every app draws its picture again, and the question must not look as if it were still open
+    auto closed = [&](PermissionAnswer answer) {
+        uint16_t x = 0, y = 0;
+        while (TouchDriver::getTouch(&x, &y)) { delay(10); esp_task_wdt_reset(); }
+        tft->fillRect(boxX, boxY, boxW, boxH, TFT_BLACK);
+        return answer;
+    };
 
     // Wait for touch with watchdog reset
+    uint16_t tx = 0, ty = 0;
     while (true) {
         if (TouchDriver::getTouch(&tx, &ty)) {
             // Button 1: Allow Once
             if (tx >= btnX && tx <= (btnX + btnW) && ty >= btn1Y && ty <= (btn1Y + btnH)) {
-                while (TouchDriver::getTouch(&tx, &ty)) { delay(10); esp_task_wdt_reset(); }
-                return PERMISSION_ONCE;
+                return closed(PERMISSION_ONCE);
             }
             // Button 2: Always Allow
             else if (tx >= btnX && tx <= (btnX + btnW) && ty >= btn2Y && ty <= (btn2Y + btnH)) {
-                while (TouchDriver::getTouch(&tx, &ty)) { delay(10); esp_task_wdt_reset(); }
-                return PERMISSION_ALWAYS;
+                return closed(PERMISSION_ALWAYS);
             }
             // Button 3: Deny
             else if (tx >= btnX && tx <= (btnX + btnW) && ty >= btn3Y && ty <= (btn3Y + btnH)) {
-                while (TouchDriver::getTouch(&tx, &ty)) { delay(10); esp_task_wdt_reset(); }
-                return PERMISSION_DENIED;
+                return closed(PERMISSION_DENIED);
             }
         }
         delay(20);
@@ -2694,8 +2711,9 @@ bool JSBindings::checkLocationPermission() {
 
 bool JSBindings::checkMicrophonePermission() {
     String pkg = getAppPackageName();
-    return requestPermission(pkg, "microphone", "Microphone Permission", "App wants to listen:",
-                             pkg.length() > 0 ? pkg : "Application", TFT_GOLD);
+    s_microphoneDenied = !requestPermission(pkg, "microphone", "Microphone Permission", "App wants to listen:",
+                                            pkg.length() > 0 ? pkg : "Application", TFT_GOLD);
+    return !s_microphoneDenied;
 }
 
 bool JSBindings::promptEnableGPSMasterSwitch() {
@@ -2735,16 +2753,18 @@ bool JSBindings::promptEnableGPSMasterSwitch() {
     tft->setTextColor(TFT_WHITE, TFT_RED);
     tft->drawString("Cancel", btn2X + btnW / 2, btnY + btnH / 2, 2);
 
+    waitForFreeScreen();
     uint16_t tx = 0, ty = 0;
-    while (TouchDriver::getTouch(&tx, &ty)) { delay(10); esp_task_wdt_reset(); } // still on the app's button
     while (true) {
         if (TouchDriver::getTouch(&tx, &ty)) {
             if (tx >= btn1X && tx <= (btn1X + btnW) && ty >= btnY && ty <= (btnY + btnH)) {
                 while (TouchDriver::getTouch(&tx, &ty)) { delay(10); esp_task_wdt_reset(); }
+                tft->fillRect(boxX, boxY, boxW, boxH, TFT_BLACK);
                 GPSEngine::setMasterEnabled(true);
                 return true;
             } else if (tx >= btn2X && tx <= (btn2X + btnW) && ty >= btnY && ty <= (btnY + btnH)) {
                 while (TouchDriver::getTouch(&tx, &ty)) { delay(10); esp_task_wdt_reset(); }
+                tft->fillRect(boxX, boxY, boxW, boxH, TFT_BLACK);
                 return false;
             }
         }
@@ -3620,8 +3640,9 @@ duk_ret_t JSBindings::js_microphone_requestPermission(duk_context *ctx) {
     return 1;
 }
 
+// An app calls this for every picture, so it does not ask again after "Deny": there would be no way out of the question.
 duk_ret_t JSBindings::js_microphone_getLevel(duk_context *ctx) {
-    bool allowed = Microphone::isAvailable() && checkMicrophonePermission();
+    bool allowed = Microphone::isAvailable() && !s_microphoneDenied && checkMicrophonePermission();
     duk_push_int(ctx, allowed ? Microphone::getLevel() : 0);
     return 1;
 }

@@ -25,7 +25,7 @@ extern TFT_eSPI tft;
 extern int currentState;
 
 static const uint32_t PRESS_MS = 150;     // long enough for the slowest screen, too short to repeat
-static const uint32_t ARRIVES_MS = 100;   // a finger is not there in the moment in which a button is drawn
+static const uint32_t ARRIVES_MS = 500;   // a permission question ignores fingers for its first 400 ms
 static const size_t MAX_LINE = 200;
 static const size_t TRANSFER_BLOCK = 64;  // tools/board_test.py has the same number
 static const int TEXT_HEIGHT = 16;        // font 2, the font of every button in the system
