@@ -15,6 +15,7 @@ Suites (all of them when none is named):
     crypto      com.kryonos.cryptotest
     permissions com.kryonos.permissiontest: "Deny", "Allow Once" and "Always Allow" do what they say
     sound       tones and files are played, and what reaches the codec is recorded and measured
+    microphone  com.kryonos.microphonetest: a recording is made, fetched and measured
     benchmark   com.kryonos.benchmark, only reports the scores
 
 The exit code is 0 when everything passed. Needs pyserial.
@@ -173,6 +174,26 @@ class Board:
             if frames and len(samples) == frames * 2:
                 return rate, samples[0::2], samples[1::2]
         raise BoardError("the recording arrived incomplete")
+
+    def get(self, path):
+        """Fetches a file from the board."""
+        for _ in range(3):
+            end = self.send("send " + path)
+            pieces = {}
+            for line in self.lines(60):
+                match = re.search(r"\[TEST\] bytes (\d+) ([A-Za-z0-9+/]+=*)$", line)
+                if match and len(match[2]) % 4 == 0:
+                    pieces[int(match[1])] = base64.b64decode(match[2])
+                    continue
+                match = re.search(end, line)
+                if match and match[1] == "failed":
+                    raise BoardError(f"{path}{match[2]}")
+                if match:
+                    data = b"".join(pieces[i] for i in sorted(pieces))
+                    if len(data) == int(match[2]):
+                        return data
+                    break
+        raise BoardError(f"{path} arrived incomplete")
 
     def press(self, text, seconds=5):
         """Presses a text on the screen, which may still have to appear. False if it does not."""
@@ -353,6 +374,60 @@ def suite_permissions(board, report, save):
     board.ask(f"permissions {app} none")
 
 
+def suite_microphone(board, report, save):
+    app = "com.kryonos.microphonetest"
+    recording = f"/local/apps/{app}/recording.wav"
+
+    def state(text, seconds=8):
+        return board.wait_for(r"\[Recorder\] " + text, seconds) is not None
+
+    def fetch():
+        """The recording's header and samples."""
+        data = board.get(recording)
+        samples = array.array("h", data[44:])
+        if sys.byteorder == "big":
+            samples.byteswap()
+        return struct.unpack("<4sI8sIHHIIHH4sI", data[:44]), samples
+
+    board.ask(f"permissions {app} none")
+    board.run(app)
+    if not board.press("Deny"):
+        print("  no microphone on this board")
+        return
+    report(state("Not allowed to listen"), "Deny", "")
+    asked = board.press("RECORD") and board.press("Allow Once")
+    report(asked and state("Recording"), "RECORD asks again", "")
+
+    # The tone sets the sample rate that the microphone has to share to 44.1 kHz
+    time.sleep(1.5)
+    board.press("TONE")
+    report(state("Ready"), "Recording ends", "")
+    header, samples = fetch()
+    length = len(samples) / 16000
+    good = header[0] == b"RIFF" and header[4:10] == (1, 1, 16000, 32000, 2, 16) and header[11] == len(samples) * 2
+    report(good and length == 5, "WAV file", f"{length:.2f} s, header {'right' if good else header}")
+    if save:
+        with open(os.path.join(save, "recording.wav"), "wb") as f:
+            f.write(board.get(recording))
+    pieces = [samples[i:i + 1600] for i in range(1600, len(samples) - 1600, 1600)]
+    report(all(loudness(p) > 0 for p in pieces), "Something is heard all the time",
+           f"level {min(map(loudness, pieces)):.0f} to {max(map(loudness, pieces)):.0f}")
+    # Whether a speaker is connected is not known here, so this is no failure
+    heard = [p for p in pieces if purity(p, 3000, 16000) > 0.5]
+    print(f"        the tone of 3000 Hz for 1.0 s is heard for {len(heard) / 10:.1f} s")
+
+    began = board.press("RECORD") and state("Recording")
+    time.sleep(1)
+    board.press("STOP")
+    report(began and state("Ready", 20), "STOP", "")
+    header, samples = fetch()
+    report(0.5 < len(samples) / 16000 < 4 and header[11] == len(samples) * 2, "Its length is in the header",
+           f"{len(samples) / 16000:.2f} s")
+    board.press("PLAY")
+    report(state("Playing") and state("Ready"), "PLAY", "")
+    board.press("EXIT")
+
+
 def suite_benchmark(board, report, save):
     board.run("com.kryonos.benchmark")
     match = board.wait_for(r"\[KryonBench\] (.*)", 120)
@@ -479,7 +554,7 @@ def suite_sound(board, report, save):
 SUITES = {"screens": (suite_screens, None), "images": (suite_images, "com.kryonos.imagetest"),
           "api": (suite_api, "com.kryonos.apitest"), "crypto": (suite_crypto, "com.kryonos.cryptotest"),
           "permissions": (suite_permissions, "com.kryonos.permissiontest"),
-          "sound": (suite_sound, None),
+          "sound": (suite_sound, None), "microphone": (suite_microphone, "com.kryonos.microphonetest"),
           "benchmark": (suite_benchmark, "com.kryonos.benchmark")}
 
 

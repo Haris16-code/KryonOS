@@ -1822,6 +1822,35 @@ if (Device.hasKeyboard()) {
 
 ---
 
+### 19.5 Microphone API (`Microphone` / `System.microphone`)
+
+Records from the microphone of boards that have one behind their sound codec (LCDwiki ES3C28P, Guition JC4880P443C). Elsewhere `Device.hasMicrophone()` is `false` and the calls do nothing.
+
+The user is asked for the `microphone` permission the first time an app wants to listen. A recording runs in the background, also while a sound plays, and ends when the app does.
+
+| Method | Parameters | Return Type | Description |
+| :--- | :--- | :--- | :--- |
+| `Device.hasMicrophone()` | *None* | `Boolean` | Returns `true` if the board has a microphone. `Microphone.isAvailable()` is the same. |
+| `Microphone.requestPermission()` | *None* | `Boolean` | Asks the user, unless that is already decided. `getLevel()` and `record()` ask by themselves if this was not called. |
+| `Microphone.getLevel()` | *None* | `Number` | How loud it is now, from 0 to 100. A step is 0.8 dB. |
+| `Microphone.record(path, seconds)` | `path`: String, `seconds`: Number | `Boolean` | Starts to record a WAV file (16 kHz, mono, 16 bits: 32 KB per second). Returns `false` if this is not allowed, a recording is already running or the file cannot be written. |
+| `Microphone.isRecording()` | *None* | `Boolean` | Returns `true` until the file is complete. |
+| `Microphone.stop()` | *None* | `undefined` | Ends the recording early and waits until the file is complete. |
+
+```javascript
+var FILE = "/local/apps/com.example.memo/memo.wav";
+
+if (Device.hasMicrophone() && Microphone.record(FILE, 5)) {
+    while (Microphone.isRecording()) {
+        System.fillRect(0, 0, Microphone.getLevel() * 2, 10, System.color(0, 180, 60));
+        System.delay(50);
+    }
+    Speaker.playWav(FILE);
+}
+```
+
+---
+
 ## 20. Bluetooth Subsystem API (`Bluetooth`)
 
 The `Bluetooth` API provides native asynchronous hardware control over the 2.4 GHz Bluetooth controller across both ESP32-S3 (BLE 5.0) and classic ESP32 hardware.

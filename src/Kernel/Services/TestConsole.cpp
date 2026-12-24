@@ -305,6 +305,27 @@ static void sendSound(int ms, const String &what) {
 }
 
 // ============================================================
+// FILES TO THE COMPUTER
+// ============================================================
+static void sendFile(const String &path) {
+    if (FileSystem::isSystemPath(path.c_str())) return answer("failed: not a file for others");
+    File file = FileSystem::openFile(path.c_str(), "r");
+    if (!file) return answer("failed: no such file");
+    uint8_t piece[384];
+    char text[sizeof(piece) * 4 / 3 + 40];
+    for (size_t at = 0, got; (got = file.read(piece, sizeof(piece))) > 0; at += got) {
+        size_t written = 0;
+        int begin = snprintf(text, sizeof(text), "[TEST] bytes %u ", (unsigned)at);
+        mbedtls_base64_encode((unsigned char *)text + begin, sizeof(text) - begin - 1, &written, piece, got);
+        text[begin + written] = '\n';
+        text[begin + written + 1] = '\0';
+        sendLine(text);
+    }
+    answer("ok " + String(file.size()));
+    file.close();
+}
+
+// ============================================================
 // STORED PERMISSIONS
 // ============================================================
 // permissions <package> [<name>,<name> | none]: what the user has allowed this app for good. With names, or
@@ -346,7 +367,8 @@ static void command(String line) {
     if (line.startsWith("#") && space > 0) {
         s_number = line.substring(0, space + 1);
         line = line.substring(space + 1);
-        if (s_number == s_answeredNumber && !line.startsWith("screen") && !line.startsWith("sound")) return answer(s_lastAnswer);
+        if (s_number == s_answeredNumber && !line.startsWith("screen") && !line.startsWith("sound") &&
+            !line.startsWith("send")) return answer(s_lastAnswer);
     }
 
     space = line.indexOf(' ');
@@ -380,6 +402,8 @@ static void command(String line) {
         storedPermissions(arguments);
     } else if (name == "receive") {
         receiveFile(arguments);
+    } else if (name == "send") {
+        sendFile(arguments);
     } else if (name == "check") {
         checkFile(arguments);
     } else if (name == "wifi") {
@@ -394,7 +418,7 @@ static void command(String line) {
     } else {
         answer("failed: info, tap <x> <y> [ms], press <text>, screen [<x> <y> <w> <h>], run <app folder>, "
                "sound <ms> [tone <frequency> <ms> | <file>], permissions <package> [<name>,<name> | none], "
-               "receive <path> <size>, check <path>, wifi, reboot");
+               "receive <path> <size>, send <path>, check <path>, wifi, reboot");
     }
 }
 

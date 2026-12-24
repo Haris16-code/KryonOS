@@ -6,6 +6,7 @@
 #include "../Hal/I2C/I2CEngine.h"
 #include "../Hal/Crypto/CryptoEngine.h"
 #include "../Hal/Audio/AudioEngine.h"
+#include "../Hal/Audio/Microphone.h"
 #include "../Hal/Graphics/ImageRenderer.h"
 #include "../Kernel/Services/NotificationManager.h"
 #include "../Kernel/Services/IPCManager.h"
@@ -2345,6 +2346,7 @@ void JSBindings::cleanup(duk_context *ctx) {
 
     PWMEngine::reset();
     I2CEngine::reset();
+    Microphone::stop();
     IPCManager::clearMessageCallback();
     LocalAI::AIEngine::getInstance().unload();
     HTTPServerEngine::reset(ctx);
@@ -2684,6 +2686,12 @@ static bool requestPermission(const String& pkg, const char* permission, const c
 bool JSBindings::checkLocationPermission() {
     String pkg = getAppPackageName();
     return requestPermission(pkg, "location", "Location Permission", "App requests GPS location:",
+                             pkg.length() > 0 ? pkg : "Application", TFT_GOLD);
+}
+
+bool JSBindings::checkMicrophonePermission() {
+    String pkg = getAppPackageName();
+    return requestPermission(pkg, "microphone", "Microphone Permission", "App wants to listen:",
                              pkg.length() > 0 ? pkg : "Application", TFT_GOLD);
 }
 
@@ -3596,6 +3604,53 @@ duk_ret_t JSBindings::js_speaker_isMuted(duk_context *ctx) {
 // Device Information Bindings
 // =====================================================
 
+// =====================================================
+// Microphone Bindings
+// =====================================================
+duk_ret_t JSBindings::js_microphone_isAvailable(duk_context *ctx) {
+    duk_push_boolean(ctx, Microphone::isAvailable());
+    return 1;
+}
+
+duk_ret_t JSBindings::js_microphone_requestPermission(duk_context *ctx) {
+    duk_push_boolean(ctx, Microphone::isAvailable() && checkMicrophonePermission());
+    return 1;
+}
+
+duk_ret_t JSBindings::js_microphone_getLevel(duk_context *ctx) {
+    bool allowed = Microphone::isAvailable() && checkMicrophonePermission();
+    duk_push_int(ctx, allowed ? Microphone::getLevel() : 0);
+    return 1;
+}
+
+duk_ret_t JSBindings::js_microphone_record(duk_context *ctx) {
+    const char *path = duk_require_string(ctx, 0);
+    int seconds = duk_require_int(ctx, 1);
+    bool allowed = seconds > 0 && Microphone::isAvailable() && checkMicrophonePermission() && isPathAllowed(path);
+    duk_push_boolean(ctx, allowed && Microphone::record(resolveAppPath(path).c_str(), seconds));
+    return 1;
+}
+
+duk_ret_t JSBindings::js_microphone_isRecording(duk_context *ctx) {
+    duk_push_boolean(ctx, Microphone::isRecording());
+    return 1;
+}
+
+duk_ret_t JSBindings::js_microphone_stop(duk_context *ctx) {
+    Microphone::stop();
+    return 0;
+}
+
+void JSBindings::pushMicrophone(duk_context *ctx) {
+    duk_push_object(ctx);
+    duk_push_c_function(ctx, js_microphone_isAvailable, 0); duk_put_prop_string(ctx, -2, "isAvailable");
+    duk_push_c_function(ctx, js_microphone_requestPermission, 0); duk_put_prop_string(ctx, -2, "requestPermission");
+    duk_push_c_function(ctx, js_microphone_getLevel, 0); duk_put_prop_string(ctx, -2, "getLevel");
+    duk_push_c_function(ctx, js_microphone_record, 2); duk_put_prop_string(ctx, -2, "record");
+    duk_push_c_function(ctx, js_microphone_isRecording, 0); duk_put_prop_string(ctx, -2, "isRecording");
+    duk_push_c_function(ctx, js_microphone_stop, 0); duk_put_prop_string(ctx, -2, "stop");
+}
+
 duk_ret_t JSBindings::js_device_getName(duk_context *ctx) {
     duk_push_string(ctx, getBoardModelName());
     return 1;
@@ -3613,6 +3668,11 @@ duk_ret_t JSBindings::js_device_hasKeyboard(duk_context *ctx) {
 
 duk_ret_t JSBindings::js_device_hasSpeaker(duk_context *ctx) {
     duk_push_boolean(ctx, hasSpeaker());
+    return 1;
+}
+
+duk_ret_t JSBindings::js_device_hasMicrophone(duk_context *ctx) {
+    duk_push_boolean(ctx, Microphone::isAvailable());
     return 1;
 }
 
@@ -5049,12 +5109,17 @@ void JSBindings::init(duk_context *ctx, TFT_eSPI *tft) {
     duk_push_c_function(ctx, js_speaker_isMuted, 0); duk_put_prop_string(ctx, -2, "isMuted");
     duk_put_prop_string(ctx, -2, "speaker");
 
+    // System.microphone sub-object
+    pushMicrophone(ctx);
+    duk_put_prop_string(ctx, -2, "microphone");
+
     // System.device sub-object
     duk_push_object(ctx);
     duk_push_c_function(ctx, js_device_getName, 0); duk_put_prop_string(ctx, -2, "getName");
     duk_push_c_function(ctx, js_device_hasTrackball, 0); duk_put_prop_string(ctx, -2, "hasTrackball");
     duk_push_c_function(ctx, js_device_hasKeyboard, 0); duk_put_prop_string(ctx, -2, "hasKeyboard");
     duk_push_c_function(ctx, js_device_hasSpeaker, 0); duk_put_prop_string(ctx, -2, "hasSpeaker");
+    duk_push_c_function(ctx, js_device_hasMicrophone, 0); duk_put_prop_string(ctx, -2, "hasMicrophone");
     duk_push_c_function(ctx, js_device_hasTouch, 0); duk_put_prop_string(ctx, -2, "hasTouch");
     duk_push_c_function(ctx, js_device_hasBattery, 0); duk_put_prop_string(ctx, -2, "hasBattery");
     duk_push_c_function(ctx, js_device_getBatteryPercent, 0); duk_put_prop_string(ctx, -2, "getBatteryPercent");
@@ -5433,6 +5498,10 @@ void JSBindings::init(duk_context *ctx, TFT_eSPI *tft) {
     duk_push_c_function(ctx, js_speaker_isMuted, 0); duk_put_prop_string(ctx, -2, "isMuted");
     duk_put_prop_string(ctx, -2, "Audio");
 
+    // --- Microphone Object on Global Scope ---
+    pushMicrophone(ctx);
+    duk_put_prop_string(ctx, -2, "Microphone");
+
     // --- Global Image & Display API ---
     duk_push_c_function(ctx, js_drawImage, DUK_VARARGS); duk_put_prop_string(ctx, -2, "drawImage");
     duk_push_c_function(ctx, js_drawPNG, DUK_VARARGS); duk_put_prop_string(ctx, -2, "drawPNG");
@@ -5482,6 +5551,7 @@ void JSBindings::init(duk_context *ctx, TFT_eSPI *tft) {
     duk_push_c_function(ctx, js_device_hasTrackball, 0); duk_put_prop_string(ctx, -2, "hasTrackball");
     duk_push_c_function(ctx, js_device_hasKeyboard, 0); duk_put_prop_string(ctx, -2, "hasKeyboard");
     duk_push_c_function(ctx, js_device_hasSpeaker, 0); duk_put_prop_string(ctx, -2, "hasSpeaker");
+    duk_push_c_function(ctx, js_device_hasMicrophone, 0); duk_put_prop_string(ctx, -2, "hasMicrophone");
     duk_push_c_function(ctx, js_device_hasTouch, 0); duk_put_prop_string(ctx, -2, "hasTouch");
     duk_push_c_function(ctx, js_device_hasBattery, 0); duk_put_prop_string(ctx, -2, "hasBattery");
     duk_push_c_function(ctx, js_device_getBatteryPercent, 0); duk_put_prop_string(ctx, -2, "getBatteryPercent");

@@ -2284,7 +2284,8 @@ void SettingsUI::drawPermissions() {
             String granted;
             for (const String& permission : entry.permissions) {
                 if (granted.length() > 0) granted += ", ";
-                granted += (permission == "storage") ? "Storage" : (permission == "location") ? "GPS" : permission;
+                granted += (permission == "storage") ? "Storage" : (permission == "location") ? "GPS" :
+                           (permission == "microphone") ? "Mic" : permission;
             }
             int badgeW = tftInstance->textWidth(granted, 1) + 14;
             tftInstance->fillRoundRect(16, yPos + 38, badgeW, 18, 3, 0x03E0);

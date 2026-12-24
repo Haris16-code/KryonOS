@@ -43,6 +43,11 @@ public:
     static void mute(bool m);
     static bool isMuted();
 
+    // The sample rate the I2S port runs at. The microphone, which uses the same port, may choose it while
+    // nothing plays; each sound sets its own.
+    static uint32_t getSampleRate();
+    static void setIdleSampleRate(uint32_t sampleRate);
+
     // Background Processing Poll (called in main loop if needed)
     static void poll();
 

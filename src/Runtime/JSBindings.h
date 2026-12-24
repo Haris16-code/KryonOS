@@ -17,6 +17,7 @@ public:
     static void clearAllSessionPermissions();
     static String getAppPackageName();
     static bool checkLocationPermission();
+    static bool checkMicrophonePermission();
     static bool promptEnableGPSMasterSwitch();
 
 private:
@@ -270,11 +271,21 @@ private:
     static duk_ret_t js_speaker_mute(duk_context *ctx);
     static duk_ret_t js_speaker_isMuted(duk_context *ctx);
 
+    // Microphone Bindings
+    static void pushMicrophone(duk_context *ctx);
+    static duk_ret_t js_microphone_isAvailable(duk_context *ctx);
+    static duk_ret_t js_microphone_requestPermission(duk_context *ctx);
+    static duk_ret_t js_microphone_getLevel(duk_context *ctx);
+    static duk_ret_t js_microphone_record(duk_context *ctx);
+    static duk_ret_t js_microphone_isRecording(duk_context *ctx);
+    static duk_ret_t js_microphone_stop(duk_context *ctx);
+
     // Device Information Bindings
     static duk_ret_t js_device_getName(duk_context *ctx);
     static duk_ret_t js_device_hasTrackball(duk_context *ctx);
     static duk_ret_t js_device_hasKeyboard(duk_context *ctx);
     static duk_ret_t js_device_hasSpeaker(duk_context *ctx);
+    static duk_ret_t js_device_hasMicrophone(duk_context *ctx);
     static duk_ret_t js_device_hasTouch(duk_context *ctx);
     static duk_ret_t js_device_hasBattery(duk_context *ctx);
     static duk_ret_t js_device_getBatteryPercent(duk_context *ctx);

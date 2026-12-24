@@ -653,6 +653,23 @@ bool AudioEngine::isMuted() {
 #endif
 }
 
+uint32_t AudioEngine::getSampleRate() {
+#if defined(AUDIO_ENGINE_HAS_OUTPUT)
+    return s_i2s_sample_rate;
+#else
+    return 0;
+#endif
+}
+
+void AudioEngine::setIdleSampleRate(uint32_t sampleRate) {
+#if defined(AUDIO_ENGINE_HAS_OUTPUT)
+    if (!init()) return;
+    if (s_audio_mutex) xSemaphoreTake(s_audio_mutex, portMAX_DELAY);
+    if (!s_is_playing) setSampleRate(sampleRate);
+    if (s_audio_mutex) xSemaphoreGive(s_audio_mutex);
+#endif
+}
+
 void AudioEngine::poll() {
     // Non-blocking tick called from main loop if needed
 }
