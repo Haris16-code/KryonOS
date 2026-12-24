@@ -633,6 +633,9 @@ void SettingsUI::drawBluetooth() {
 #if defined(CONFIG_IDF_TARGET_ESP32S3)
     tftInstance->setTextColor(TFT_CYAN, 0x10A2);
     tftInstance->drawString("Chip: ESP32-S3 (BLE 5.0 Coded PHY)", 20, 100, 2);
+#elif defined(CONFIG_IDF_TARGET_ESP32P4)
+    tftInstance->setTextColor(TFT_CYAN, 0x10A2);
+    tftInstance->drawString("Chip: ESP32-P4 with ESP32-C6 (BLE)", 20, 100, 2);
 #else
     tftInstance->setTextColor(TFT_CYAN, 0x10A2);
     tftInstance->drawString("Chip: ESP32 (Dual-Mode Classic+BLE)", 20, 100, 2);

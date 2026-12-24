@@ -11,6 +11,8 @@
 
 #if defined(TARGET_JC8048W550C)
 #include "../../Boards/jc8048w550c/Panel.h"
+#elif defined(TARGET_JC4880P443C)
+#include "../../Boards/jc4880p443c/Panel.h"
 #else
 #error "This board has no panel definition for LovyanGFX"
 #endif

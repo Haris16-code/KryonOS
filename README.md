@@ -214,6 +214,14 @@ Flash KryonOS directly to your supported ESP32 device from your browser. No manu
       <td>800x480 16-Bit RGB Parallel</td>
       <td>GT911 Capacitive Touch</td>
     </tr>
+    <tr>
+      <td><strong>Guition JC4880P443C</strong></td>
+      <td><em>Experimental</em></td>
+      <td>ESP32-P4</td>
+      <td>16MB Flash, 32MB PSRAM, ESP32-C6 for Wi-Fi</td>
+      <td>ST7701S 480x800 MIPI-DSI</td>
+      <td>GT911 Capacitive Touch</td>
+    </tr>
   </tbody>
 </table>
 
@@ -253,6 +261,7 @@ pio run -e m5stack-cardputer -t upload   # M5Stack Cardputer
 pio run -e lilygo-t-hmi -t upload        # LilyGO T-HMI
 pio run -e lcdwiki-es3c28p -t upload     # LCDwiki ES3C28P (ESP32-S3 CYD)
 pio run -e guition-jc8048w550c -t upload # Guition JC8048W550C (5.0", 800x480)
+pio run -e guition-jc4880p443c -t upload # Guition JC4880P443C (4.3", ESP32-P4)
 </pre>
 
 <hr>
