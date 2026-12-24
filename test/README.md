@@ -28,7 +28,7 @@ These applications utilize the **KryonOS API Level 3** and require **KryonOS v3.
 
 | Suite | What it checks |
 |---|---|
-| `screens` | Every page of the settings opens, and the BACK button that is drawn on it leads back. |
+| `screens` | Every page of the settings opens, and the BACK button that is drawn on it leads back. On boards with a back button, that button does too. |
 | `images` | PNG, BMP and JPEG pictures of many kinds and widths are compared pixel by pixel with the same pattern drawn by `fillRect()`: also cut off at the edge of the screen, in a sprite, and with files that are missing or broken. |
 | `api` | `com.kryonos.apitest` reports no failure. |
 | `crypto` | SHA-256 runs, and text comes back unchanged from AES-256-CBC. |

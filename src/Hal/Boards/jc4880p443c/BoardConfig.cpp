@@ -22,10 +22,11 @@ bool hasTouch(void) { return true; }
 bool hasKeyboard(void) { return false; }
 bool hasBattery(void) { return true; }
 bool hasSpeaker(void) { return true; }
+int getBackButtonPin(void) { return BOOT_BUTTON_PIN; }
 const char* getBoardModelName(void) { return "JC4880P443C (4.3\")"; }
 
-// Free for apps: what the 26-pin header carries (28 to 34 and 49 to 52, 35 is BOOT) and the RS485 port (26, 27).
-bool isBoardPin(int pin) { return !((pin >= 26 && pin <= 35) || (pin >= 49 && pin <= 52)); }
+// Free for apps: what the 26-pin header carries (28 to 34 and 49 to 52) and the RS485 port (26, 27).
+bool isBoardPin(int pin) { return !((pin >= 26 && pin <= 34) || (pin >= 49 && pin <= 52)); }
 
 // ============================================================
 // CAPACITIVE TOUCH (GT911)
@@ -81,6 +82,8 @@ void initHardware(void) {
     Serial.println("[Board JC4880P443C] Initializing Hardware...");
     pinMode(TFT_BL, OUTPUT);
     digitalWrite(TFT_BL, LOW); // dark until there is a picture to show
+
+    pinMode(BOOT_BUTTON_PIN, INPUT_PULLUP);
 
     // Speaker amplifier off until the codec runs.
     pinMode(AUDIO_AMP_EN_PIN, OUTPUT);

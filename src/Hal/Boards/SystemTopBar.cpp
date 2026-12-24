@@ -6,9 +6,15 @@
 bool __attribute__((weak)) hasTrackball(void) { return false; }
 bool __attribute__((weak)) hasSpeaker(void) { return false; }
 bool __attribute__((weak)) hasRGBLED(void) { return false; }
+int __attribute__((weak)) getBackButtonPin(void) { return -1; }
 bool __attribute__((weak)) hasGPS(void) { return false; }
 const char* __attribute__((weak)) getBoardModelName(void) { return "KryonOS Device"; }
 void __attribute__((weak)) setGpsHardwareConfirmed(bool present) { (void)present; }
+
+bool isBackButtonPressed(void) {
+    const int pin = getBackButtonPin();
+    return pin >= 0 && digitalRead(pin) == LOW;
+}
 
 TrackballState __attribute__((weak)) getTrackballState(void) {
     TrackballState st = {0, 0, 0, 0, 0, 0, 0, 0, false, false};

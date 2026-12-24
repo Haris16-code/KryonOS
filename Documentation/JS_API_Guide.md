@@ -88,7 +88,7 @@ The `System` object provides low-level hardware-accelerated bindings to the ESP3
 - **Description:** Polls the SPI Touch Controller. 
   - `touched` is `true` if a finger/stylus is pressing the screen.
   - `x` and `y` represent pixel coordinates. If `touched` is `false`, `x` and `y` default to 0.
-- **Hidden Exit Trigger:** If a user touches `x >= 200` and `y <= 40` (Top-Right corner), the C++ Kernel will instantly abort the JS Engine and force-close the app to prevent users from getting permanently locked out of the OS.
+- **Hidden Exit Trigger:** If a user touches `x >= 200` and `y <= 40` (Top-Right corner), the C++ Kernel will instantly abort the JS Engine and force-close the app to prevent users from getting permanently locked out of the OS. The BOOT button of the LCDwiki ES3C28P and the Guition JC4880P443C does the same. In both cases the app ends at its next call of `System.getTouch()`, or with the button also of `System.delay()`.
 
 #### `System.getInfo()`
 - **Returns:** `Object` -> `{ totalRAM: Integer, freeRAM: Integer, minFreeRAM: Integer, maxAllocRAM: Integer, cpuFreqMHz: Integer, chipModel: String, deviceName: String, boardModel: String, chipCores: Integer, chipRevision: Integer, flashSize: Integer, uptimeMs: Integer }`

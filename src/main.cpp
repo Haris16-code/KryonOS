@@ -546,6 +546,16 @@ void loop() {
         }
     }
 
+    // A button of the board that does what Esc does on a keyboard. It bounces for a few milliseconds.
+    static bool s_backWasPressed = false;
+    static uint32_t s_backChangedAt = 0;
+    const bool backPressed = isBackButtonPressed();
+    if (backPressed != s_backWasPressed && millis() - s_backChangedAt > 50) {
+        s_backWasPressed = backPressed;
+        s_backChangedAt = millis();
+        if (backPressed) handleHardwareNavigation(BOARD_KEY_BACK);
+    }
+
 #if defined(KRYONOS_TEST_CONSOLE)
     TestConsole::loop(); // takes the serial port for itself
 #else

@@ -56,6 +56,9 @@
 #define RGB_LED_PIN 42
 #endif
 
+// --- BOOT button ---
+#define BOOT_BUTTON_PIN 0
+
 // --- Battery ADC (the cell through a 1:2 divider) ---
 #ifndef BAT_ADC_PIN
 #define BAT_ADC_PIN 9

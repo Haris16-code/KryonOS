@@ -475,6 +475,21 @@ def suite_screens(board, report, save):
             press("Settings")
     report(press("EXIT") == 0, "EXIT leads home")
 
+    if board.ask("back") is None:
+        print("  no back button on this board")
+        return
+
+    def back():
+        """Presses the button and returns the page that is shown afterwards."""
+        time.sleep(0.3)
+        board.ask("back")
+        time.sleep(1)
+        return board.state()
+
+    pages = press("Settings"), press(low[7] if board.height < 280 else tall[7], 6), back(), back(), back()
+    report(pages[0] == SETTINGS and pages[1] not in (None, SETTINGS) and pages[2:] == (SETTINGS, 0, 0),
+           "The back button leads from a page to the settings, home, and no further", "states " + " ".join(map(str, pages)))
+
 
 def loudness(samples):
     middle = sum(samples) / len(samples)

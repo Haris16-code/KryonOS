@@ -108,6 +108,10 @@ bool hasRGBLED(void);
 bool hasGPS(void);
 const char* getBoardModelName(void);
 
+// A button, to ground and with a pull-up, that leads back to the previous screen and closes an app.
+int getBackButtonPin(void); // -1 if the board has none
+bool isBackButtonPressed(void);
+
 // Pins wired to the board's own parts, which the JavaScript PWM and I2C calls must not take.
 // Only for boards built with BOARD_RESERVES_PINS.
 bool isBoardPin(int pin);

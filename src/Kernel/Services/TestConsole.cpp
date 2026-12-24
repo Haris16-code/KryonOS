@@ -34,6 +34,8 @@ static uint16_t s_pressX = 0, s_pressY = 0;
 static uint32_t s_pressMs = 0;            // 0: nothing is pressed or about to be
 static uint32_t s_pressAfter = 0, s_pressedAt = 0;
 static bool s_pressBegan = false;
+static bool s_backHeld = false;           // the "back" button, see getBackButtonPin()
+static uint32_t s_backUntil = 0;
 static String s_line = "";
 static String s_appToRun = "";
 static String s_number = "";              // of the command being carried out, like "#12 "
@@ -400,6 +402,13 @@ static void command(String line) {
     } else if (name == "sound" && numbers >= 1) {
         int space = arguments.indexOf(' ');
         sendSound(constrain(a, 100, 5000), space < 0 ? "" : arguments.substring(space + 1));
+    } else if (name == "back") {
+        if (getBackButtonPin() < 0) return answer("failed: this board has no such button");
+        s_backUntil = millis() + (numbers >= 1 ? a : PRESS_MS);
+        pinMode(getBackButtonPin(), OUTPUT_OPEN_DRAIN); // pulls it to ground, as the button does
+        digitalWrite(getBackButtonPin(), LOW);
+        s_backHeld = true;
+        answer("ok");
     } else if (name == "run" && arguments.length() > 0) {
         s_appToRun = arguments;
         answer("ok");
@@ -422,13 +431,17 @@ static void command(String line) {
         ESP.restart();
     } else {
         answer("failed: info, tap <x> <y> [ms], press <text>, screen [<x> <y> <w> <h>], run <app folder>, "
-               "sound <ms> [tone <frequency> <ms> | notification | <file>], "
+               "back [ms], sound <ms> [tone <frequency> <ms> | notification | <file>], "
                "permissions <package> [<name>,<name> | none], receive <path> <size>, send <path>, check <path>, wifi, reboot");
     }
 }
 
 static void readCommands() {
     if (s_busy) return; // a command may itself end up in a touch reading
+    if (s_backHeld && (int32_t)(millis() - s_backUntil) >= 0) {
+        s_backHeld = false;
+        pinMode(getBackButtonPin(), INPUT_PULLUP);
+    }
     s_busy = true;
     while (Serial.available()) {
         char character = Serial.read();

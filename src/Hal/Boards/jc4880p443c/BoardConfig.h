@@ -55,6 +55,9 @@
 #define BAT_ADC_PIN 53
 #define BAT_ADC_DIVIDER 1.68f
 
+// --- BOOT button, also on the 26-pin header ---
+#define BOOT_BUTTON_PIN 35
+
 #endif // TARGET_JC4880P443C
 
 #endif // JC4880P443C_BOARD_CONFIG_H
