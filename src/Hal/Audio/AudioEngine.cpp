@@ -664,7 +664,9 @@ uint32_t AudioEngine::getSampleRate() {
 void AudioEngine::setIdleSampleRate(uint32_t sampleRate) {
 #if defined(AUDIO_ENGINE_HAS_OUTPUT)
     if (!init()) return;
-    if (s_audio_mutex) xSemaphoreTake(s_audio_mutex, portMAX_DELAY);
+    // Whoever has the lock now starts a sound, and may load a whole file first. A recording cannot wait for that. It
+    // asks again with its next samples.
+    if (s_audio_mutex && xSemaphoreTake(s_audio_mutex, 0) != pdTRUE) return;
     if (!s_is_playing) setSampleRate(sampleRate);
     if (s_audio_mutex) xSemaphoreGive(s_audio_mutex);
 #endif

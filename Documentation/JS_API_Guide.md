@@ -1836,7 +1836,7 @@ The user is asked for the `microphone` permission the first time an app wants to
 | `Device.hasMicrophone()` | *None* | `Boolean` | Returns `true` if the board has a microphone. `Microphone.isAvailable()` is the same. |
 | `Microphone.requestPermission()` | *None* | `Boolean` | Asks the user, unless the app already has the permission. `getLevel()` and `record()` ask by themselves if this was not called. The question covers a part of the screen, so draw yours again afterwards. |
 | `Microphone.getLevel()` | *None* | `Number` | How loud it is now, from 0 to 100. A step is 0.8 dB. After "Deny" it is 0, without another question, until the user allows it in `requestPermission()` or `record()`. |
-| `Microphone.record(path, seconds)` | `path`: String, `seconds`: Number | `Boolean` | Starts to record a WAV file (16 kHz, mono, 16 bits: 32 KB per second). `seconds` is a whole number from 1 to 86400. Returns `false` if this is not allowed, a recording is already running or the file cannot be written. On `/local` a recording ends early when only about 32 KB are left. |
+| `Microphone.record(path, seconds)` | `path`: String, `seconds`: Number | `Boolean` | Starts to record a WAV file (16 kHz, mono, 16 bits: 32 KB per second). `seconds` is a whole number from 1 to 86400. Returns `false` if this is not allowed, a recording is already running or the file cannot be written. On `/local` a recording ends early when only about 32 KB are left. If you stop one that is larger than the room left, its header keeps the planned length. |
 | `Microphone.isRecording()` | *None* | `Boolean` | Returns `true` until the file is complete. |
 | `Microphone.stop()` | *None* | `undefined` | Ends the recording early and waits until the file is complete. |
 

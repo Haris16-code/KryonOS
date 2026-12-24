@@ -114,11 +114,13 @@ static bool listen() {
 static const size_t HEADER_BYTES = 44;
 
 // How many samples the internal storage still has room for. The system needs some of it for its own files.
-static uint32_t samplesThatFit() {
+static uint32_t samplesThatFit(size_t olderFile) {
     const size_t kept = 32 * 1024;
-    const size_t room = FileSystem::getFreeSpace("/local");
+    const size_t room = FileSystem::getFreeSpace("/local") + olderFile;
     return room > kept ? (room - kept) / 100 * 99 / sizeof(int16_t) : 0; // 1 %: what the storage adds to each block
 }
+
+static bool isOnCard(const char* path) { return strncmp(path, "/sd/", 4) == 0; }
 
 static bool writeHeader(uint32_t samples) {
     struct {
@@ -166,10 +168,12 @@ static void writeTask(void*) {
     s_file.close();
 
     // The header was written for the whole time. To change it, the internal storage copies the whole file, which is
-    // slow and needs the room. If there is none, the recording stays as it was closed here.
+    // slow and needs the room. If there is none, the recording stays as it was closed here. It can still be played.
     if (size < HEADER_BYTES + s_samplesWanted * sizeof(int16_t)) {
         if (written == s_samplesWanted) failed = true;
-        if (size >= HEADER_BYTES) s_file = FileSystem::openFile(s_path.c_str(), "r+");
+        const bool room = isOnCard(s_path.c_str()) || FileSystem::getFreeSpace("/local") > size + size / 100 + 8192;
+        if (!room) Serial.println("[Microphone] No room to correct the header: it promises more than was recorded");
+        if (size >= HEADER_BYTES && room) s_file = FileSystem::openFile(s_path.c_str(), "r+");
         if (s_file) {
             writeHeader((size - HEADER_BYTES) / sizeof(int16_t));
             s_file.flush(); // if the copy fails in close(), the file counts as open and cannot be deleted
@@ -213,22 +217,25 @@ bool Microphone::record(const char* path, uint32_t seconds) {
     }
     xStreamBufferReset(s_waiting);
 
+    // Asked before opening the file, which erases an older recording
+    if (!isOnCard(path) && samplesThatFit(FileSystem::getFileSize(path)) == 0) return false;
     s_path = path;
     s_file = FileSystem::openFile(path, "w");
     if (!s_file) return false;
     s_samplesWanted = seconds * RECORDING_RATE;
     s_samplesLost = 0;
     s_noRoom = false;
-    if (strncmp(path, "/sd/", 4) != 0) {
+    if (!isOnCard(path)) {
         // Once the drive is full, the header cannot be corrected any more, see writeTask(). So it must be right from
         // the beginning, for a recording that ends before that.
         s_file.flush(); // gives back the room of an older file with this name
-        const uint32_t fit = samplesThatFit();
+        const uint32_t fit = samplesThatFit(0);
         s_noRoom = fit < s_samplesWanted;
         if (s_noRoom) s_samplesWanted = fit;
     }
     if (s_samplesWanted == 0 || !writeHeader(s_samplesWanted)) {
         s_file.close();
+        FileSystem::deleteFile(path);
         return false;
     }
 
@@ -236,6 +243,7 @@ bool Microphone::record(const char* path, uint32_t seconds) {
     if (listen() && xTaskCreatePinnedToCore(writeTask, "Recording", 6144, nullptr, PRIORITY, nullptr, 0) == pdPASS) return true;
     s_writing = s_recording = false;
     s_file.close();
+    FileSystem::deleteFile(path);
     return false;
 }
 
