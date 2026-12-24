@@ -14,6 +14,7 @@ All board-specific pinouts, bus initializations, display controllers, and input 
 | **M5Stack Cardputer v1.1 (Experimental)** | `m5stack-cardputer` | ESP32-S3 (Stamp-S3) | 8MB / None | ST7789V2 240x135 SPI | 56-Key Matrix Keyboard | SPI SD Card |
 | **LilyGO T-HMI (Experimental)** | `lilygo-t-hmi` | ESP32-S3 | 16MB / 8MB OPI | ST7789 240x320 8-bit Parallel | XPT2046 Touch | SD_MMC (1-bit) |
 | **LCDwiki ES3C28P (Experimental)** *(ESP32-S3 CYD)* | `lcdwiki-es3c28p` | ESP32-S3 | 16MB / 8MB OPI | ILI9341 240x320 SPI | FT6336 Capacitive Touch | SPI SD Card |
+| **Guition JC8048W550C (Experimental)** *(5.0")* | `guition-jc8048w550c` | ESP32-S3 | 16MB / 8MB OPI | 800x480 RGB Parallel | GT911 Capacitive Touch | SPI SD Card |
 | **ESP32-CYD-28 (Experimental)** *(Cheap Yellow Display)* | `esp32-cyd-28` | ESP32 | 4MB / None | ILI9341 240x320 SPI | XPT2046 Touch | SPI SD Card |
 | **ESP32 DevKit v1** | `esp32doit-devkit-v1` | ESP32 | 4MB / None | ILI9341 240x320 SPI | XPT2046 Touch | SPI SD Card |
 
@@ -28,6 +29,7 @@ src/Hal/Boards/
 │   ├── cardputer.ini
 │   ├── cyd.ini
 │   ├── es3c28p.ini
+│   ├── jc8048w550c.ini
 │   └── t_hmi.ini
 ├── cardputer/                          <-- M5Stack Cardputer driver implementation
 │   ├── BoardConfig.h
@@ -39,6 +41,12 @@ src/Hal/Boards/
 ├── es3c28p/                            <-- LCDwiki ES3C28P driver implementation
 │   ├── BoardConfig.h
 │   └── BoardConfig.cpp
+├── jc8048w550c/                        <-- Guition JC8048W550C driver implementation
+│   ├── BoardConfig.h
+│   ├── BoardConfig.cpp
+│   ├── BufferedRgbBus.h
+│   ├── BufferedRgbBus.cpp
+│   └── Panel.h
 ├── t_hmi/                              <-- LilyGO T-HMI driver implementation
 │   ├── BoardConfig.h
 │   └── BoardConfig.cpp
@@ -101,6 +109,11 @@ pio run -e lilygo-t-hmi
 ### Build for LCDwiki ES3C28P (ESP32-S3 CYD):
 ```powershell
 pio run -e lcdwiki-es3c28p
+```
+
+### Build for Guition JC8048W550C:
+```powershell
+pio run -e guition-jc8048w550c
 ```
 
 ### Build for ESP32-CYD-28:
