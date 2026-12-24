@@ -98,11 +98,13 @@ extern "C" esp_err_t __real_esp_intr_alloc_intrstatus(int source, int flags, uin
                                                       intr_handler_t handler, void* argument, intr_handle_t* handle);
 extern "C" esp_err_t __wrap_esp_intr_alloc_intrstatus(int source, int flags, uint32_t statusRegister, uint32_t statusMask,
                                                       intr_handler_t handler, void* argument, intr_handle_t* handle) {
+#if CONFIG_LCD_DSI_ISR_HANDLER_IN_IRAM // the functions that the interrupt calls
     // With anything of it in PSRAM or flash, it would stop the system instead
     if (source == ETS_DW_GDMA_INTR_SOURCE && esp_ptr_in_iram((const void*)handler) && esp_ptr_internal(argument)) {
         flags |= ESP_INTR_FLAG_IRAM;
         s_pictureSafe = true;
     }
+#endif
     return __real_esp_intr_alloc_intrstatus(source, flags, statusRegister, statusMask, handler, argument, handle);
 }
 
