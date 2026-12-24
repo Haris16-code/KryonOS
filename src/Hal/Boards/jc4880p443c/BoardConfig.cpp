@@ -2,6 +2,7 @@
 
 #include "../Board.h"
 #include "BoardConfig.h"
+#include "../../Audio/ES8311.h"
 #include <SD_MMC.h>
 #include <Wire.h>
 #include "../../Touch/GT911.h"
@@ -19,6 +20,7 @@ TFT_eSPI tft = TFT_eSPI();
 bool hasTouch(void) { return true; }
 bool hasKeyboard(void) { return false; }
 bool hasBattery(void) { return true; }
+bool hasSpeaker(void) { return true; }
 const char* getBoardModelName(void) { return "JC4880P443C (4.3\")"; }
 
 // Free for apps: what the 26-pin header carries (28 to 34 and 49 to 52, 35 is BOOT) and the RS485 port (26, 27).
@@ -79,9 +81,10 @@ void initHardware(void) {
     pinMode(TFT_BL, OUTPUT);
     digitalWrite(TFT_BL, LOW); // dark until there is a picture to show
 
-    // Speaker amplifier off until something plays.
+    // Speaker amplifier off until the codec runs.
     pinMode(AUDIO_AMP_EN_PIN, OUTPUT);
     digitalWrite(AUDIO_AMP_EN_PIN, LOW);
+    pinMode(AUDIO_IN_PIN, INPUT); // keeps the supply that this pin shares with the SD card on without a card
     Serial.println("[Board JC4880P443C] Hardware Initialized.");
 }
 
@@ -91,6 +94,26 @@ void initDisplay(void) {
     tft.setRotation(0);
     tft.fillScreen(TFT_BLACK);
     setBacklight(255);
+}
+
+// ============================================================
+// SOUND (ES8311 codec and an amplifier)
+// ============================================================
+
+// The codec is on the touch controller's I2C bus.
+static ES8311 s_codec(Wire1);
+
+SoundPins getSoundPins(void) {
+    return {AUDIO_MCLK_PIN, AUDIO_BCLK_PIN, AUDIO_WS_PIN, AUDIO_OUT_PIN, AUDIO_IN_PIN};
+}
+
+bool initSound(void) {
+    bool started = s_codec.begin();
+    Serial.printf("[Board JC4880P443C] Codec ES8311 %s\n", started ? "ready" : "NOT FOUND");
+    if (!started) return false;
+    digitalWrite(AUDIO_AMP_EN_PIN, HIGH);
+    delay(35); // the amplifier's wake-up time: it would swallow a short sound
+    return s_codec.setVolume(100); // AudioEngine has the volume control
 }
 
 // ============================================================

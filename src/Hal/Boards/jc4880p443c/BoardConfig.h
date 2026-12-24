@@ -43,7 +43,12 @@
 #define SD_D2_PIN 41
 #define SD_D3_PIN 42
 
-// --- Audio (ES8311 codec and an amplifier; not used yet) ---
+// --- Sound (ES8311 codec on the touch controller's I2C bus, and an amplifier) ---
+#define AUDIO_MCLK_PIN 13
+#define AUDIO_BCLK_PIN 12
+#define AUDIO_WS_PIN 10
+#define AUDIO_OUT_PIN 9     // to the codec
+#define AUDIO_IN_PIN 48     // from the codec: the microphone
 #define AUDIO_AMP_EN_PIN 11 // high = on
 
 // --- Battery (68K / 100K divider) ---
