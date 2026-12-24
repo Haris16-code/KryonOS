@@ -20,11 +20,12 @@ TFT_eSPI tft = TFT_eSPI();
 bool hasTouch(void) { return true; }
 bool hasKeyboard(void) { return false; }
 bool hasBattery(void) { return false; }
+bool hasSpeaker(void) { return true; }
 const char* getBoardModelName(void) { return "JC8048W550C (5.0\")"; }
 
-// Little is left for apps: 17, and 0, which is BOOT. 18 is on the connectors too, but R17 ties it to the
-// touch controller's interrupt output. 17 also reaches the audio amplifier's data input.
-bool isBoardPin(int pin) { return pin != 0 && pin != 17; }
+// Nothing is left for apps: the panel takes most of the pins, and 0, 17 and 18, which are on the connectors
+// too, carry the sound.
+bool isBoardPin(int) { return true; }
 
 // ============================================================
 // CAPACITIVE TOUCH (GT911)
@@ -89,6 +90,18 @@ void initDisplay(void) {
     tft.setRotation(0);
     tft.fillScreen(TFT_BLACK);
     setBacklight(255);
+}
+
+// ============================================================
+// SOUND (amplifier on I2S)
+// ============================================================
+
+SoundPins getSoundPins(void) { return {-1, AUDIO_BCLK_PIN, AUDIO_WS_PIN, AUDIO_OUT_PIN, -1}; }
+
+bool initSound(void) {
+    // The BOOT button connects the bit clock to ground while it is pressed: drive it no harder than needed
+    gpio_set_drive_capability((gpio_num_t)AUDIO_BCLK_PIN, GPIO_DRIVE_CAP_0);
+    return true;
 }
 
 // ============================================================

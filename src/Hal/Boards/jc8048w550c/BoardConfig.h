@@ -59,6 +59,11 @@
 #define SD_CS_PIN 10
 #endif
 
+// --- Sound (an amplifier that takes I2S as it is, always on) ---
+#define AUDIO_BCLK_PIN 0  // BOOT button
+#define AUDIO_WS_PIN 18
+#define AUDIO_OUT_PIN 17
+
 #endif // TARGET_JC8048W550C
 
 #endif // JC8048W550C_BOARD_CONFIG_H
