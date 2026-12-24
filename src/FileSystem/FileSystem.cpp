@@ -748,26 +748,34 @@ time_t FileSystem::getLastModified(const char* path) {
     return mod;
 }
 
-size_t FileSystem::getTotalSpace(const char* drive) {
+uint64_t FileSystem::getTotalSpace(const char* drive) {
     if (strncmp(drive, "/sd", 3) == 0) {
         if (!sdMounted) return 0;
-        size_t total = SD.totalBytes();
-        if (total == 0) total = (size_t)SD.cardSize();
+#if defined(BOARD_SD_IN_BOARD_LAYER)
+        return getSDTotalBytes();
+#else
+        uint64_t total = SD.totalBytes();
+        if (total == 0) total = SD.cardSize();
         return total;
+#endif
     }
     if (strncmp(drive, "/local", 6) == 0) return LittleFS.totalBytes();
     return 0;
 }
 
-size_t FileSystem::getUsedSpace(const char* drive) {
+uint64_t FileSystem::getUsedSpace(const char* drive) {
+#if defined(BOARD_SD_IN_BOARD_LAYER)
+    if (strncmp(drive, "/sd", 3) == 0) return sdMounted ? getSDUsedBytes() : 0;
+#else
     if (strncmp(drive, "/sd", 3) == 0) return sdMounted ? SD.usedBytes() : 0;
+#endif
     if (strncmp(drive, "/local", 6) == 0) return LittleFS.usedBytes();
     return 0;
 }
 
-size_t FileSystem::getFreeSpace(const char* drive) {
-    size_t total = getTotalSpace(drive);
-    size_t used = getUsedSpace(drive);
+uint64_t FileSystem::getFreeSpace(const char* drive) {
+    uint64_t total = getTotalSpace(drive);
+    uint64_t used = getUsedSpace(drive);
     return total > used ? (total - used) : 0;
 }
 

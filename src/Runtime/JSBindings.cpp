@@ -3207,19 +3207,19 @@ duk_ret_t JSBindings::js_getFileSize(duk_context *ctx) {
 
 duk_ret_t JSBindings::js_getTotalSpace(duk_context *ctx) {
     const char *drive = duk_require_string(ctx, 0);
-    duk_push_uint(ctx, FileSystem::getTotalSpace(drive));
+    duk_push_number(ctx, (double)FileSystem::getTotalSpace(drive));
     return 1;
 }
 
 duk_ret_t JSBindings::js_getUsedSpace(duk_context *ctx) {
     const char *drive = duk_require_string(ctx, 0);
-    duk_push_uint(ctx, FileSystem::getUsedSpace(drive));
+    duk_push_number(ctx, (double)FileSystem::getUsedSpace(drive));
     return 1;
 }
 
 duk_ret_t JSBindings::js_getFreeSpace(duk_context *ctx) {
     const char *drive = duk_require_string(ctx, 0);
-    duk_push_uint(ctx, FileSystem::getFreeSpace(drive));
+    duk_push_number(ctx, (double)FileSystem::getFreeSpace(drive));
     return 1;
 }
 
