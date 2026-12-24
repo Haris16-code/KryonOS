@@ -102,6 +102,33 @@ Flash KryonOS directly to your supported ESP32 device from your browser. No manu
   </tbody>
 </table>
 
+<p align="center"><sub>Screenshots read from the boards</sub></p>
+<table align="center">
+  <tbody>
+    <tr>
+      <th align="center">LCDwiki ES3C28P<br><sub>240x320, Experimental</sub></th>
+      <td align="center"><img src="Documentation/assets/imgs/screenshots/es3c28p_home.png" width="120" alt="LCDwiki ES3C28P: home screen"></td>
+      <td align="center"><img src="Documentation/assets/imgs/screenshots/es3c28p_settings.png" width="120" alt="LCDwiki ES3C28P: settings"></td>
+      <td align="center"><img src="Documentation/assets/imgs/screenshots/es3c28p_benchmark.png" width="120" alt="LCDwiki ES3C28P: KryonBench 3D"></td>
+      <td align="center"><img src="Documentation/assets/imgs/screenshots/es3c28p_permission.png" width="120" alt="LCDwiki ES3C28P: Voice Recorder asks for the microphone"></td>
+    </tr>
+    <tr>
+      <th align="center">Guition JC8048W550C<br><sub>800x480, Experimental</sub></th>
+      <td align="center"><img src="Documentation/assets/imgs/screenshots/jc8048w550c_home.png" width="190" alt="Guition JC8048W550C: home screen"></td>
+      <td align="center"><img src="Documentation/assets/imgs/screenshots/jc8048w550c_settings.png" width="190" alt="Guition JC8048W550C: settings"></td>
+      <td align="center"><img src="Documentation/assets/imgs/screenshots/jc8048w550c_benchmark.png" width="190" alt="Guition JC8048W550C: KryonBench 3D"></td>
+      <td align="center"><img src="Documentation/assets/imgs/screenshots/jc8048w550c_piano.png" width="190" alt="Guition JC8048W550C: Concert Grand Piano"></td>
+    </tr>
+    <tr>
+      <th align="center">Guition JC4880P443C<br><sub>480x800, Experimental</sub></th>
+      <td align="center"><img src="Documentation/assets/imgs/screenshots/jc4880p443c_home.png" width="120" alt="Guition JC4880P443C: home screen"></td>
+      <td align="center"><img src="Documentation/assets/imgs/screenshots/jc4880p443c_settings.png" width="120" alt="Guition JC4880P443C: settings"></td>
+      <td align="center"><img src="Documentation/assets/imgs/screenshots/jc4880p443c_benchmark.png" width="120" alt="Guition JC4880P443C: KryonBench 3D"></td>
+      <td align="center"><img src="Documentation/assets/imgs/screenshots/jc4880p443c_piano.png" width="120" alt="Guition JC4880P443C: Concert Grand Piano"></td>
+    </tr>
+  </tbody>
+</table>
+
 
 <hr>
 <h2>Features</h2>
