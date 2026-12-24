@@ -2,6 +2,7 @@
 
 #include "../Board.h"
 #include "BoardConfig.h"
+#include "../../Audio/ES8311.h"
 #include <SPI.h>
 #include <SD.h>
 #include <Wire.h>
@@ -19,6 +20,7 @@ TFT_eSPI tft = TFT_eSPI();
 bool hasTouch(void) { return true; }
 bool hasKeyboard(void) { return false; }
 bool hasBattery(void) { return true; }
+bool hasSpeaker(void) { return true; }
 const char* getBoardModelName(void) { return "ES3C28P (S3 CYD 2.8\")"; }
 
 bool isBoardPin(int pin) {
@@ -26,6 +28,7 @@ bool isBoardPin(int pin) {
         case TOUCH_SDA: case TOUCH_SCL: case TOUCH_RST:
         case SD_SCK_PIN: case SD_MISO_PIN: case SD_MOSI_PIN: case SD_CS_PIN:
         case TFT_BL:
+        case AUDIO_MCLK_PIN: case AUDIO_BCLK_PIN: case AUDIO_WS_PIN: case AUDIO_OUT_PIN: case AUDIO_IN_PIN:
         case AUDIO_AMP_EN_PIN:
         case 19: case 20: // USB D- and D+
             return true;
@@ -117,7 +120,7 @@ void setRGBLED(uint8_t red, uint8_t green, uint8_t blue, bool) {
 void initHardware(void) {
     Serial.println("[Board ES3C28P] Initializing Hardware...");
 
-    // Speaker amplifier off until something plays.
+    // Speaker amplifier off until the codec runs.
     pinMode(AUDIO_AMP_EN_PIN, OUTPUT);
     digitalWrite(AUDIO_AMP_EN_PIN, HIGH);
 
@@ -136,6 +139,26 @@ void initDisplay(void) {
     tft.init(); // the panel's reset line is the chip's own, so there is no reset pin to drive
     tft.setRotation(0);
     tft.fillScreen(TFT_BLACK);
+}
+
+// ============================================================
+// SOUND (ES8311 codec and an amplifier)
+// ============================================================
+
+// The codec is on the touch controller's I2C bus.
+static ES8311 s_codec(Wire1);
+
+SoundPins getSoundPins(void) {
+    return {AUDIO_MCLK_PIN, AUDIO_BCLK_PIN, AUDIO_WS_PIN, AUDIO_OUT_PIN, AUDIO_IN_PIN};
+}
+
+bool initSound(void) {
+    bool started = s_codec.begin();
+    Serial.printf("[Board ES3C28P] Codec ES8311 %s\n", started ? "ready" : "NOT FOUND");
+    if (!started) return false;
+    digitalWrite(AUDIO_AMP_EN_PIN, LOW);
+    delay(100); // the amplifier's wake-up time: it would swallow a short sound
+    return s_codec.setVolume(100); // AudioEngine has the volume control
 }
 
 // ============================================================

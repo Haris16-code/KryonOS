@@ -64,9 +64,14 @@
 #define BAT_ADC_DIVIDER 2.0f
 #endif
 
-// --- Speaker Amplifier Enable (low = on) ---
+// --- Sound (ES8311 codec on the touch controller's I2C bus, and an amplifier) ---
+#define AUDIO_MCLK_PIN 4
+#define AUDIO_BCLK_PIN 5
+#define AUDIO_WS_PIN 7
+#define AUDIO_OUT_PIN 8    // to the codec
+#define AUDIO_IN_PIN 6     // from the codec: the microphone
 #ifndef AUDIO_AMP_EN_PIN
-#define AUDIO_AMP_EN_PIN 1
+#define AUDIO_AMP_EN_PIN 1 // low = on
 #endif
 
 #endif // TARGET_ES3C28P
