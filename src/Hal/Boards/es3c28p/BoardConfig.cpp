@@ -27,7 +27,10 @@ bool isBoardPin(int pin) {
     switch (pin) {
         case TOUCH_SDA: case TOUCH_SCL: case TOUCH_RST:
         case SD_SCK_PIN: case SD_MISO_PIN: case SD_MOSI_PIN: case SD_CS_PIN:
-        case TFT_BL:
+        case TFT_BL: case RGB_LED_PIN: case BAT_ADC_PIN:
+        case 0:           // BOOT
+        case 17:          // the touch controller's interrupt output
+        case 41: case 48: // SDIO DATA1 and DATA2
         case AUDIO_MCLK_PIN: case AUDIO_BCLK_PIN: case AUDIO_WS_PIN: case AUDIO_OUT_PIN: case AUDIO_IN_PIN:
         case AUDIO_AMP_EN_PIN:
         case 19: case 20: // USB D- and D+
