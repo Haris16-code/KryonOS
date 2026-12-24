@@ -3888,10 +3888,30 @@ duk_ret_t JSBindings::js_math_random(duk_context *ctx) {
     return 1;
 }
 
+// esp_random() waits until the hardware has collected enough noise for a new number: 22 us on an ESP32-S3 and 56 us
+// on an ESP32-P4. For games and effects a generator (Marsaglia's xorshift128) that starts from such numbers will do.
+// Boards choose it with BOARD_FAST_RANDOM.
+static uint32_t randomForRange() {
+#if defined(BOARD_FAST_RANDOM)
+    static uint32_t state[4] = {0, 0, 0, 0};
+    if ((state[0] | state[1] | state[2] | state[3]) == 0) {
+        for (uint32_t &word : state) word = esp_random();
+    }
+    uint32_t mixed = state[0] ^ (state[0] << 11);
+    state[0] = state[1];
+    state[1] = state[2];
+    state[2] = state[3];
+    state[3] ^= (state[3] >> 19) ^ mixed ^ (mixed >> 8);
+    return state[3];
+#else
+    return esp_random();
+#endif
+}
+
 duk_ret_t JSBindings::js_math_randomRange(duk_context *ctx) {
     float minV = (float)duk_require_number(ctx, 0);
     float maxV = (float)duk_require_number(ctx, 1);
-    uint32_t r = esp_random();
+    uint32_t r = randomForRange();
     duk_push_number(ctx, minV + ((double)r / (double)4294967296.0) * (maxV - minV));
     return 1;
 }

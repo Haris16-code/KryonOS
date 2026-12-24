@@ -572,6 +572,7 @@ Instead of interpreting floating-point arithmetic loops in JavaScript (Duktape b
 
 #### `FastMath.randomRange(min, max)`
 - **Returns:** `Float` (Random number between `min` and `max`).
+- **Description:** For games and effects, not for keys or passwords: boards built with `BOARD_FAST_RANDOM` calculate these numbers, which is much faster than waiting for the hardware generator as `FastMath.random()` does.
 
 ### 6.4 2D / 3D Vector Math
 #### `FastMath.vec2Distance(x1, y1, x2, y2)`
