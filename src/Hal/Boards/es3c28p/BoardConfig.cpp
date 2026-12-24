@@ -22,6 +22,7 @@ bool hasTouch(void) { return true; }
 bool hasKeyboard(void) { return false; }
 bool hasBattery(void) { return true; }
 bool hasSpeaker(void) { return true; }
+bool hasRGBLED(void) { return true; }
 const char* getBoardModelName(void) { return "ES3C28P (S3 CYD 2.8\")"; }
 
 bool isBoardPin(int pin) {

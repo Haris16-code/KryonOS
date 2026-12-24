@@ -175,6 +175,16 @@
         return "T:" + (touch ? "Y" : "N") + " KB:" + (kb ? "Y" : "N") + " TB:" + (tb ? "Y" : "N");
     });
 
+    addTest("DEVICE", "Device.hasLED() / setLED()", function () {
+        if (typeof Device === "undefined" || typeof Device.setLED !== "function") return { skip: true, msg: "Device API absent" };
+        var led = Device.hasLED();
+        var answers = [Device.setLED(0, 0, 30), Device.setLED(-1, 999, 0), Device.setLED(0, 0, 0)];
+        for (var i = 0; i < answers.length; i++) {
+            if (answers[i] !== led) throw new Error("setLED said " + answers[i] + ", hasLED " + led);
+        }
+        return led ? "RGB LED" : "None on this board";
+    });
+
     // ========================================================================
     // 3. FILESYSTEM (FS) APIS
     // ========================================================================

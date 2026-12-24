@@ -1801,6 +1801,8 @@ The Device API enables applications to query board capabilities, identify hardwa
 | `Device.hasTrackball()` | *None* | `Boolean` | Returns `true` if the board features a physical trackball. |
 | `Device.hasKeyboard()` | *None* | `Boolean` | Returns `true` if the board features a physical keyboard. |
 | `Device.hasSpeaker()` | *None* | `Boolean` | Returns `true` if the board has an onboard speaker/I2S amplifier. |
+| `Device.hasLED()` | *None* | `Boolean` | Returns `true` if the board has an RGB LED that apps may use (LCDwiki ES3C28P). |
+| `Device.setLED(r, g, b)` | `r`, `g`, `b`: Number (0-255) | `Boolean` | Sets the colour of the RGB LED until the app ends; `0, 0, 0` is off. Returns `false` if the board has none. |
 | `Device.hasTouch()` | *None* | `Boolean` | Returns `true` if touchscreen hardware is available. |
 | `Device.hasBattery()` | *None* | `Boolean` | Returns `true` if battery telemetry circuitry is present. |
 | `Device.getBatteryPercent()` | *None* | `Number` | Returns current state-of-charge battery percentage (0-100). |

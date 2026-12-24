@@ -2347,6 +2347,7 @@ void JSBindings::cleanup(duk_context *ctx) {
     PWMEngine::reset();
     I2CEngine::reset();
     Microphone::stop();
+    if (hasRGBLED()) setRGBLED(0, 0, 0);
     IPCManager::clearMessageCallback();
     LocalAI::AIEngine::getInstance().unload();
     HTTPServerEngine::reset(ctx);
@@ -3673,6 +3674,19 @@ duk_ret_t JSBindings::js_device_hasSpeaker(duk_context *ctx) {
 
 duk_ret_t JSBindings::js_device_hasMicrophone(duk_context *ctx) {
     duk_push_boolean(ctx, Microphone::isAvailable());
+    return 1;
+}
+
+duk_ret_t JSBindings::js_device_hasLED(duk_context *ctx) {
+    duk_push_boolean(ctx, hasRGBLED());
+    return 1;
+}
+
+duk_ret_t JSBindings::js_device_setLED(duk_context *ctx) {
+    int parts[3]; // red, green, blue
+    for (int i = 0; i < 3; i++) parts[i] = constrain(duk_require_int(ctx, i), 0, 255);
+    if (hasRGBLED()) setRGBLED(parts[0], parts[1], parts[2]);
+    duk_push_boolean(ctx, hasRGBLED());
     return 1;
 }
 
@@ -5120,6 +5134,8 @@ void JSBindings::init(duk_context *ctx, TFT_eSPI *tft) {
     duk_push_c_function(ctx, js_device_hasKeyboard, 0); duk_put_prop_string(ctx, -2, "hasKeyboard");
     duk_push_c_function(ctx, js_device_hasSpeaker, 0); duk_put_prop_string(ctx, -2, "hasSpeaker");
     duk_push_c_function(ctx, js_device_hasMicrophone, 0); duk_put_prop_string(ctx, -2, "hasMicrophone");
+    duk_push_c_function(ctx, js_device_hasLED, 0); duk_put_prop_string(ctx, -2, "hasLED");
+    duk_push_c_function(ctx, js_device_setLED, 3); duk_put_prop_string(ctx, -2, "setLED");
     duk_push_c_function(ctx, js_device_hasTouch, 0); duk_put_prop_string(ctx, -2, "hasTouch");
     duk_push_c_function(ctx, js_device_hasBattery, 0); duk_put_prop_string(ctx, -2, "hasBattery");
     duk_push_c_function(ctx, js_device_getBatteryPercent, 0); duk_put_prop_string(ctx, -2, "getBatteryPercent");
@@ -5552,6 +5568,8 @@ void JSBindings::init(duk_context *ctx, TFT_eSPI *tft) {
     duk_push_c_function(ctx, js_device_hasKeyboard, 0); duk_put_prop_string(ctx, -2, "hasKeyboard");
     duk_push_c_function(ctx, js_device_hasSpeaker, 0); duk_put_prop_string(ctx, -2, "hasSpeaker");
     duk_push_c_function(ctx, js_device_hasMicrophone, 0); duk_put_prop_string(ctx, -2, "hasMicrophone");
+    duk_push_c_function(ctx, js_device_hasLED, 0); duk_put_prop_string(ctx, -2, "hasLED");
+    duk_push_c_function(ctx, js_device_setLED, 3); duk_put_prop_string(ctx, -2, "setLED");
     duk_push_c_function(ctx, js_device_hasTouch, 0); duk_put_prop_string(ctx, -2, "hasTouch");
     duk_push_c_function(ctx, js_device_hasBattery, 0); duk_put_prop_string(ctx, -2, "hasBattery");
     duk_push_c_function(ctx, js_device_getBatteryPercent, 0); duk_put_prop_string(ctx, -2, "getBatteryPercent");

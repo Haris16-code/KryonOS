@@ -5,6 +5,7 @@
 // Weak fallback implementations for other boards without trackball/speaker
 bool __attribute__((weak)) hasTrackball(void) { return false; }
 bool __attribute__((weak)) hasSpeaker(void) { return false; }
+bool __attribute__((weak)) hasRGBLED(void) { return false; }
 bool __attribute__((weak)) hasGPS(void) { return false; }
 const char* __attribute__((weak)) getBoardModelName(void) { return "KryonOS Device"; }
 void __attribute__((weak)) setGpsHardwareConfirmed(bool present) { (void)present; }

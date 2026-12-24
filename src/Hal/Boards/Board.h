@@ -104,6 +104,7 @@ bool hasKeyboard(void);
 bool hasBattery(void);
 bool hasTrackball(void);
 bool hasSpeaker(void);
+bool hasRGBLED(void);
 bool hasGPS(void);
 const char* getBoardModelName(void);
 

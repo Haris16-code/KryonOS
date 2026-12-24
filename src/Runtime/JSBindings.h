@@ -286,6 +286,8 @@ private:
     static duk_ret_t js_device_hasKeyboard(duk_context *ctx);
     static duk_ret_t js_device_hasSpeaker(duk_context *ctx);
     static duk_ret_t js_device_hasMicrophone(duk_context *ctx);
+    static duk_ret_t js_device_hasLED(duk_context *ctx);
+    static duk_ret_t js_device_setLED(duk_context *ctx);
     static duk_ret_t js_device_hasTouch(duk_context *ctx);
     static duk_ret_t js_device_hasBattery(duk_context *ctx);
     static duk_ret_t js_device_getBatteryPercent(duk_context *ctx);
