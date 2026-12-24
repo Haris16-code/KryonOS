@@ -75,13 +75,33 @@ static uint32_t s_audio_bytes_per_sec = 176400;
 // Tone generation state
 static volatile bool s_tone_active = false;
 static uint32_t s_tone_freq = 0;
-static uint32_t s_tone_end_ms = 0;
+static uint32_t s_tone_samples_left = 0;
 static uint32_t s_tone_sample_rate = 44100;
 static float s_tone_phase = 0.0f;
 static uint8_t s_tone_volume = 100; // 0 - 100 relative to master s_volume
 
 // Software ramp-down baseline
 static int16_t s_last_sample = 0;
+
+// Tones, WAV and MP3 files come with different sample rates, so each of them sets its own.
+static uint32_t s_i2s_sample_rate = 44100;
+
+static void setSampleRate(uint32_t sampleRate) {
+    if (sampleRate == s_i2s_sample_rate) return;
+    if (i2s_set_clk(I2S_PORT, sampleRate, (i2s_bits_per_sample_t)16, I2S_CHANNEL_STEREO) == ESP_OK) {
+        s_i2s_sample_rate = sampleRate;
+    }
+}
+
+// When the last of a sound has been written, the DMA buffers still hold up to 4096 samples of it. Silence
+// written after them pushes them out. stop() cuts this short.
+static void playOut() {
+    size_t bytesWritten = 0;
+    memset(s_dma_chunk, 0, DMA_BUF_LEN * 2 * sizeof(int16_t));
+    for (int i = 0; i <= DMA_BUF_COUNT && !s_stop_requested; i++) {
+        i2s_write(I2S_PORT, s_dma_chunk, DMA_BUF_LEN * 2 * sizeof(int16_t), &bytesWritten, portMAX_DELAY);
+    }
+}
 
 #endif // AUDIO_ENGINE_HAS_OUTPUT
 
@@ -202,7 +222,7 @@ bool AudioEngine::setupI2S(uint32_t sampleRate, uint8_t bitsPerSample, uint8_t c
 #endif
 
     if (s_i2s_installed) {
-        i2s_set_clk(I2S_PORT, sampleRate, (i2s_bits_per_sample_t)16, I2S_CHANNEL_STEREO);
+        setSampleRate(sampleRate);
         return true;
     }
 
@@ -216,6 +236,7 @@ bool AudioEngine::setupI2S(uint32_t sampleRate, uint8_t bitsPerSample, uint8_t c
     }
 
     i2s_zero_dma_buffer(I2S_PORT);
+    s_i2s_sample_rate = sampleRate;
     s_i2s_installed = true;
     return true;
 }
@@ -476,7 +497,7 @@ bool AudioEngine::playTone(uint32_t freq, uint32_t durationMs, uint8_t volume) {
     s_active_mem_len = 0;
     s_active_mem_pos = 0;
     s_tone_freq = freq;
-    s_tone_end_ms = millis() + durationMs;
+    s_tone_samples_left = (uint32_t)((uint64_t)durationMs * s_tone_sample_rate / 1000);
     s_tone_phase = 0.0f;
     s_tone_active = true;
     s_stop_requested = false;
@@ -512,7 +533,8 @@ void AudioEngine::stop() {
     if (!s_i2s_installed) return;
     if (s_audio_mutex) xSemaphoreTake(s_audio_mutex, portMAX_DELAY);
 
-    if (s_is_playing) {
+    const bool wasPlaying = s_is_playing;
+    if (wasPlaying) {
         s_stop_requested = true;
         // Wait for Core 0 audioTask to acknowledge and exit playback loop
         int timeout = 50; // up to 100ms
@@ -534,8 +556,10 @@ void AudioEngine::stop() {
     s_audio_position_ms = 0;
     s_audio_duration_ms = 0;
 
-    applyRampDown();
-    i2s_zero_dma_buffer(I2S_PORT);
+    if (wasPlaying) { // otherwise only silence is left
+        applyRampDown();
+        i2s_zero_dma_buffer(I2S_PORT);
+    }
 
     freePsramBuffer();
 
@@ -759,21 +783,25 @@ static bool parseWavStream(File* file, const uint8_t* mem, size_t memLen, WavHea
 
 void AudioEngine::audioTask(void* parameter) {
     while (true) {
-        if (!s_is_playing || s_is_paused || s_stop_requested || !s_raw_chunk || !s_dma_chunk) {
+        if (s_stop_requested) s_is_playing = false; // stop() waits for this
+        if (!s_is_playing || s_is_paused || !s_raw_chunk || !s_dma_chunk) {
             vTaskDelay(pdMS_TO_TICKS(15));
             continue;
         }
 
         // --- 1. TONE SYNTHESIS STREAM ---
         if (s_tone_active) {
-            if (millis() >= s_tone_end_ms) {
+            if (s_tone_samples_left == 0) {
                 applyRampDown();
+                playOut();
                 s_tone_active = false;
                 s_is_playing = false;
                 continue;
             }
 
-            int numStereoPairs = 256;
+            setSampleRate(s_tone_sample_rate);
+            int numStereoPairs = (s_tone_samples_left < 256) ? s_tone_samples_left : 256;
+            s_tone_samples_left -= numStereoPairs;
             float phaseInc = (2.0f * 3.14159265f * (float)s_tone_freq) / (float)s_tone_sample_rate;
             float normVol = (float)s_volume / 100.0f;
             float normTone = (float)s_tone_volume / 100.0f;
@@ -845,7 +873,7 @@ void AudioEngine::audioTask(void* parameter) {
             }
 
             // Adjust I2S clock rate to match WAV file
-            i2s_set_clk(I2S_PORT, sampleRate, (i2s_bits_per_sample_t)16, I2S_CHANNEL_STEREO);
+            setSampleRate(sampleRate);
 
             size_t dataRemaining = wavInfo.dataSize;
 
@@ -935,7 +963,7 @@ void AudioEngine::audioTask(void* parameter) {
 
             if (fromFile) audioFile.close();
             applyRampDown();
-            i2s_zero_dma_buffer(I2S_PORT);
+            playOut();
             s_audio_position_ms = s_audio_duration_ms;
             s_is_playing = false;
             s_stop_requested = false;
@@ -1083,10 +1111,8 @@ void AudioEngine::audioTask(void* parameter) {
                 }
 
                 if (samples > 0) {
-                    if (frameInfo.hz != currentSampleRate && frameInfo.hz >= 8000 && frameInfo.hz <= 48000) {
-                        currentSampleRate = frameInfo.hz;
-                        i2s_set_clk(I2S_PORT, currentSampleRate, (i2s_bits_per_sample_t)16, I2S_CHANNEL_STEREO);
-                    }
+                    if (frameInfo.hz >= 8000 && frameInfo.hz <= 48000) currentSampleRate = frameInfo.hz;
+                    setSampleRate(currentSampleRate);
 
                     totalSamplesDecoded += samples;
                     if (currentSampleRate > 0) {
@@ -1129,7 +1155,7 @@ void AudioEngine::audioTask(void* parameter) {
             free(pcmFrame);
             if (fromFile) audioFile.close();
             applyRampDown();
-            i2s_zero_dma_buffer(I2S_PORT);
+            playOut();
             s_audio_position_ms = s_audio_duration_ms;
             s_is_playing = false;
             s_stop_requested = false;
