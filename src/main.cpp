@@ -449,8 +449,8 @@ void loop() {
         } else {
             // If held down for 300ms, start fast repeat
             if (millis() - lastTouchTime > 300) {
-                // Only fast repeat for footer buttons (UP/DN are typically at y >= 280)
-                if (y >= 280) {
+                // Only fast repeat for footer buttons (UP/DN are typically at y >= 280, lower down on taller screens)
+                if (y >= max(280, (int)tft.height() - 40)) {
                     processNow = true;
                     lastTouchTime = millis() - 250; // repeat every 50ms
                 }

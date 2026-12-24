@@ -3172,7 +3172,7 @@ void SettingsUI::drawUpdater(bool isBootCheck) {
         tftInstance->drawString("Please turn on WiFi", sw / 2, sh / 2 - 5, 2);
         tftInstance->drawString("first in Settings.", sw / 2, sh / 2 + 15, 2);
         
-        int footerY = sh - 36;
+        int footerY = (sh > 320) ? 278 : (sh - 36); // where handleUpdaterTouch() expects it
         tftInstance->drawRoundRect(10, footerY, sw - 20, 30, 5, TFT_WHITE);
         tftInstance->setTextColor(TFT_WHITE, TFT_BLACK);
         tftInstance->setTextDatum(MC_DATUM);
@@ -4466,7 +4466,7 @@ void SettingsUI::handleBackupTouch(uint16_t x, uint16_t y) {
         }
 
         // Card 2 Selector [>] Button
-        if (x >= 194 && x <= 228 && y >= selY - 4 && y <= selY + selH + 4) {
+        if (x >= sw - 46 && x <= sw - 12 && y >= selY - 4 && y <= selY + selH + 4) {
             if (s_backupSelectedIndex + 1 < (int)s_backupList.size()) {
                 s_backupSelectedIndex++;
             } else if (!s_backupList.empty()) {
@@ -4477,7 +4477,7 @@ void SettingsUI::handleBackupTouch(uint16_t x, uint16_t y) {
         }
 
         // Card 2 Center Selector Display tap
-        if (x >= 45 && x <= 193 && y >= selY - 4 && y <= selY + selH + 4) {
+        if (x >= 45 && x <= sw - 47 && y >= selY - 4 && y <= selY + selH + 4) {
             if (s_backupList.size() > 1) {
                 s_backupSelectedIndex = (s_backupSelectedIndex + 1) % s_backupList.size();
                 drawBackup();

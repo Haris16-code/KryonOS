@@ -870,7 +870,7 @@ void InstallerUI::drawHelp() {
 
 void InstallerUI::handleTouch(uint16_t x, uint16_t y) {
     if (currentPath == "/help/") {
-        if (y >= 285) { // BACK button
+        if (y >= tftInstance->height() - 35) { // BACK button
             currentPath = "/";
             draw();
         }
