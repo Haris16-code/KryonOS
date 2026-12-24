@@ -1,6 +1,12 @@
 #include "FileSystem.h"
 #include "Hal/Boards/Board.h"
 #include <mbedtls/md5.h>
+#include <mbedtls/version.h>
+#if MBEDTLS_VERSION_MAJOR >= 3
+#define mbedtls_md5_starts_ret mbedtls_md5_starts
+#define mbedtls_md5_update_ret mbedtls_md5_update
+#define mbedtls_md5_finish_ret mbedtls_md5_finish
+#endif
 #include <vector>
 
 static SPIClass *sdSPI = nullptr;

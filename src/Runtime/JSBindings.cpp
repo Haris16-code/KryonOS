@@ -1922,7 +1922,7 @@ duk_ret_t JSBindings::js_net_get(duk_context *ctx) {
         return 1;
     }
 
-    HttpResponse res = NetworkClient::request("GET", url, "", headers, timeoutMs);
+    HttpResponse res = KryonHttpClient::request("GET", url, "", headers, timeoutMs);
     duk_push_object(ctx);
     duk_push_int(ctx, res.status); duk_put_prop_string(ctx, -2, "status");
     duk_push_string(ctx, res.body.c_str()); duk_put_prop_string(ctx, -2, "body");
@@ -1953,7 +1953,7 @@ duk_ret_t JSBindings::js_net_post(duk_context *ctx) {
         return 1;
     }
 
-    HttpResponse res = NetworkClient::request("POST", url, body, headers, timeoutMs);
+    HttpResponse res = KryonHttpClient::request("POST", url, body, headers, timeoutMs);
     duk_push_object(ctx);
     duk_push_int(ctx, res.status); duk_put_prop_string(ctx, -2, "status");
     duk_push_string(ctx, res.body.c_str()); duk_put_prop_string(ctx, -2, "body");
@@ -1984,7 +1984,7 @@ duk_ret_t JSBindings::js_net_put(duk_context *ctx) {
         return 1;
     }
 
-    HttpResponse res = NetworkClient::request("PUT", url, body, headers, timeoutMs);
+    HttpResponse res = KryonHttpClient::request("PUT", url, body, headers, timeoutMs);
     duk_push_object(ctx);
     duk_push_int(ctx, res.status); duk_put_prop_string(ctx, -2, "status");
     duk_push_string(ctx, res.body.c_str()); duk_put_prop_string(ctx, -2, "body");
@@ -2010,7 +2010,7 @@ duk_ret_t JSBindings::js_net_delete(duk_context *ctx) {
         return 1;
     }
 
-    HttpResponse res = NetworkClient::request("DELETE", url, "", headers, timeoutMs);
+    HttpResponse res = KryonHttpClient::request("DELETE", url, "", headers, timeoutMs);
     duk_push_object(ctx);
     duk_push_int(ctx, res.status); duk_put_prop_string(ctx, -2, "status");
     duk_push_string(ctx, res.body.c_str()); duk_put_prop_string(ctx, -2, "body");
@@ -2066,7 +2066,7 @@ duk_ret_t JSBindings::js_net_request(duk_context *ctx) {
         return 1;
     }
 
-    HttpResponse res = NetworkClient::request(method, url, body, headers, timeoutMs);
+    HttpResponse res = KryonHttpClient::request(method, url, body, headers, timeoutMs);
     duk_push_object(ctx);
     duk_push_int(ctx, res.status); duk_put_prop_string(ctx, -2, "status");
     duk_push_string(ctx, res.body.c_str()); duk_put_prop_string(ctx, -2, "body");
@@ -2102,7 +2102,7 @@ duk_ret_t JSBindings::js_net_downloadFile(duk_context *ctx) {
         };
     }
 
-    bool success = NetworkClient::downloadFile(url, destPath, progressCb, timeoutMs);
+    bool success = KryonHttpClient::downloadFile(url, destPath, progressCb, timeoutMs);
     duk_push_boolean(ctx, success);
     return 1;
 }

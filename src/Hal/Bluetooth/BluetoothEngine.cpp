@@ -6,7 +6,18 @@
 #include <WiFi.h>
 #include <esp_wifi.h>
 #include <esp_mac.h>
+#if __has_include(<esp_bt.h>)
 #include <esp_bt.h>
+#else
+// hosted Bluetooth: the co-processor sets the power, setPower() only logs a warning
+#define ESP_PWR_LVL_N9 0
+#define ESP_PWR_LVL_N6 0
+#define ESP_PWR_LVL_N3 0
+#define ESP_PWR_LVL_N0 0
+#define ESP_PWR_LVL_P3 0
+#define ESP_PWR_LVL_P6 0
+#define ESP_PWR_LVL_P9 0
+#endif
 #include <BLEDevice.h>
 #include <BLEScan.h>
 #include <BLEAdvertisedDevice.h>
@@ -105,7 +116,7 @@ class KryonScanCallbacks : public BLEAdvertisedDeviceCallbacks {
         // Core 0 advertisement packet callback
         uint8_t rawMac[6] = {0};
         BLEAddress addr = advertisedDevice.getAddress();
-        esp_bd_addr_t* nativeAddr = addr.getNative();
+        auto nativeAddr = addr.getNative();
         if (nativeAddr) {
             memcpy(rawMac, nativeAddr, 6);
         }
@@ -148,15 +159,15 @@ enqueue_device:
         memset(&dev, 0, sizeof(dev));
 
         strncpy(dev.address, addr.toString().c_str(), sizeof(dev.address) - 1);
-        strncpy(dev.addressType, (advertisedDevice.getAddressType() == BLE_ADDR_TYPE_RANDOM) ? "random" : "public", sizeof(dev.addressType) - 1);
+        strncpy(dev.addressType, (advertisedDevice.getAddressType() == 1 /* random */) ? "random" : "public", sizeof(dev.addressType) - 1);
         strncpy(dev.name, advertisedDevice.getName().c_str(), sizeof(dev.name) - 1);
         dev.rssi = advertisedDevice.getRSSI();
         dev.txPower = advertisedDevice.haveTXPower() ? advertisedDevice.getTXPower() : 0;
 
-        std::string mfr = advertisedDevice.getManufacturerData();
+        auto mfr = advertisedDevice.getManufacturerData();
         dev.mfrLen = (mfr.length() > sizeof(dev.mfrData)) ? sizeof(dev.mfrData) : mfr.length();
         if (dev.mfrLen > 0) {
-            memcpy(dev.mfrData, mfr.data(), dev.mfrLen);
+            memcpy(dev.mfrData, mfr.c_str(), dev.mfrLen);
         }
 
         dev.rawLen = (len > sizeof(dev.rawData)) ? sizeof(dev.rawData) : len;
@@ -750,10 +761,10 @@ bool BluetoothEngine::readCharacteristic(int conn_handle, const String& serviceU
             if (!pSvc) return false;
             BLERemoteCharacteristic* pChar = pSvc->getCharacteristic(BLEUUID(charUUID.c_str()));
             if (!pChar || !pChar->canRead()) return false;
-            std::string val = pChar->readValue();
+            auto val = pChar->readValue();
             size_t copyLen = val.length();
             if (copyLen > *outLen) copyLen = *outLen;
-            memcpy(outData, val.data(), copyLen);
+            memcpy(outData, val.c_str(), copyLen);
             *outLen = copyLen;
             return true;
         }
@@ -1046,7 +1057,11 @@ bool BluetoothEngine::startKeyboard(const String& deviceName) {
     Serial.printf("[BLE HID] Initializing HID Keyboard '%s'...\n", kbName.c_str());
 
     // The advertised GAP name comes from the BLE device name; apply the keyboard name.
+#if ESP_ARDUINO_VERSION_MAJOR >= 3 && defined(CONFIG_NIMBLE_ENABLED)
+    ble_svc_gap_device_name_set(kbName.c_str());
+#else
     esp_ble_gap_set_device_name(kbName.c_str());
+#endif
 
     if (!s_pServer) {
         s_pServer = BLEDevice::createServer();

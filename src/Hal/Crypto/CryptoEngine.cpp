@@ -1,5 +1,6 @@
 #include "CryptoEngine.h"
 #include "FileSystem/FileSystem.h"
+#include <mbedtls/version.h>
 #include <mbedtls/sha256.h>
 #include <mbedtls/sha512.h>
 #include <mbedtls/md.h>
@@ -443,7 +444,11 @@ bool CryptoEngine::pbkdf2HmacSha256(const String& passphrase, const uint8_t* sal
     }
     
     esp_task_wdt_reset();
-    int ret = mbedtls_pkcs5_pbkdf2_hmac(&mdCtx, 
+#if MBEDTLS_VERSION_MAJOR >= 3
+    int ret = mbedtls_pkcs5_pbkdf2_hmac_ext(MBEDTLS_MD_SHA256,
+#else
+    int ret = mbedtls_pkcs5_pbkdf2_hmac(&mdCtx,
+#endif
                                         (const unsigned char*)passphrase.c_str(), passphrase.length(),
                                         salt, saltLen, 
                                         iterations, 32, outKey);
