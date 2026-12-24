@@ -814,6 +814,10 @@
                 suiteTotalDurationMs = System.millis() - suiteStartTime;
                 appState = STATE_RESULTS;
                 drawResultsScreen();
+                for (var i = 0; i < testResults.length; i++) {
+                    if (testResults[i].status === "FAIL") console.log("[ApiTest] FAIL " + testResults[i].name + ": " + testResults[i].msg);
+                }
+                console.log("[ApiTest] " + testResults.length + " tests, " + passCount + " passed, " + skipCount + " skipped, " + failCount + " failed");
             }
         }
 

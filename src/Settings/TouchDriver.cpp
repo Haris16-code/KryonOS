@@ -1,5 +1,6 @@
 #include "TouchDriver.h"
 #include "../Hal/Boards/Board.h"
+#include "../Kernel/Services/TestConsole.h"
 
 TFT_eSPI *TouchDriver::tftInstance = nullptr;
 uint16_t TouchDriver::calData[5] = {0, 0, 0, 0, 0};
@@ -125,6 +126,9 @@ bool TouchDriver::getTouchRaw(uint16_t *x, uint16_t *y) {
 }
 
 bool TouchDriver::getTouch(uint16_t *x, uint16_t *y, uint16_t threshold) {
+#if defined(KRYONOS_TEST_CONSOLE)
+    if (TestConsole::getTouch(x, y)) return true;
+#endif
 #if defined(TARGET_T_DECK) || defined(BOARD_CAPACITIVE_TOUCH)
     // T-Deck Plus uses factory-calibrated Goodix GT911 capacitive touch.
     // Fixed hardware coordinate mapping handles upright orientation.

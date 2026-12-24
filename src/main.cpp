@@ -18,6 +18,7 @@
 #include "Launcher/HelpCenterUI.h"
 #include "Settings/TouchDriver.h"
 #include "Kernel/Services/NotificationManager.h"
+#include "Kernel/Services/TestConsole.h"
 #include "Kernel/Services/KryonCloud/KryonCloudManager.h"
 #include "Kernel/Services/KryonCloud/KryonCloudUI.h"
 #include "Kernel/Services/OTA/OTAManager.h"
@@ -545,6 +546,9 @@ void loop() {
         }
     }
 
+#if defined(KRYONOS_TEST_CONSOLE)
+    TestConsole::loop(); // takes the serial port for itself
+#else
     // Check for Serial Monitor commands (e.g. typing 'cal' triggers fresh calibration)
     if (Serial.available()) {
         String cmd = Serial.readStringUntil('\n');
@@ -568,6 +572,7 @@ void loop() {
             Serial.println("  reboot          : Reboot the ESP32");
         }
     }
+#endif
 
     // Background WiFi monitoring and auto-reconnect
     WiFiManager::backgroundLoop();
