@@ -162,7 +162,9 @@ bool initSound(void) {
     if (!started) return false;
     digitalWrite(AUDIO_AMP_EN_PIN, LOW);
     delay(100); // the amplifier's wake-up time: it would swallow a short sound
-    return s_codec.setVolume(100); // AudioEngine has the volume control
+    // The volume control is in AudioEngine. This is its upper end, 10 dB below what the codec can do: with that
+    // the amplifier is too loud for a small speaker next to the user.
+    return s_codec.setVolume(80);
 }
 
 // ============================================================
