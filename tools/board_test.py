@@ -547,6 +547,10 @@ def suite_sound(board, report, save):
     lasts = sections(played, rate, (800, 800 * 24000 / 44100))
     report(abs(rate - 44100) < 441 and lasts[800] >= 480, "MP3 of 44.1 kHz after it", f"at {rate} Hz: {lasts[800]} of 500 ms")
 
+    rate, played, heard = board.sound(400, "notification")
+    lasts = sections(played, rate, (2200, 2200 * 24000 / 44100))
+    report(70 <= lasts[2200] <= 90, "A notification with a sound", f"2200 Hz for {lasts[2200]} ms")
+
     # Whether a speaker is connected is not known here, so this is no failure. Small ones are loudest at 3 kHz.
     rate, played, heard = board.sound(800, "tone 3000 500")
     middle = heard[len(heard) // 3:len(heard) * 2 // 3]

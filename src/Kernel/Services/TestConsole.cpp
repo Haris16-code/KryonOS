@@ -9,15 +9,16 @@
 #include <mbedtls/base64.h>
 #include <vector>
 #include "IPCManager.h"
+#include "NotificationManager.h"
 #include "../Core/HarixKernel.h"
 #include "../../FileSystem/FileSystem.h"
+#include "../../Hal/Boards/Board.h"
 #include "../../Runtime/JSBindings.h"
 #if defined(BOARD_SOUND_IN_BOARD_LAYER)
 #include <Wire.h>
 #include <driver/i2s.h>
 #include "../../Hal/Audio/AudioEngine.h"
 #include "../../Hal/Audio/ES8311.h"
-#include "../../Hal/Boards/Board.h"
 #endif
 
 extern TFT_eSPI tft;
@@ -237,15 +238,19 @@ static void checkFile(const String &fullPath) {
 // ============================================================
 // HEAR WHAT THE BOARD PLAYS
 // ============================================================
-// sound <ms> [tone <frequency> <ms> | <file>]: records for that long and plays it meanwhile. The codec sends back what
-// it gets for the speaker in the left slot, and what its microphone hears in the right one. The answer gives
-// the measured sample rate, and the samples follow, some in each line.
+// sound <ms> [tone <frequency> <ms> | notification | <file>]: records for that long and plays it meanwhile. The
+// codec sends back what it gets for the speaker in the left slot, and what its microphone hears in the right
+// one. The answer gives the measured sample rate, and the samples follow, some in each line.
 static void sendSound(int ms, const String &what) {
 #if defined(BOARD_SOUND_IN_BOARD_LAYER)
     if (!AudioEngine::init()) return answer("failed: the sound hardware does not start");
     int frequency = 0, length = 0;
     const bool tone = sscanf(what.c_str(), "tone %d %d", &frequency, &length) == 2;
-    auto play = [&]() { return tone ? AudioEngine::playTone(frequency, length, 30) : AudioEngine::play(what.c_str()); };
+    auto play = [&]() {
+        if (tone) return AudioEngine::playTone(frequency, length, 30);
+        if (what == "notification") return NotificationManager::post("Test", "With a sound", "info", 500, true) >= 0;
+        return AudioEngine::play(what.c_str());
+    };
     if (getSoundPins().in < 0) { // it can only be heard
         if (what.length() > 0) play();
         return answer("failed: no sound comes back on this board");
@@ -417,8 +422,8 @@ static void command(String line) {
         ESP.restart();
     } else {
         answer("failed: info, tap <x> <y> [ms], press <text>, screen [<x> <y> <w> <h>], run <app folder>, "
-               "sound <ms> [tone <frequency> <ms> | <file>], permissions <package> [<name>,<name> | none], "
-               "receive <path> <size>, send <path>, check <path>, wifi, reboot");
+               "sound <ms> [tone <frequency> <ms> | notification | <file>], "
+               "permissions <package> [<name>,<name> | none], receive <path> <size>, send <path>, check <path>, wifi, reboot");
     }
 }
 
