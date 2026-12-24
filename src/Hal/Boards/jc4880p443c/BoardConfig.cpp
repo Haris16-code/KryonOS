@@ -2,6 +2,7 @@
 
 #include "../Board.h"
 #include "BoardConfig.h"
+#include "../ChargerDetection.h"
 #include "../../Audio/ES8311.h"
 #include <SD_MMC.h>
 #include <Wire.h>
@@ -161,7 +162,10 @@ bool isSDMounted(void) { return SD_MMC.cardType() != CARD_NONE; }
 // ============================================================
 
 float getBatteryVoltage(void) {
-    return (analogReadMilliVolts(BAT_ADC_PIN) * BAT_ADC_DIVIDER) / 1000.0f;
+    // One reading alone is up to 0.1 V off
+    uint32_t millivolts = 0;
+    for (int i = 0; i < 16; i++) millivolts += analogReadMilliVolts(BAT_ADC_PIN);
+    return (millivolts / 16.0f * BAT_ADC_DIVIDER) / 1000.0f;
 }
 
 int getBatteryPercent(void) {
@@ -171,8 +175,10 @@ int getBatteryPercent(void) {
     return constrain((int)((v - 3.42f) / (4.2f - 3.42f) * 100.0f), 0, 100);
 }
 
-// The board has no charger status line: a cell held at its full voltage is taken as charging.
-bool isChargerConnected(void) { return getBatteryVoltage() >= 4.18f; }
+bool isChargerConnected(void) {
+    static ChargerDetection detection; // the board has no charger status line
+    return detection.update(getBatteryVoltage());
+}
 
 int getEstimatedChargeTimeMins(void) {
     int pct = getBatteryPercent();
