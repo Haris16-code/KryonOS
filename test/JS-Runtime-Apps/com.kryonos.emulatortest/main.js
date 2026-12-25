@@ -32,6 +32,7 @@
 
     System.fillScreen(0);
     System.emu.setVolume(60);
+    System.emu.setViewport(0, 0, System.screenWidth(), System.screenHeight(), System.emu.SCALE_ASPECT);
     var loaded = System.emu.loadBuffer("gb", rom);
     var started = loaded && System.emu.start();
     console.log("[EmulatorTest] " + JSON.stringify({ loaded: loaded, started: started }));
