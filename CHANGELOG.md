@@ -15,7 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
-## [4.0.0] - 2026-11-20
+## [4.0.0] - 2026-12-26
 
 ### Added
 - **WebAssembly Micro Runtime (WAMR) Dual-Runtime Integration (`src/Runtime/wamr/`)**:
