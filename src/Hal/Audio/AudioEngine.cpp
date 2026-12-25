@@ -205,7 +205,11 @@ bool AudioEngine::beginRawStream(uint32_t sampleRate, size_t ringBufferBytes) {
 
     i2s_zero_dma_buffer(I2S_PORT);
     setSampleRate(sampleRate);
+#if !defined(BOARD_SOUND_IN_BOARD_LAYER)
     i2s_start(I2S_PORT);
+#endif
+    // Boards with a codec leave that out: the driver has been running since it was installed, and a second start
+    // moves the frames of an ESP32-P4 by some bits or a whole channel
 
     // Pre-fill DMA buffer with 2 frames of silence (~33ms headroom)
     // so Core 1 writeRaw() starts with a cushioned DMA pipeline
