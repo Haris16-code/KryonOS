@@ -1,0 +1,11 @@
+{
+  "name": "LED Colours",
+  "packageName": "com.kryonos.ledtest",
+  "version": "1.0.0",
+  "author": "KryonOS Team",
+  "description": "Shows the colours of the board's RGB LED, one after another or by touch.",
+  "type": "Utility",
+  "category": "Diagnostics",
+  "api": 3,
+  "main": "main.js"
+}

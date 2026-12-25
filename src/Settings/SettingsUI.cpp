@@ -636,6 +636,9 @@ void SettingsUI::drawBluetooth() {
 #if defined(CONFIG_IDF_TARGET_ESP32S3)
     tftInstance->setTextColor(TFT_CYAN, 0x10A2);
     tftInstance->drawString("Chip: ESP32-S3 (BLE 5.0 Coded PHY)", 20, 100, 2);
+#elif defined(CONFIG_IDF_TARGET_ESP32P4)
+    tftInstance->setTextColor(TFT_CYAN, 0x10A2);
+    tftInstance->drawString("Chip: ESP32-P4 with ESP32-C6 (BLE)", 20, 100, 2);
 #else
     tftInstance->setTextColor(TFT_CYAN, 0x10A2);
     tftInstance->drawString("Chip: ESP32 (Dual-Mode Classic+BLE)", 20, 100, 2);
@@ -2101,8 +2104,18 @@ void SettingsUI::handleManageAppsTouch(uint16_t x, uint16_t y) {
                 tftInstance->drawString("Moving...", sw / 2, modalY + 70, 2);
                 
                 if (sel.isDir) {
+                    bool destExisted = FileSystem::exists(destPath.c_str());
                     if (FileSystem::copyDirectory(sel.path.c_str(), destPath.c_str())) {
                         FileSystem::rmdir(sel.path.c_str(), true);
+                    } else {
+                        // Keep the original, and drop the partial copy that would hide it in the launcher
+                        if (!destExisted) {
+                            FileSystem::rmdir(destPath.c_str(), true);
+                        }
+                        tftInstance->fillRoundRect(modalX + 10, modalY + 50, modalW - 20, 40, 5, TFT_RED);
+                        tftInstance->setTextColor(TFT_WHITE, TFT_RED);
+                        tftInstance->drawString("Move failed", sw / 2, modalY + 70, 2);
+                        delay(1500);
                     }
                 } else {
                     if (FileSystem::copyFile(sel.path.c_str(), destPath.c_str())) {
@@ -2649,11 +2662,18 @@ void SettingsUI::drawPermissions() {
             if ((int)sub.length() > maxChars + 4) sub = sub.substring(0, maxChars + 2) + "..";
             tftInstance->drawString(sub, 16, yPos + 24, 1);
 
-            // Permission Badge
-            tftInstance->fillRoundRect(16, yPos + 38, 110, 18, 3, 0x03E0);
+            // Permission Badge: "Storage, GPS", short enough to end before the button
+            String granted;
+            for (const String& permission : entry.permissions) {
+                if (granted.length() > 0) granted += ", ";
+                granted += (permission == "storage") ? "Storage" : (permission == "location") ? "GPS" :
+                           (permission == "microphone") ? "Mic" : permission;
+            }
+            int badgeW = tftInstance->textWidth(granted, 1) + 14;
+            tftInstance->fillRoundRect(16, yPos + 38, badgeW, 18, 3, 0x03E0);
             tftInstance->setTextColor(TFT_WHITE, 0x03E0);
             tftInstance->setTextDatum(MC_DATUM);
-            tftInstance->drawString("Storage: GRANTED", 71, yPos + 47, 1);
+            tftInstance->drawString(granted, 16 + badgeW / 2, yPos + 47, 1);
 
             // Revoke Button
             tftInstance->fillRoundRect(sw - 85, yPos + 22, 75, 30, 4, TFT_RED);
@@ -3544,7 +3564,7 @@ void SettingsUI::drawUpdater(bool isBootCheck) {
         tftInstance->drawString("Please turn on WiFi", sw / 2, sh / 2 - 5, 2);
         tftInstance->drawString("first in Settings.", sw / 2, sh / 2 + 15, 2);
         
-        int footerY = sh - 36;
+        int footerY = (sh > 320) ? 278 : (sh - 36); // where handleUpdaterTouch() expects it
         tftInstance->drawRoundRect(10, footerY, sw - 20, 30, 5, TFT_WHITE);
         tftInstance->setTextColor(TFT_WHITE, TFT_BLACK);
         tftInstance->setTextDatum(MC_DATUM);
@@ -3987,6 +4007,21 @@ void SettingsUI::drawBattery() {
     tftInstance->fillScreen(TFT_BLACK);
     drawSystemTopBar(tftInstance, "Battery & Power", TFT_GREEN);
 
+    auto drawFooter = [&]() { // the BACK button, last because the card reaches below it on low screens
+        int footerH = (sh < 280) ? 28 : 30;
+        int footerY = sh - footerH - 5;
+        tftInstance->drawRoundRect(5, footerY, sw - 10, footerH, 5, TFT_WHITE);
+        tftInstance->setTextColor(TFT_WHITE, TFT_BLACK);
+        tftInstance->setTextDatum(MC_DATUM);
+        tftInstance->drawString("BACK", sw / 2, footerY + footerH / 2, 2);
+    };
+
+    if (!hasBattery()) {
+        drawFooter();
+        tftInstance->drawString("No battery gauge on this board", sw / 2, 60, 2);
+        return;
+    }
+
     int pct = getBatteryPercent();
     float vbat = getBatteryVoltage();
     bool charging = isChargerConnected();
@@ -4056,13 +4091,7 @@ void SettingsUI::drawBattery() {
     tftInstance->setTextDatum(MC_DATUM);
     tftInstance->drawString("Tap screen to refresh", sw / 2, y + 6, 1);
 
-    // Footer: BACK button
-    int footerH = (sh < 280) ? 28 : 30;
-    int footerY = sh - footerH - 5;
-    tftInstance->drawRoundRect(5, footerY, sw - 10, footerH, 5, TFT_WHITE);
-    tftInstance->setTextColor(TFT_WHITE, TFT_BLACK);
-    tftInstance->setTextDatum(MC_DATUM);
-    tftInstance->drawString("BACK", sw / 2, footerY + footerH / 2, 2);
+    drawFooter();
 }
 
 void SettingsUI::handleBatteryTouch(uint16_t x, uint16_t y) {

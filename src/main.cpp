@@ -21,6 +21,7 @@
 #include "Launcher/HelpCenterUI.h"
 #include "Settings/TouchDriver.h"
 #include "Kernel/Services/NotificationManager.h"
+#include "Kernel/Services/TestConsole.h"
 #include "Kernel/Services/KryonCloud/KryonCloudManager.h"
 #include "Kernel/Services/KryonCloud/KryonCloudUI.h"
 #include "Kernel/Services/OTA/OTAManager.h"
@@ -223,8 +224,13 @@ void setup() {
         TouchDriver::setTouch(calData);
         currentState = STATE_LAUNCHER;
     } else {
+#if defined(BOARD_CAPACITIVE_TOUCH)
+        // The touch controller already reports screen coordinates: nothing to calibrate.
+        currentState = STATE_LAUNCHER;
+#else
         Serial.println("No valid calibration data. Entering touch calibrator.");
         currentState = STATE_CALIBRATOR;
+#endif
     }
     
     // Check for updates & send zero-auth telemetry ping on boot
@@ -581,8 +587,8 @@ void loop() {
         } else {
             // If held down for 300ms, start fast repeat
             if (millis() - lastTouchTime > 300) {
-                // Only fast repeat for footer buttons (UP/DN are typically at y >= 280)
-                if (y >= 280) {
+                // Only fast repeat for footer buttons (UP/DN are typically at y >= 280, lower down on taller screens)
+                if (y >= max(280, (int)tft.height() - 40)) {
                     processNow = true;
                     lastTouchTime = millis() - 250; // repeat every 50ms
                 }
@@ -698,6 +704,19 @@ void loop() {
         }
     }
 
+    // A button of the board that does what Esc does on a keyboard. It bounces for a few milliseconds.
+    static bool s_backWasPressed = false;
+    static uint32_t s_backChangedAt = 0;
+    const bool backPressed = isBackButtonPressed();
+    if (backPressed != s_backWasPressed && millis() - s_backChangedAt > 50) {
+        s_backWasPressed = backPressed;
+        s_backChangedAt = millis();
+        if (backPressed) handleHardwareNavigation(BOARD_KEY_BACK);
+    }
+
+#if defined(KRYONOS_TEST_CONSOLE)
+    TestConsole::loop(); // takes the serial port for itself
+#else
     // Check for Serial Monitor commands (e.g. typing 'cal' triggers fresh calibration)
     if (Serial.available()) {
         String cmd = Serial.readStringUntil('\n');
@@ -721,6 +740,7 @@ void loop() {
             Serial.println("  reboot          : Reboot the ESP32");
         }
     }
+#endif
 
     // Background WiFi monitoring and auto-reconnect
     WiFiManager::backgroundLoop();

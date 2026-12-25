@@ -5,3 +5,46 @@ This directory contains test applications and experimental 3D games built for in
 These applications utilize the **KryonOS API Level 3** and require **KryonOS v3.0.0** or later.
 
 > **Please Note:** These apps are experimental internal test builds and may be unstable, contain bugs, or undergo breaking changes across revisions.
+
+### Testing a board
+
+`tools/board_test.py` runs the test applications on a connected board and says what passed. It needs nobody at the board: it starts the applications, answers their permission requests by pressing the button on the screen, and reads the screen back.
+
+1. Build and write an image with the test console. Any environment will do:
+
+   ```bash
+   PLATFORMIO_BUILD_FLAGS="-D KRYONOS_TEST_CONSOLE=1" pio run -e lilygo-t-deck -t upload
+   ```
+
+   In PowerShell, set `$env:PLATFORMIO_BUILD_FLAGS="-D KRYONOS_TEST_CONSOLE=1"` first and clear it afterwards.
+
+2. Run the tests. The first run copies the applications to the internal storage.
+
+   ```bash
+   pip install pyserial
+   python tools/board_test.py --port COM5
+   python tools/board_test.py --port /dev/ttyACM0 --save results images screens
+   ```
+
+| Suite | What it checks |
+|---|---|
+| `screens` | Every page of the settings opens, and the BACK button that is drawn on it leads back. On boards with a back button, that button does too. |
+| `images` | PNG, BMP and JPEG pictures of many kinds and widths are compared pixel by pixel with the same pattern drawn by `fillRect()`: also cut off at the edge of the screen, in a sprite, and with files that are missing or broken. |
+| `api` | `com.kryonos.apitest` reports no failure. |
+| `crypto` | SHA-256 runs, and text comes back unchanged from AES-256-CBC. |
+| `permissions` | "Deny", "Allow Once" and "Always Allow" do what they say, and nothing that was allowed before is lost. |
+| `sound` | A tone, a WAV and an MP3 file come out at the right pitch and to their end, and so does the sound of a notification. Only on boards with an ES8311 codec, which sends back what it plays; no speaker is needed. It also says how much of a tone the microphone hears. |
+| `microphone` | `com.kryonos.microphonetest` records a tone that the board plays; the file has the right length and header, and after "Deny" nothing can be heard or recorded. Only on boards with a microphone. How much of the tone is heard depends on the speaker and is only reported. |
+| `benchmark` | Reports the scores of KryonBench 3D. |
+| `emulator` | `com.kryonos.emulatortest` writes a tiny Game Boy program and runs it in full screen: 55 to 61 pictures in a second, its tone of 1000 Hz reaches the codec, and a tone after it has the right pitch. |
+| `webassembly` | KryonBench 3D runs to its end as `.wasm` and as `.aot`. Where the compiled one is for another processor, or needs more fast memory than the board has free, the `.wasm` beside it runs. |
+
+Keep your fingers off the screen meanwhile: the board also reacts to them. The tool prints a note when it sees one.
+
+With `--save`, every compared picture is kept, the one on the screen above the expected one. `com.kryonos.imagetest` also works without a computer: the two rows on each of its pages must look the same.
+
+`com.kryonos.ledtest` shows the colours of the RGB LED on boards that have one. No suite can see the LED, so compare it with the framed square on the screen.
+
+> **Never release an image with the test console.** Whoever is connected to the serial port can then operate the device and allow what an application asks for. Without the build flag it is not in the image.
+
+To add a picture, add it to `tools/make_test_pictures.py` and to the list of pages in `com.kryonos.imagetest/main.js`. To add a test for a system screen, use `press`: it looks for a text on the screen and presses it where it is drawn, so it works on every screen size and also finds buttons that react in the wrong place.

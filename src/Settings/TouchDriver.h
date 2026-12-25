@@ -64,6 +64,8 @@ public:
     static void setTouch(uint16_t *parameters);
 
 private:
+    static bool readTouch(uint16_t *x, uint16_t *y, uint16_t threshold);
+
     static TFT_eSPI *tftInstance;
     static uint16_t calData[5];
     static bool hasCalData;

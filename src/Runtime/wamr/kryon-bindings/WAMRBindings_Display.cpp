@@ -26,6 +26,10 @@ static void waitWamr3dIdle() {
     }
 }
 
+void WAMRBindings::waitForDisplay() {
+    waitWamr3dIdle();
+}
+
 static void wamr3dPushTaskFn(void* param) {
     (void)param;
     while (true) {

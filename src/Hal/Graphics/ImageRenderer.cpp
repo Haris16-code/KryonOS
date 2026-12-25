@@ -3,6 +3,7 @@
 #include "../../Runtime/JSBindings.h"
 #include <TJpg_Decoder.h>
 #include <PNGdec.h>
+#include <vector>
 
 extern TFT_eSPI tft;
 
@@ -92,6 +93,22 @@ static int32_t pngSeekCallback(PNGFILE *pPNGFile, int32_t position) {
     return wrapper->file.seek(position) ? position : 0;
 }
 
+// pushImage() sends the bytes in memory order, but the display wants the high byte first.
+// The chip stores a uint16_t colour low byte first, so the bytes have to be swapped on the way.
+static void pushNativeLine(TFT_eSprite* sp, int x, int y, int w, uint16_t* pixels) {
+    if (sp) {
+        bool oldSwap = sp->getSwapBytes();
+        sp->setSwapBytes(true);
+        sp->pushImage(x, y, w, 1, pixels);
+        sp->setSwapBytes(oldSwap);
+    } else {
+        bool oldSwap = tft.getSwapBytes();
+        tft.setSwapBytes(true);
+        tft.pushImage(x, y, w, 1, pixels);
+        tft.setSwapBytes(oldSwap);
+    }
+}
+
 static int pngDrawCallback(PNGDRAW *pDraw) {
     int drawY = s_renderOriginY + pDraw->y;
     int startX = s_renderOriginX;
@@ -102,22 +119,25 @@ static int pngDrawCallback(PNGDRAW *pDraw) {
 
     if (drawY < 0 || drawY >= targetH) return 1;
 
-    uint16_t lineBuffer[480];
-    int lineW = (pDraw->iWidth > 480) ? 480 : pDraw->iWidth;
-
     if (!s_png) return 0;
 
-    // Convert decoded line to RGB565 format
-    s_png->getLineAsRGB565(pDraw, lineBuffer, PNG_RGB565_LITTLE_ENDIAN, 0xFFFFFFFF);
+    // PNGdec writes a whole line of the image, however narrow the screen is
+    int lineW = pDraw->iWidth;
+    static std::vector<uint16_t> s_lineBuffer;
+    if ((int)s_lineBuffer.size() < lineW) s_lineBuffer.resize(lineW);
+    uint16_t* lineBuffer = s_lineBuffer.data();
 
-    bool hasAlpha = s_png->hasAlpha() || pDraw->iHasAlpha;
+    // Convert decoded line to RGB565 format. RGBA is converted below, pixel by pixel: on the ESP32-S3
+    // PNGdec has vector code for it that reads from 16-byte aligned addresses only, but the line is not
+    // always at one, and the picture then comes out a few pixels to the right of its transparency.
+    if (pDraw->iPixelType != PNG_PIXEL_TRUECOLOR_ALPHA) {
+        s_png->getLineAsRGB565(pDraw, lineBuffer, PNG_RGB565_LITTLE_ENDIAN, 0xFFFFFFFF);
+    }
+
+    bool hasAlpha = s_png->hasAlpha() || pDraw->iHasAlpha || pDraw->iPixelType == PNG_PIXEL_TRUECOLOR_ALPHA;
     if (!hasAlpha) {
         // Fully opaque scanline
-        if (sp) {
-            sp->pushImage(startX, drawY, lineW, 1, lineBuffer);
-        } else {
-            tft.pushImage(startX, drawY, lineW, 1, lineBuffer);
-        }
+        pushNativeLine(sp, startX, drawY, lineW, lineBuffer);
     } else if (pDraw->iPixelType == PNG_PIXEL_TRUECOLOR_ALPHA) {
         // Truecolor RGBA (8-bit alpha per pixel: layout is R, G, B, A, ...)
         uint8_t* pPix = pDraw->pPixels;
@@ -128,7 +148,7 @@ static int pngDrawCallback(PNGDRAW *pDraw) {
             uint8_t a = pPix[i * 4 + 3];
             if (a == 0) continue; // Fully transparent pixel
 
-            uint16_t fgColor = lineBuffer[i];
+            uint16_t fgColor = tft.color565(pPix[i * 4], pPix[i * 4 + 1], pPix[i * 4 + 2]);
             if (a == 255) {
                 if (sp) sp->drawPixel(px, drawY, fgColor);
                 else tft.drawPixel(px, drawY, fgColor);
@@ -142,7 +162,10 @@ static int pngDrawCallback(PNGDRAW *pDraw) {
         }
     } else {
         // Palette / Grayscale alpha mask
-        uint8_t mask[64]; // max 512 pixels
+        static std::vector<uint8_t> s_mask; // one bit per pixel
+        size_t maskBytes = (lineW + 7) / 8;
+        if (s_mask.size() < maskBytes) s_mask.resize(maskBytes);
+        uint8_t* mask = s_mask.data();
         s_png->getAlphaMask(pDraw, mask, 1);
         for (int i = 0; i < lineW; i++) {
             int px = startX + i;
@@ -283,7 +306,19 @@ bool ImageRenderer::drawPNG(const char* path, int x, int y, bool enableAlpha) {
     s_png = new (pngMem) PNG();
 
     int rc = s_png->open(path, pngOpenCallback, pngCloseCallback, pngReadCallback, pngSeekCallback, pngDrawCallback);
-    if (rc != PNG_SUCCESS) {
+    // PNGdec also returns PNG_SUCCESS when the file cannot be opened
+    bool usable = (rc == PNG_SUCCESS && s_png->getWidth() > 0 && s_png->getHeight() > 0);
+    if (usable) {
+        // PNGdec keeps two lines, each with a filter byte and up to 15 bytes of alignment,
+        // but only checks that one line fits. A wider image would write past its buffer.
+        int bytesPerLine = s_png->getBufferSize() / s_png->getHeight();
+        if (2 * (bytesPerLine + 16) > PNG_MAX_BUFFERED_PIXELS) {
+            Serial.printf("[Image] PNG too wide for the decoder: %s\n", path);
+            s_png->close();
+            usable = false;
+        }
+    }
+    if (!usable) {
         s_png->~PNG();
         free(pngMem);
         s_png = nullptr;
@@ -418,11 +453,7 @@ bool ImageRenderer::drawBMP(const char* path, int x, int y) {
             }
 
             int drawX = x + pixelsRead;
-            if (sp) {
-                sp->pushImage(drawX, drawY, pixelsToRead, 1, tftbuffer);
-            } else {
-                tft.pushImage(drawX, drawY, pixelsToRead, 1, tftbuffer);
-            }
+            pushNativeLine(sp, drawX, drawY, pixelsToRead, tftbuffer);
             pixelsRead += pixelsToRead;
         }
 

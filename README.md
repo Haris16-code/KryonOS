@@ -102,6 +102,33 @@ Flash KryonOS directly to your supported ESP32 device from your browser. No manu
   </tbody>
 </table>
 
+<p align="center"><sub>Screenshots read from the boards</sub></p>
+<table align="center">
+  <tbody>
+    <tr>
+      <th align="center">LCDwiki ES3C28P<br><sub>240x320, Experimental</sub></th>
+      <td align="center"><img src="Documentation/assets/imgs/screenshots/es3c28p_home.png" width="120" alt="LCDwiki ES3C28P: home screen"></td>
+      <td align="center"><img src="Documentation/assets/imgs/screenshots/es3c28p_settings.png" width="120" alt="LCDwiki ES3C28P: settings"></td>
+      <td align="center"><img src="Documentation/assets/imgs/screenshots/es3c28p_benchmark.png" width="120" alt="LCDwiki ES3C28P: KryonBench 3D"></td>
+      <td align="center"><img src="Documentation/assets/imgs/screenshots/es3c28p_permission.png" width="120" alt="LCDwiki ES3C28P: Voice Recorder asks for the microphone"></td>
+    </tr>
+    <tr>
+      <th align="center">Guition JC8048W550C<br><sub>800x480, Experimental</sub></th>
+      <td align="center"><img src="Documentation/assets/imgs/screenshots/jc8048w550c_home.png" width="190" alt="Guition JC8048W550C: home screen"></td>
+      <td align="center"><img src="Documentation/assets/imgs/screenshots/jc8048w550c_settings.png" width="190" alt="Guition JC8048W550C: settings"></td>
+      <td align="center"><img src="Documentation/assets/imgs/screenshots/jc8048w550c_benchmark.png" width="190" alt="Guition JC8048W550C: KryonBench 3D"></td>
+      <td align="center"><img src="Documentation/assets/imgs/screenshots/jc8048w550c_piano.png" width="190" alt="Guition JC8048W550C: Concert Grand Piano"></td>
+    </tr>
+    <tr>
+      <th align="center">Guition JC4880P443C<br><sub>480x800, Experimental</sub></th>
+      <td align="center"><img src="Documentation/assets/imgs/screenshots/jc4880p443c_home.png" width="120" alt="Guition JC4880P443C: home screen"></td>
+      <td align="center"><img src="Documentation/assets/imgs/screenshots/jc4880p443c_settings.png" width="120" alt="Guition JC4880P443C: settings"></td>
+      <td align="center"><img src="Documentation/assets/imgs/screenshots/jc4880p443c_benchmark.png" width="120" alt="Guition JC4880P443C: KryonBench 3D"></td>
+      <td align="center"><img src="Documentation/assets/imgs/screenshots/jc4880p443c_piano.png" width="120" alt="Guition JC4880P443C: Concert Grand Piano"></td>
+    </tr>
+  </tbody>
+</table>
+
 
 <hr>
 <h2>Features</h2>
@@ -204,6 +231,30 @@ Flash KryonOS directly to your supported ESP32 device from your browser. No manu
       <td>ST7789 240x320 8-Bit Parallel</td>
       <td>XPT2046 Touch &amp; SD_MMC</td>
     </tr>
+    <tr>
+      <td><strong>LCDwiki ES3C28P</strong></td>
+      <td><em>Experimental</em></td>
+      <td>ESP32-S3</td>
+      <td>16MB Flash, 8MB Octal PSRAM</td>
+      <td>ILI9341 240x320 SPI</td>
+      <td>FT6336 Capacitive Touch</td>
+    </tr>
+    <tr>
+      <td><strong>Guition JC8048W550C</strong></td>
+      <td><em>Experimental</em></td>
+      <td>ESP32-S3</td>
+      <td>16MB Flash, 8MB Octal PSRAM</td>
+      <td>800x480 16-Bit RGB Parallel</td>
+      <td>GT911 Capacitive Touch</td>
+    </tr>
+    <tr>
+      <td><strong>Guition JC4880P443C</strong></td>
+      <td><em>Experimental</em></td>
+      <td>ESP32-P4</td>
+      <td>16MB Flash, 32MB PSRAM, ESP32-C6 for Wi-Fi</td>
+      <td>ST7701S 480x800 MIPI-DSI</td>
+      <td>GT911 Capacitive Touch</td>
+    </tr>
   </tbody>
 </table>
 
@@ -270,6 +321,93 @@ Flash KryonOS directly to your supported ESP32 device from your browser. No manu
   </tbody>
 </table>
 
+<h3>LCDwiki and Guition Boards</h3>
+
+<table border="1" cellpadding="6" cellspacing="0">
+  <thead>
+    <tr>
+      <th>Board</th>
+      <th>Runtime</th>
+      <th>FastMath FPU</th>
+      <th>2D Graphics</th>
+      <th>Solid 3D Cube</th>
+      <th>Multi-Cube 9x</th>
+      <th>Complex 3D</th>
+      <th>Total Score</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td rowspan="3"><strong>LCDwiki ES3C28P</strong><br>ESP32-S3, 240x320</td>
+      <td>WAMR Interpreter (<code>.wasm</code>)</td>
+      <td>740</td>
+      <td>1,048</td>
+      <td>9,900 (66 FPS)</td>
+      <td>9,900 (66 FPS)</td>
+      <td>8,200 (41 FPS)</td>
+      <td><strong>29,788</strong></td>
+    </tr>
+    <tr>
+      <td>WAMR AOT (<code>.aot</code>)</td>
+      <td>926</td>
+      <td>1,098</td>
+      <td>9,900 (66 FPS)</td>
+      <td>9,900 (66 FPS)</td>
+      <td>10,400 (52 FPS)</td>
+      <td><strong>32,224</strong></td>
+    </tr>
+    <tr>
+      <td>JavaScript (Duktape)</td>
+      <td>411</td>
+      <td>892</td>
+      <td>10,200 (68 FPS)</td>
+      <td>10,350 (69 FPS)</td>
+      <td>3,200 (16 FPS)</td>
+      <td><strong>25,053</strong></td>
+    </tr>
+    <tr>
+      <td rowspan="2"><strong>Guition JC8048W550C</strong><br>ESP32-S3, 800x480</td>
+      <td>WAMR Interpreter (<code>.wasm</code>)</td>
+      <td>732</td>
+      <td>2,557</td>
+      <td>10,950 (73 FPS)</td>
+      <td>9,450 (63 FPS)</td>
+      <td>7,200 (36 FPS)</td>
+      <td><strong>30,889</strong></td>
+    </tr>
+    <tr>
+      <td>JavaScript (Duktape)</td>
+      <td>405</td>
+      <td>1,745</td>
+      <td>11,550 (77 FPS)</td>
+      <td>12,900 (86 FPS)</td>
+      <td>2,800 (14 FPS)</td>
+      <td><strong>29,400</strong></td>
+    </tr>
+    <tr>
+      <td rowspan="2"><strong>Guition JC4880P443C</strong><br>ESP32-P4, 480x800</td>
+      <td>WAMR Interpreter (<code>.wasm</code>)</td>
+      <td>1,517</td>
+      <td>7,092</td>
+      <td>73,650 (491 FPS)</td>
+      <td>55,650 (371 FPS)</td>
+      <td>26,400 (132 FPS)</td>
+      <td><strong>164,309</strong></td>
+    </tr>
+    <tr>
+      <td>JavaScript (Duktape)</td>
+      <td>693</td>
+      <td>4,115</td>
+      <td>72,750 (485 FPS)</td>
+      <td>82,950 (553 FPS)</td>
+      <td>5,400 (27 FPS)</td>
+      <td><strong>165,908</strong></td>
+    </tr>
+  </tbody>
+</table>
+
+<p>The two Guition boards run the <code>.wasm</code> of KryonBench in place of its <code>.aot</code>. On the JC8048W550C its 55 KB of native code do not fit into the free internal RAM, so KryonOS offers the <code>.wasm</code>; smaller <code>.aot</code> apps run there. The JC4880P443C has a RISC-V processor, and an <code>.aot</code> compiled for the ESP32-S3 is replaced by the <code>.wasm</code> beside it.</p>
+
 <h3>Understanding the 3D Benchmarks</h3>
 <ul>
   <li><strong>Solid 3D Cube:</strong> A simple 3D cube rendering test.</li>
@@ -318,6 +456,9 @@ pio run -e lilygo-t-deck -t upload
 pio run -e esp32-s3-devkitc-1-n16r8 -t upload  # ESP32 S3 N16R8 DevKit
 pio run -e m5stack-cardputer -t upload   # M5Stack Cardputer
 pio run -e lilygo-t-hmi -t upload        # LilyGO T-HMI
+pio run -e lcdwiki-es3c28p -t upload     # LCDwiki ES3C28P (ESP32-S3 CYD)
+pio run -e guition-jc8048w550c -t upload # Guition JC8048W550C (5.0", 800x480)
+pio run -e guition-jc4880p443c -t upload # Guition JC4880P443C (4.3", ESP32-P4)
 </pre>
 
 <hr>

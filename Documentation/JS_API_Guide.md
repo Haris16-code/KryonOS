@@ -88,7 +88,7 @@ The `System` object provides low-level hardware-accelerated bindings to the ESP3
 - **Description:** Polls the SPI Touch Controller. 
   - `touched` is `true` if a finger/stylus is pressing the screen.
   - `x` and `y` represent pixel coordinates. If `touched` is `false`, `x` and `y` default to 0.
-- **Hidden Exit Trigger:** If a user touches `x >= 200` and `y <= 40` (Top-Right corner), the C++ Kernel will instantly abort the JS Engine and force-close the app to prevent users from getting permanently locked out of the OS.
+- **Hidden Exit Trigger:** If a user touches `x >= 200` and `y <= 40` (Top-Right corner), the C++ Kernel will instantly abort the JS Engine and force-close the app to prevent users from getting permanently locked out of the OS. The BOOT button of the LCDwiki ES3C28P and the Guition JC4880P443C does the same. In both cases the app ends at its next call of `System.getTouch()`, or with the button also of `System.delay()`.
 
 #### `System.getInfo()`
 - **Returns:** `Object` -> `{ totalRAM: Integer, freeRAM: Integer, minFreeRAM: Integer, maxAllocRAM: Integer, cpuFreqMHz: Integer, chipModel: String, deviceName: String, boardModel: String, chipCores: Integer, chipRevision: Integer, flashSize: Integer, uptimeMs: Integer }`
@@ -576,6 +576,7 @@ Instead of interpreting floating-point arithmetic loops in JavaScript (Duktape b
 
 #### `FastMath.randomRange(min, max)`
 - **Returns:** `Float` (Random number between `min` and `max`).
+- **Description:** For games and effects, not for keys or passwords: boards built with `BOARD_FAST_RANDOM` calculate these numbers, which is much faster than waiting for the hardware generator as `FastMath.random()` does.
 
 ### 6.4 2D / 3D Vector Math
 #### `FastMath.vec2Distance(x1, y1, x2, y2)`
@@ -1827,6 +1828,8 @@ The Device API enables applications to query board capabilities, identify hardwa
 | `Device.hasTrackball()` | *None* | `Boolean` | Returns `true` if the board features a physical trackball. |
 | `Device.hasKeyboard()` | *None* | `Boolean` | Returns `true` if the board features a physical keyboard. |
 | `Device.hasSpeaker()` | *None* | `Boolean` | Returns `true` if the board has an onboard speaker/I2S amplifier. |
+| `Device.hasLED()` | *None* | `Boolean` | Returns `true` if the board has an RGB LED that apps may use (LCDwiki ES3C28P). |
+| `Device.setLED(r, g, b)` | `r`, `g`, `b`: Number (0-255) | `Boolean` | Sets the colour of the RGB LED until the app ends; `0, 0, 0` is off. Returns `false` if the board has none. |
 | `Device.hasTouch()` | *None* | `Boolean` | Returns `true` if touchscreen hardware is available. |
 | `Device.hasBattery()` | *None* | `Boolean` | Returns `true` if battery telemetry circuitry is present. |
 | `Device.getBatteryPercent()` | *None* | `Number` | Returns current state-of-charge battery percentage (0-100). |
@@ -1843,6 +1846,37 @@ if (Device.hasKeyboard()) {
     System.drawString("Press ENTER to start", 40, 180, 2);
 } else if (Device.hasTouch()) {
     System.drawString("Tap anywhere to start", 40, 180, 2);
+}
+```
+
+---
+
+### 19.5 Microphone API (`Microphone` / `System.microphone`)
+
+Records from the microphone of boards that have one behind their sound codec (LCDwiki ES3C28P, Guition JC4880P443C). Elsewhere `Device.hasMicrophone()` is `false` and the calls do nothing.
+
+The user is asked for the `microphone` permission the first time an app wants to listen. A recording runs in the background, also while a sound plays, and ends when the app does.
+
+| Method | Parameters | Return Type | Description |
+| :--- | :--- | :--- | :--- |
+| `Device.hasMicrophone()` | *None* | `Boolean` | Returns `true` if the board has a microphone. `Microphone.isAvailable()` is the same. |
+| `Microphone.requestPermission()` | *None* | `Boolean` | Asks the user, unless the app already has the permission. `getLevel()` and `record()` ask by themselves if this was not called. The question covers a part of the screen, so draw yours again afterwards. |
+| `Microphone.getLevel()` | *None* | `Number` | How loud it is now, from 0 to 100. A step is 0.8 dB. After "Deny" it is 0, without another question, until the user allows it in `requestPermission()` or `record()`. |
+| `Microphone.record(path, seconds)` | `path`: String, `seconds`: Number | `Boolean` | Starts to record a WAV file (16 kHz, mono, 16 bits: 32 KB per second). `seconds` is a whole number from 1 to 86400. Returns `false` if this is not allowed, a recording is already running or the file cannot be written. On `/local` a recording ends early when only about 32 KB are left. If you stop one that is larger than the room left, its header keeps the planned length. |
+| `Microphone.isRecording()` | *None* | `Boolean` | Returns `true` until the file is complete. |
+| `Microphone.stop()` | *None* | `undefined` | Ends the recording early and waits until the file is complete. |
+
+```javascript
+var FILE = "/local/apps/com.example.memo/memo.wav";
+
+if (Device.hasMicrophone() && Microphone.record(FILE, 5)) {
+    while (Microphone.isRecording()) {
+        var width = Microphone.getLevel() * 2;
+        System.fillRect(0, 0, width, 10, System.color(0, 180, 60));
+        System.fillRect(width, 0, 200 - width, 10, 0);
+        System.delay(50);
+    }
+    Speaker.playWav(FILE);
 }
 ```
 

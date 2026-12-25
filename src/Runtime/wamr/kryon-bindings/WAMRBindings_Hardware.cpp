@@ -1,5 +1,6 @@
 #include "WAMRBindings.h"
 #include "../../BindingBridge.h"
+#include "../../JSBindings.h"
 #include "../../../Hal/PWM/PWMEngine.h"
 #include "../../../Hal/I2C/I2CEngine.h"
 #include "../../../Hal/Crypto/CryptoEngine.h"
@@ -178,7 +179,8 @@ static float w_math_map(wasm_exec_env_t env, float v, float inMin, float inMax, 
 }
 static float w_math_random(wasm_exec_env_t env) { (void)env; return (float)(esp_random() & 0xFFFFFF) / (float)0x1000000; }
 static float w_math_randomRange(wasm_exec_env_t env, float lo, float hi) {
-    return lo + w_math_random(env) * (hi - lo);
+    (void)env;
+    return lo + (float)(JSBindings::randomForRange() >> 8) / (float)0x1000000 * (hi - lo);
 }
 static float w_math_vec3Distance(wasm_exec_env_t env, float x0, float y0, float z0, float x1, float y1, float z1) {
     (void)env;

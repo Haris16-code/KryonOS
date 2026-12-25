@@ -5,9 +5,16 @@
 // Weak fallback implementations for other boards without trackball/speaker
 bool __attribute__((weak)) hasTrackball(void) { return false; }
 bool __attribute__((weak)) hasSpeaker(void) { return false; }
+bool __attribute__((weak)) hasRGBLED(void) { return false; }
+int __attribute__((weak)) getBackButtonPin(void) { return -1; }
 bool __attribute__((weak)) hasGPS(void) { return false; }
 const char* __attribute__((weak)) getBoardModelName(void) { return "KryonOS Device"; }
 void __attribute__((weak)) setGpsHardwareConfirmed(bool present) { (void)present; }
+
+bool isBackButtonPressed(void) {
+    const int pin = getBackButtonPin();
+    return pin >= 0 && digitalRead(pin) == LOW;
+}
 
 TrackballState __attribute__((weak)) getTrackballState(void) {
     TrackballState st = {0, 0, 0, 0, 0, 0, 0, 0, false, false};
@@ -28,32 +35,18 @@ static bool s_lastHeaderCharging = false;
 static int s_lastHeaderWifiBars = -1;
 static String s_lastHeaderTime = "";
 
-void drawSystemTopBar(TFT_eSPI* tft, const String& title, uint16_t borderColor) {
-    if (!tft) return;
-
-    int16_t sw = tft->width();
-    int16_t sh = tft->height();
-
-    // Outer screen rounded border
-    tft->drawRoundRect(3, 3, sw - 6, sh - 6, 5, TFT_WHITE);
-
-    // Header bar background & colored border
-    tft->fillRoundRect(6, 6, sw - 12, 30, 5, TFT_BLACK);
-    tft->drawRoundRect(6, 6, sw - 12, 30, 5, borderColor);
-
-    // Right-aligned status icons (Battery & WiFi)
+// Battery with percentage and, while charging, a bolt. Returns the right end of what is free beside it.
+static int drawBatteryStatus(TFT_eSPI* tft) {
     int batW = 20;
     int batH = 10;
-    int batX = sw - 14 - batW - 2; // leave 2px for terminal knob
+    int batX = tft->width() - 14 - batW - 2; // leave 2px for terminal knob
     int batY = 16;
 
     // Battery outline & terminal knob
     tft->drawRoundRect(batX, batY, batW, batH, 2, TFT_WHITE);
     tft->fillRect(batX + batW, batY + 3, 2, 4, TFT_WHITE);
 
-    int pct = getBatteryPercent();
-    if (pct < 0) pct = 0;
-    if (pct > 100) pct = 100;
+    int pct = constrain(getBatteryPercent(), 0, 100);
     s_lastHeaderBatPct = pct;
 
     int fillW = map(pct, 0, 100, 0, batW - 4);
@@ -81,8 +74,24 @@ void drawSystemTopBar(TFT_eSPI* tft, const String& title, uint16_t borderColor) 
     tft->setTextColor(TFT_WHITE, TFT_BLACK);
     String pctStr = String(pct) + "%";
     tft->drawString(pctStr, currentRight, 21, 1);
-    int pctW = tft->textWidth(pctStr, 1);
-    currentRight -= (pctW + 8);
+    return currentRight - tft->textWidth(pctStr, 1) - 8;
+}
+
+void drawSystemTopBar(TFT_eSPI* tft, const String& title, uint16_t borderColor) {
+    if (!tft) return;
+
+    int16_t sw = tft->width();
+    int16_t sh = tft->height();
+
+    // Outer screen rounded border
+    tft->drawRoundRect(3, 3, sw - 6, sh - 6, 5, TFT_WHITE);
+
+    // Header bar background & colored border
+    tft->fillRoundRect(6, 6, sw - 12, 30, 5, TFT_BLACK);
+    tft->drawRoundRect(6, 6, sw - 12, 30, 5, borderColor);
+
+    // Right-aligned status icons (Battery & WiFi)
+    int currentRight = hasBattery() ? drawBatteryStatus(tft) : sw - 14;
 
     // WiFi signal bars
     int wifiX = currentRight - 12;
@@ -158,46 +167,13 @@ void updateSystemTopBarRealTime(TFT_eSPI* tft) {
     }
 
     // 2. Check Battery & Charging status changes
-    int pct = getBatteryPercent();
-    if (pct < 0) pct = 0;
-    if (pct > 100) pct = 100;
-    bool charging = isChargerConnected();
-
-    if (pct != s_lastHeaderBatPct || charging != s_lastHeaderCharging) {
-        s_lastHeaderBatPct = pct;
-        s_lastHeaderCharging = charging;
-
-        int batW = 20;
-        int batH = 10;
-        int batX = sw - 14 - batW - 2;
-        int batY = 16;
-
-        // Clear battery box area
-        tft->fillRect(batX - 45, 10, batW + 48, 22, TFT_BLACK);
-
-        tft->drawRoundRect(batX, batY, batW, batH, 2, TFT_WHITE);
-        tft->fillRect(batX + batW, batY + 3, 2, 4, TFT_WHITE);
-
-        int fillW = map(pct, 0, 100, 0, batW - 4);
-        uint16_t batColor = (pct > 50) ? TFT_GREEN : ((pct > 20) ? TFT_YELLOW : TFT_RED);
-        if (fillW > 0) {
-            tft->fillRect(batX + 2, batY + 2, fillW, batH - 4, batColor);
+    if (hasBattery()) {
+        int pct = constrain(getBatteryPercent(), 0, 100);
+        bool charging = isChargerConnected();
+        if (pct != s_lastHeaderBatPct || charging != s_lastHeaderCharging) {
+            tft->fillRect(sw - 81, 10, 68, 22, TFT_BLACK); // clear battery box area
+            drawBatteryStatus(tft);
         }
-
-        int currentRight = batX - 4;
-        if (charging) {
-            int boltX = currentRight - 7;
-            int boltY = 15;
-            tft->drawLine(boltX + 4, boltY + 1, boltX + 1, boltY + 6, TFT_YELLOW);
-            tft->drawLine(boltX + 1, boltY + 6, boltX + 5, boltY + 6, TFT_YELLOW);
-            tft->drawLine(boltX + 5, boltY + 6, boltX + 2, boltY + 11, TFT_YELLOW);
-            currentRight = boltX - 3;
-        }
-
-        tft->setTextDatum(MR_DATUM);
-        tft->setTextColor(TFT_WHITE, TFT_BLACK);
-        String pctStr = String(pct) + "%";
-        tft->drawString(pctStr, currentRight, 21, 1);
     }
 
     // Restore text datum to TL_DATUM

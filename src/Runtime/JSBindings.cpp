@@ -6,6 +6,7 @@
 #include "../Hal/I2C/I2CEngine.h"
 #include "../Hal/Crypto/CryptoEngine.h"
 #include "../Hal/Audio/AudioEngine.h"
+#include "../Hal/Audio/Microphone.h"
 #include "../Hal/Graphics/ImageRenderer.h"
 #include "../Hal/Graphics/Kryon3DEngine.h"
 #include "../Kernel/Services/NotificationManager.h"
@@ -27,6 +28,7 @@
 #include "../Hal/Boards/Board.h"
 #include "../Hal/Bluetooth/BluetoothEngine.h"
 #include "../Hal/GPS/GPSEngine.h"
+#include "wamr/kryon-bindings/WAMRBindings.h"
 #include <SPI.h>
 
 void js_init_bluetooth(duk_context *ctx);
@@ -1159,6 +1161,11 @@ static void waitDisplayIdle() {
     if (xSemaphoreTake(s_pushIdle, portMAX_DELAY) == pdTRUE) xSemaphoreGive(s_pushIdle);
 }
 
+void JSBindings::waitForDisplay() {
+    waitDisplayIdle();
+    WAMRBindings::waitForDisplay();
+}
+
 // Queue a frame. Returns false if async is unavailable (caller must push synchronously).
 static bool asyncPushFrame(TFT_eSPI* tft, TFT_eSprite* spr, int x, int y, int rows) {
     asyncPushInit();
@@ -1478,157 +1485,13 @@ duk_ret_t JSBindings::js_fillRoundRect(duk_context *ctx) {
     return 0;
 }
 
-// Helper functions for BMP parsing
-static uint16_t read16(fs::File &f) {
-  uint16_t result;
-  ((uint8_t *)&result)[0] = f.read(); // LSB
-  ((uint8_t *)&result)[1] = f.read(); // MSB
-  return result;
-}
-
-static uint32_t read32(fs::File &f) {
-  uint32_t result;
-  ((uint8_t *)&result)[0] = f.read(); // LSB
-  ((uint8_t *)&result)[1] = f.read();
-  ((uint8_t *)&result)[2] = f.read();
-  ((uint8_t *)&result)[3] = f.read(); // MSB
-  return result;
-}
-
 duk_ret_t JSBindings::js_drawBMP(duk_context *ctx) {
     if (!tftInstance) return 0;
     const char *path = duk_require_string(ctx, 0);
     int x = scaleX(duk_require_int(ctx, 1));
     int y = scaleY(duk_require_int(ctx, 2));
 
-    fs::FS* targetFS = nullptr;
-    String relPath = "";
-    if (strncmp(path, "/sd", 3) == 0) {
-        targetFS = &SD;
-        relPath = String(path).substring(3);
-        if (!relPath.startsWith("/")) relPath = "/" + relPath;
-    } else if (strncmp(path, "/local", 6) == 0) {
-        targetFS = &LittleFS;
-        relPath = String(path).substring(6);
-        if (!relPath.startsWith("/")) relPath = "/" + relPath;
-    } else {
-        duk_push_boolean(ctx, 0);
-        return 1;
-    }
-
-    fs::File bmpFS = targetFS->open(relPath, FILE_READ);
-    if (!bmpFS) { Serial.printf("BMP ERR: Could not open file %s\n", relPath.c_str()); duk_push_boolean(ctx, 0); return 1; }
-
-    uint16_t sig = read16(bmpFS);
-    if (sig != 0x4D42) { // "BM" signature
-        Serial.printf("BMP ERR: Invalid signature: 0x%04X\n", sig);
-        bmpFS.close();
-        duk_push_boolean(ctx, 0);
-        return 1;
-    }
-
-    read32(bmpFS); // File size
-    read32(bmpFS); // Creator bytes
-    uint32_t imageOffset = read32(bmpFS); // Pixel data offset
-    read32(bmpFS); // DIB header size
-    int32_t bmpWidth = read32(bmpFS);
-    int32_t bmpHeight = read32(bmpFS);
-    
-    uint16_t planes = read16(bmpFS);
-    if (planes != 1) { // Planes must be 1
-        Serial.printf("BMP ERR: Invalid planes: %d\n", planes);
-        bmpFS.close();
-        duk_push_boolean(ctx, 0);
-        return 1;
-    }
-    
-    uint16_t bmpDepth = read16(bmpFS);
-    if (bmpDepth != 16 && bmpDepth != 24 && bmpDepth != 32) { // 16, 24, 32-bit BMPs supported
-        Serial.printf("BMP ERR: Unsupported depth: %d\n", bmpDepth);
-        bmpFS.close();
-        duk_push_boolean(ctx, 0);
-        return 1;
-    }
-
-    uint32_t comp = read32(bmpFS);
-    if (comp != 0 && comp != 3) { // 0=BI_RGB, 3=BI_BITFIELDS
-        Serial.printf("BMP ERR: Unsupported compression: %lu\n", comp);
-        bmpFS.close();
-        duk_push_boolean(ctx, 0);
-        return 1;
-    }
-
-    // Determine row size and padding
-    bool flip = true;
-    if (bmpHeight < 0) {
-        bmpHeight = -bmpHeight;
-        flip = false;
-    }
-
-    uint32_t bytesPerPixel = bmpDepth / 8;
-    uint32_t rowSize = (bmpWidth * bytesPerPixel + 3) & ~3;
-    uint8_t sdbuffer[4 * 64]; // Read buffer (max 4 bytes per pixel * 64 pixels)
-    uint16_t tftbuffer[64];   // Convert to 16-bit 565 colors
-
-    bmpFS.seek(imageOffset);
-
-    TFT_eSprite* sp = getActiveSprite();
-    int targetH = sp ? sp->height() : tftInstance->height();
-
-    // Draw row by row
-    for (int row = 0; row < bmpHeight; row++) {
-        int drawY = flip ? (y + bmpHeight - 1 - row) : (y + row);
-        
-        // Skip drawing if out of bounds
-        if (drawY < 0 || drawY >= targetH) {
-            bmpFS.seek(bmpFS.position() + rowSize);
-            continue;
-        }
-
-        uint32_t pixelsRead = 0;
-        while (pixelsRead < bmpWidth) {
-            uint32_t pixelsToRead = bmpWidth - pixelsRead;
-            if (pixelsToRead > 64) pixelsToRead = 64;
-            bmpFS.read(sdbuffer, pixelsToRead * bytesPerPixel);
-            
-            for (uint32_t i = 0; i < pixelsToRead; i++) {
-                if (bmpDepth == 24) {
-                    uint8_t b = sdbuffer[i*3];
-                    uint8_t g = sdbuffer[i*3+1];
-                    uint8_t r = sdbuffer[i*3+2];
-                    tftbuffer[i] = tftInstance->color565(r, g, b);
-                } else if (bmpDepth == 32) {
-                    uint8_t b = sdbuffer[i*4];
-                    uint8_t g = sdbuffer[i*4+1];
-                    uint8_t r = sdbuffer[i*4+2];
-                    tftbuffer[i] = tftInstance->color565(r, g, b);
-                } else if (bmpDepth == 16) {
-                    uint8_t b1 = sdbuffer[i*2];
-                    uint8_t b2 = sdbuffer[i*2+1];
-                    tftbuffer[i] = (b2 << 8) | b1;
-                }
-            }
-
-            int drawX = x + pixelsRead;
-            if (sp) {
-                sp->pushImage(drawX, drawY, pixelsToRead, 1, tftbuffer);
-            } else {
-                tftInstance->pushImage(drawX, drawY, pixelsToRead, 1, tftbuffer);
-            }
-            
-            pixelsRead += pixelsToRead;
-        }
-
-        // Skip padding
-        uint32_t padding = rowSize - (bmpWidth * bytesPerPixel);
-        if (padding > 0) {
-            uint8_t padBuffer[4];
-            bmpFS.read(padBuffer, padding);
-        }
-    }
-
-    bmpFS.close();
-    duk_push_boolean(ctx, 1);
+    duk_push_boolean(ctx, ImageRenderer::drawBMP(path, x, y));
     return 1;
 }
 
@@ -1848,6 +1711,7 @@ duk_ret_t JSBindings::js_getTouch(duk_context *ctx) {
     uint16_t rawX = 0, rawY = 0;
     bool touched = false;
     int lx = 0, ly = 0;
+    if (isBackButtonPressed()) duk_error(ctx, DUK_ERR_ERROR, "OS_EXIT");
     if (tftInstance) {
         touched = TouchDriver::getTouch(&rawX, &rawY);
         int pw = jsPhysW();
@@ -1920,6 +1784,7 @@ duk_ret_t JSBindings::js_delay(duk_context *ctx) {
     if (ms > 0 && ms < 30000) { // Safety cap at 30 seconds
         delay(ms);
     }
+    if (isBackButtonPressed()) duk_error(ctx, DUK_ERR_ERROR, "OS_EXIT");
 
     // High-performance conditional polling: only poll subsystems if they are active
     if (!g_activeWebSockets.empty()) {
@@ -2242,7 +2107,7 @@ duk_ret_t JSBindings::js_net_get(duk_context *ctx) {
         return 1;
     }
 
-    HttpResponse res = NetworkClient::request("GET", url, "", headers, timeoutMs);
+    HttpResponse res = KryonHttpClient::request("GET", url, "", headers, timeoutMs);
     duk_push_object(ctx);
     duk_push_int(ctx, res.status); duk_put_prop_string(ctx, -2, "status");
     duk_push_string(ctx, res.body.c_str()); duk_put_prop_string(ctx, -2, "body");
@@ -2273,7 +2138,7 @@ duk_ret_t JSBindings::js_net_post(duk_context *ctx) {
         return 1;
     }
 
-    HttpResponse res = NetworkClient::request("POST", url, body, headers, timeoutMs);
+    HttpResponse res = KryonHttpClient::request("POST", url, body, headers, timeoutMs);
     duk_push_object(ctx);
     duk_push_int(ctx, res.status); duk_put_prop_string(ctx, -2, "status");
     duk_push_string(ctx, res.body.c_str()); duk_put_prop_string(ctx, -2, "body");
@@ -2304,7 +2169,7 @@ duk_ret_t JSBindings::js_net_put(duk_context *ctx) {
         return 1;
     }
 
-    HttpResponse res = NetworkClient::request("PUT", url, body, headers, timeoutMs);
+    HttpResponse res = KryonHttpClient::request("PUT", url, body, headers, timeoutMs);
     duk_push_object(ctx);
     duk_push_int(ctx, res.status); duk_put_prop_string(ctx, -2, "status");
     duk_push_string(ctx, res.body.c_str()); duk_put_prop_string(ctx, -2, "body");
@@ -2330,7 +2195,7 @@ duk_ret_t JSBindings::js_net_delete(duk_context *ctx) {
         return 1;
     }
 
-    HttpResponse res = NetworkClient::request("DELETE", url, "", headers, timeoutMs);
+    HttpResponse res = KryonHttpClient::request("DELETE", url, "", headers, timeoutMs);
     duk_push_object(ctx);
     duk_push_int(ctx, res.status); duk_put_prop_string(ctx, -2, "status");
     duk_push_string(ctx, res.body.c_str()); duk_put_prop_string(ctx, -2, "body");
@@ -2386,7 +2251,7 @@ duk_ret_t JSBindings::js_net_request(duk_context *ctx) {
         return 1;
     }
 
-    HttpResponse res = NetworkClient::request(method, url, body, headers, timeoutMs);
+    HttpResponse res = KryonHttpClient::request(method, url, body, headers, timeoutMs);
     duk_push_object(ctx);
     duk_push_int(ctx, res.status); duk_put_prop_string(ctx, -2, "status");
     duk_push_string(ctx, res.body.c_str()); duk_put_prop_string(ctx, -2, "body");
@@ -2422,7 +2287,7 @@ duk_ret_t JSBindings::js_net_downloadFile(duk_context *ctx) {
         };
     }
 
-    bool success = NetworkClient::downloadFile(url, destPath, progressCb, timeoutMs);
+    bool success = KryonHttpClient::downloadFile(url, destPath, progressCb, timeoutMs);
     duk_push_boolean(ctx, success);
     return 1;
 }
@@ -2646,6 +2511,8 @@ void JSBindings::pollActiveWebSockets(duk_context *ctx) {
     }
 }
 
+static bool s_microphoneDenied = false; // by the last answer in this app
+
 void JSBindings::cleanup(duk_context *ctx) {
     s_jsExitOverlayUntil = 0;
     waitDisplayIdle();
@@ -2667,6 +2534,9 @@ void JSBindings::cleanup(duk_context *ctx) {
 
     PWMEngine::reset();
     I2CEngine::reset();
+    Microphone::stop();
+    s_microphoneDenied = false;
+    if (hasRGBLED()) setRGBLED(0, 0, 0);
     IPCManager::clearMessageCallback();
     LocalAI::AIEngine::getInstance().unload();
     HTTPServerEngine::reset(ctx);
@@ -2820,8 +2690,7 @@ duk_ret_t JSBindings::js_http_notFound(duk_context *ctx) {
 // =====================================================
 
 static String s_sandboxRoot = "";
-static std::vector<String> s_sessionGrantedPackages;
-static std::vector<String> s_sessionLocationPackages;
+static std::vector<std::pair<String, String>> s_sessionPermissions; // package and permission, until the next start
 
 void JSBindings::setSandboxRoot(const String& root) {
     s_sandboxRoot = root;
@@ -2835,16 +2704,9 @@ String JSBindings::getSandboxRoot() {
 }
 
 void JSBindings::revokeSessionPermission(const String& pkg) {
-    for (auto it = s_sessionGrantedPackages.begin(); it != s_sessionGrantedPackages.end(); ) {
-        if (*it == pkg) {
-            it = s_sessionGrantedPackages.erase(it);
-        } else {
-            ++it;
-        }
-    }
-    for (auto it = s_sessionLocationPackages.begin(); it != s_sessionLocationPackages.end(); ) {
-        if (*it == pkg) {
-            it = s_sessionLocationPackages.erase(it);
+    for (auto it = s_sessionPermissions.begin(); it != s_sessionPermissions.end(); ) {
+        if (it->first == pkg) {
+            it = s_sessionPermissions.erase(it);
         } else {
             ++it;
         }
@@ -2852,8 +2714,7 @@ void JSBindings::revokeSessionPermission(const String& pkg) {
 }
 
 void JSBindings::clearAllSessionPermissions() {
-    s_sessionGrantedPackages.clear();
-    s_sessionLocationPackages.clear();
+    s_sessionPermissions.clear();
 }
 
 String JSBindings::getAppPackageName() {
@@ -2869,11 +2730,13 @@ static String getAppPackageName() {
     return JSBindings::getAppPackageName();
 }
 
-static bool isStoragePermissionPersisted(const String& pkg) {
+// What "Always Allow" was pressed for: {"com.example.app": ["storage", "location"]}
+static const char* PERMISSIONS_FILE = "/local/system/app_permissions.json";
+
+static bool isPermissionPersisted(const String& pkg, const char* permission) {
     if (pkg.length() == 0) return true;
-    String path = "/local/system/app_permissions.json";
-    if (!FileSystem::exists(path.c_str())) return false;
-    String content = FileSystem::readTextFile(path.c_str());
+    if (!FileSystem::exists(PERMISSIONS_FILE)) return false;
+    String content = FileSystem::readTextFile(PERMISSIONS_FILE);
     if (content.length() == 0) return false;
     JsonDocument doc;
     DeserializationError err = deserializeJson(doc, content);
@@ -2881,48 +2744,56 @@ static bool isStoragePermissionPersisted(const String& pkg) {
     JsonArray arr = doc[pkg].as<JsonArray>();
     if (arr.isNull()) return false;
     for (JsonVariant v : arr) {
-        if (v.as<String>() == "storage") return true;
+        if (v.as<String>() == permission) return true;
     }
     return false;
 }
 
-static void persistStoragePermission(const String& pkg) {
-    if (pkg.length() == 0) return;
-    String path = "/local/system/app_permissions.json";
+static void persistPermission(const String& pkg, const char* permission) {
+    if (pkg.length() == 0 || isPermissionPersisted(pkg, permission)) return;
     JsonDocument doc;
-    if (FileSystem::exists(path.c_str())) {
-        String existing = FileSystem::readTextFile(path.c_str());
+    if (FileSystem::exists(PERMISSIONS_FILE)) {
+        String existing = FileSystem::readTextFile(PERMISSIONS_FILE);
         deserializeJson(doc, existing);
     }
-    JsonArray arr = doc[pkg].to<JsonArray>();
-    bool found = false;
-    for (JsonVariant v : arr) {
-        if (v.as<String>() == "storage") { found = true; break; }
-    }
-    if (!found) {
-        arr.add("storage");
-    }
+    JsonArray arr = doc[pkg].as<JsonArray>();
+    if (arr.isNull()) arr = doc[pkg].to<JsonArray>(); // to() empties a list that is there
+    arr.add(permission);
     String out;
     serializeJson(doc, out);
-    FileSystem::writeTextFile(path.c_str(), out.c_str());
+    FileSystem::writeTextFile(PERMISSIONS_FILE, out.c_str());
 }
 
-static bool isSessionStorageGranted(const String& pkg) {
-    for (const auto& p : s_sessionGrantedPackages) {
-        if (p == pkg) return true;
+static bool isGrantedForSession(const String& pkg, const String& permission) {
+    for (const auto& granted : s_sessionPermissions) {
+        if (granted.first == pkg && granted.second == permission) return true;
     }
     return false;
 }
 
-static void grantSessionStorage(const String& pkg) {
-    if (!isSessionStorageGranted(pkg)) {
-        s_sessionGrantedPackages.push_back(pkg);
+static void grantForSession(const String& pkg, const String& permission) {
+    if (!isGrantedForSession(pkg, permission)) {
+        s_sessionPermissions.push_back({pkg, permission});
     }
 }
 
-static bool promptStoragePermission(const String& pkg, const String& targetPath) {
+enum PermissionAnswer { PERMISSION_DENIED, PERMISSION_ONCE, PERMISSION_ALWAYS };
+
+// The finger that is on the app's own button must not answer a question: the button for "yes" may have appeared
+// right below it. Nor must a second tap or a bouncing contact, so the screen has to be free for a while.
+static void waitForFreeScreen() {
+    uint16_t x = 0, y = 0;
+    for (uint32_t freeSince = millis(); millis() - freeSince < 400;) {
+        if (TouchDriver::getTouch(&x, &y)) freeSince = millis();
+        delay(10);
+        esp_task_wdt_reset();
+    }
+}
+
+// The dialog in which the user decides about a permission. The detail says what for, in 22 characters.
+static PermissionAnswer promptPermission(const char* title, const char* request, String detail, uint16_t borderColor) {
     TFT_eSPI* tft = JSBindings::getTFT();
-    if (!tft) return false;
+    if (!tft) return PERMISSION_DENIED;
 
     int sw = tft->width();
     int sh = tft->height();
@@ -2940,23 +2811,22 @@ static bool promptStoragePermission(const String& pkg, const String& targetPath)
     int btn3Y = btn2Y + btnStep;
 
     // Draw native modal dialog (centered)
+    JSBindings::waitForDisplay();
     tft->fillRoundRect(boxX, boxY, boxW, boxH, 8, TFT_DARKGREY);
-    tft->drawRoundRect(boxX, boxY, boxW, boxH, 8, TFT_WHITE);
+    tft->drawRoundRect(boxX, boxY, boxW, boxH, 8, borderColor);
 
     tft->setTextDatum(MC_DATUM);
     tft->setTextColor(TFT_GOLD, TFT_DARKGREY);
-    tft->drawString("Storage Permission", cx, boxY + 18, 2);
+    tft->drawString(title, cx, boxY + 18, 2);
 
     tft->setTextColor(TFT_WHITE, TFT_DARKGREY);
-    tft->drawString("App requests external access:", cx, boxY + 42, 2);
+    tft->drawString(request, cx, boxY + 42, 2);
 
-    // Target path snippet
-    String displayPath = targetPath;
-    if (displayPath.length() > 22) {
-        displayPath = displayPath.substring(0, 19) + "...";
+    if (detail.length() > 22) {
+        detail = detail.substring(0, 19) + "...";
     }
     tft->setTextColor(TFT_CYAN, TFT_DARKGREY);
-    tft->drawString(displayPath, cx, boxY + 62, 2);
+    tft->drawString(detail, cx, boxY + 62, 2);
 
     // Buttons
     // 1. Allow Once (Session)
@@ -2974,169 +2844,67 @@ static bool promptStoragePermission(const String& pkg, const String& targetPath)
     tft->setTextColor(TFT_WHITE, TFT_RED);
     tft->drawString("Deny", cx, btn3Y + btnH / 2, 2);
 
+    waitForFreeScreen();
+
+    // Not every app draws its picture again, and the question must not look as if it were still open
+    auto closed = [&](PermissionAnswer answer) {
+        uint16_t x = 0, y = 0;
+        while (TouchDriver::getTouch(&x, &y)) { delay(10); esp_task_wdt_reset(); }
+        tft->fillRect(boxX, boxY, boxW, boxH, TFT_BLACK);
+        return answer;
+    };
+
     // Wait for touch or keyboard with watchdog reset
     uint16_t tx = 0, ty = 0;
     while (true) {
         if (TouchDriver::getTouch(&tx, &ty)) {
             // Button 1: Allow Once
             if (tx >= btnX && tx <= (btnX + btnW) && ty >= btn1Y && ty <= (btn1Y + btnH)) {
-                while (TouchDriver::getTouch(&tx, &ty)) { delay(10); esp_task_wdt_reset(); }
-                grantSessionStorage(pkg);
-                return true;
+                return closed(PERMISSION_ONCE);
             }
             // Button 2: Always Allow
             else if (tx >= btnX && tx <= (btnX + btnW) && ty >= btn2Y && ty <= (btn2Y + btnH)) {
-                while (TouchDriver::getTouch(&tx, &ty)) { delay(10); esp_task_wdt_reset(); }
-                grantSessionStorage(pkg);
-                persistStoragePermission(pkg);
-                return true;
+                return closed(PERMISSION_ALWAYS);
             }
             // Button 3: Deny
             else if (tx >= btnX && tx <= (btnX + btnW) && ty >= btn3Y && ty <= (btn3Y + btnH)) {
-                while (TouchDriver::getTouch(&tx, &ty)) { delay(10); esp_task_wdt_reset(); }
-                return false;
+                return closed(PERMISSION_DENIED);
             }
         }
         BoardKey bk = getKeyInput();
         if (bk == BOARD_KEY_ENTER || bk == BOARD_KEY_A || bk == BOARD_KEY_SPACE) {
-            grantSessionStorage(pkg);
-            return true;
+            return closed(PERMISSION_ONCE);
         } else if (bk == BOARD_KEY_ESC || bk == BOARD_KEY_BACK) {
-            return false;
+            return closed(PERMISSION_DENIED);
         }
         delay(20);
         esp_task_wdt_reset();
     }
 }
 
-static bool isLocationPermissionPersisted(const String& pkg) {
-    if (pkg.length() == 0) return true;
-    String path = "/local/system/app_permissions.json";
-    if (!FileSystem::exists(path.c_str())) return false;
-    String content = FileSystem::readTextFile(path.c_str());
-    if (content.length() == 0) return false;
-    JsonDocument doc;
-    DeserializationError err = deserializeJson(doc, content);
-    if (err) return false;
-    JsonArray arr = doc[pkg].as<JsonArray>();
-    if (arr.isNull()) return false;
-    for (JsonVariant v : arr) {
-        if (v.as<String>() == "location") return true;
-    }
-    return false;
-}
+// Asks the user unless this app already has the permission.
+static bool requestPermission(const String& pkg, const char* permission, const char* title, const char* request,
+                              const String& detail, uint16_t borderColor) {
+    if (isGrantedForSession(pkg, permission) || isPermissionPersisted(pkg, permission)) return true;
 
-static void persistLocationPermission(const String& pkg) {
-    if (pkg.length() == 0) return;
-    String path = "/local/system/app_permissions.json";
-    JsonDocument doc;
-    if (FileSystem::exists(path.c_str())) {
-        String existing = FileSystem::readTextFile(path.c_str());
-        deserializeJson(doc, existing);
-    }
-    JsonArray arr = doc[pkg].to<JsonArray>();
-    bool found = false;
-    for (JsonVariant v : arr) {
-        if (v.as<String>() == "location") { found = true; break; }
-    }
-    if (!found) {
-        arr.add("location");
-    }
-    String out;
-    serializeJson(doc, out);
-    FileSystem::writeTextFile(path.c_str(), out.c_str());
-}
-
-static bool isSessionLocationGranted(const String& pkg) {
-    for (const auto& p : s_sessionLocationPackages) {
-        if (p == pkg) return true;
-    }
-    return false;
-}
-
-static void grantSessionLocation(const String& pkg) {
-    if (!isSessionLocationGranted(pkg)) {
-        s_sessionLocationPackages.push_back(pkg);
-    }
-}
-
-static bool promptLocationPermission(const String& pkg) {
-    TFT_eSPI* tft = JSBindings::getTFT();
-    if (!tft) return false;
-
-    int sw = tft->width();
-    int sh = tft->height();
-    int boxW = 220;
-    int boxH = (sh < 260) ? 200 : 220;
-    int boxX = (sw - boxW) / 2;
-    int boxY = (sh - boxH) / 2;
-    int cx = sw / 2;
-    int btnX = boxX + 10;
-    int btnW = boxW - 20;
-    int btnH = (sh < 260) ? 28 : 32;
-    int btnStep = (sh < 260) ? 35 : 40;
-    int btn1Y = boxY + ((sh < 260) ? 82 : 90);
-    int btn2Y = btn1Y + btnStep;
-    int btn3Y = btn2Y + btnStep;
-
-    tft->fillRoundRect(boxX, boxY, boxW, boxH, 8, TFT_DARKGREY);
-    tft->drawRoundRect(boxX, boxY, boxW, boxH, 8, TFT_GOLD);
-
-    tft->setTextDatum(MC_DATUM);
-    tft->setTextColor(TFT_GOLD, TFT_DARKGREY);
-    tft->drawString("Location Permission", cx, boxY + 18, 2);
-
-    tft->setTextColor(TFT_WHITE, TFT_DARKGREY);
-    tft->drawString("App requests GPS location:", cx, boxY + 42, 2);
-
-    String displayPkg = pkg.length() > 0 ? pkg : "Application";
-    if (displayPkg.length() > 22) displayPkg = displayPkg.substring(0, 19) + "...";
-    tft->setTextColor(TFT_CYAN, TFT_DARKGREY);
-    tft->drawString(displayPkg, cx, boxY + 62, 2);
-
-    // 1. Allow Once
-    tft->fillRoundRect(btnX, btn1Y, btnW, btnH, 4, TFT_BLUE);
-    tft->setTextColor(TFT_WHITE, TFT_BLUE);
-    tft->drawString("Allow Once", cx, btn1Y + btnH / 2, 2);
-
-    // 2. Always Allow
-    tft->fillRoundRect(btnX, btn2Y, btnW, btnH, 4, TFT_GREEN);
-    tft->setTextColor(TFT_BLACK, TFT_GREEN);
-    tft->drawString("Always Allow", cx, btn2Y + btnH / 2, 2);
-
-    // 3. Deny
-    tft->fillRoundRect(btnX, btn3Y, btnW, btnH, 4, TFT_RED);
-    tft->setTextColor(TFT_WHITE, TFT_RED);
-    tft->drawString("Deny", cx, btn3Y + btnH / 2, 2);
-
-    uint16_t tx = 0, ty = 0;
-    while (true) {
-        if (TouchDriver::getTouch(&tx, &ty)) {
-            if (tx >= btnX && tx <= (btnX + btnW) && ty >= btn1Y && ty <= (btn1Y + btnH)) {
-                while (TouchDriver::getTouch(&tx, &ty)) { delay(10); esp_task_wdt_reset(); }
-                grantSessionLocation(pkg);
-                return true;
-            } else if (tx >= btnX && tx <= (btnX + btnW) && ty >= btn2Y && ty <= (btn2Y + btnH)) {
-                while (TouchDriver::getTouch(&tx, &ty)) { delay(10); esp_task_wdt_reset(); }
-                grantSessionLocation(pkg);
-                persistLocationPermission(pkg);
-                return true;
-            } else if (tx >= btnX && tx <= (btnX + btnW) && ty >= btn3Y && ty <= (btn3Y + btnH)) {
-                while (TouchDriver::getTouch(&tx, &ty)) { delay(10); esp_task_wdt_reset(); }
-                return false;
-            }
-        }
-        delay(20);
-        esp_task_wdt_reset();
-    }
+    PermissionAnswer answer = promptPermission(title, request, detail, borderColor);
+    if (answer == PERMISSION_DENIED) return false;
+    grantForSession(pkg, permission);
+    if (answer == PERMISSION_ALWAYS) persistPermission(pkg, permission);
+    return true;
 }
 
 bool JSBindings::checkLocationPermission() {
     String pkg = getAppPackageName();
-    if (isSessionLocationGranted(pkg) || isLocationPermissionPersisted(pkg)) {
-        return true;
-    }
-    return promptLocationPermission(pkg);
+    return requestPermission(pkg, "location", "Location Permission", "App requests GPS location:",
+                             pkg.length() > 0 ? pkg : "Application", TFT_GOLD);
+}
+
+bool JSBindings::checkMicrophonePermission() {
+    String pkg = getAppPackageName();
+    s_microphoneDenied = !requestPermission(pkg, "microphone", "Microphone Permission", "App wants to listen:",
+                                            pkg.length() > 0 ? pkg : "Application", TFT_GOLD);
+    return !s_microphoneDenied;
 }
 
 bool JSBindings::promptEnableGPSMasterSwitch() {
@@ -3151,6 +2919,7 @@ bool JSBindings::promptEnableGPSMasterSwitch() {
     int boxY = (sh - boxH) / 2;
     int cx = sw / 2;
 
+    waitForDisplay();
     tft->fillRoundRect(boxX, boxY, boxW, boxH, 8, TFT_DARKGREY);
     tft->drawRoundRect(boxX, boxY, boxW, boxH, 8, TFT_CYAN);
 
@@ -3176,15 +2945,18 @@ bool JSBindings::promptEnableGPSMasterSwitch() {
     tft->setTextColor(TFT_WHITE, TFT_RED);
     tft->drawString("Cancel", btn2X + btnW / 2, btnY + btnH / 2, 2);
 
+    waitForFreeScreen();
     uint16_t tx = 0, ty = 0;
     while (true) {
         if (TouchDriver::getTouch(&tx, &ty)) {
             if (tx >= btn1X && tx <= (btn1X + btnW) && ty >= btnY && ty <= (btnY + btnH)) {
                 while (TouchDriver::getTouch(&tx, &ty)) { delay(10); esp_task_wdt_reset(); }
+                tft->fillRect(boxX, boxY, boxW, boxH, TFT_BLACK);
                 GPSEngine::setMasterEnabled(true);
                 return true;
             } else if (tx >= btn2X && tx <= (btn2X + btnW) && ty >= btnY && ty <= (btnY + btnH)) {
                 while (TouchDriver::getTouch(&tx, &ty)) { delay(10); esp_task_wdt_reset(); }
+                tft->fillRect(boxX, boxY, boxW, boxH, TFT_BLACK);
                 return false;
             }
         }
@@ -3241,12 +3013,8 @@ static bool isPathAllowed(const char* rawPath) {
     if (pkg == "com.kryonos.emulator" || pkg == "com.kryonos.filemanager") {
         return true;
     }
-    if (isSessionStorageGranted(pkg) || isStoragePermissionPersisted(pkg)) {
-        return true;
-    }
-
-    // Trigger native permission dialog
-    return promptStoragePermission(pkg, normalized);
+    return requestPermission(pkg, "storage", "Storage Permission", "App requests external access:", normalized,
+                             TFT_WHITE);
 }
 
 bool JSBindings::checkStoragePath(const char* rawPath, String& outResolved) {
@@ -3644,19 +3412,19 @@ duk_ret_t JSBindings::js_getFileSize(duk_context *ctx) {
 
 duk_ret_t JSBindings::js_getTotalSpace(duk_context *ctx) {
     const char *drive = duk_require_string(ctx, 0);
-    duk_push_uint(ctx, FileSystem::getTotalSpace(drive));
+    duk_push_number(ctx, (double)FileSystem::getTotalSpace(drive));
     return 1;
 }
 
 duk_ret_t JSBindings::js_getUsedSpace(duk_context *ctx) {
     const char *drive = duk_require_string(ctx, 0);
-    duk_push_uint(ctx, FileSystem::getUsedSpace(drive));
+    duk_push_number(ctx, (double)FileSystem::getUsedSpace(drive));
     return 1;
 }
 
 duk_ret_t JSBindings::js_getFreeSpace(duk_context *ctx) {
     const char *drive = duk_require_string(ctx, 0);
-    duk_push_uint(ctx, FileSystem::getFreeSpace(drive));
+    duk_push_number(ctx, (double)FileSystem::getFreeSpace(drive));
     return 1;
 }
 
@@ -3732,13 +3500,7 @@ duk_ret_t JSBindings::js_fs_pick(duk_context *ctx) {
     }
 
     String pkg = getAppPackageName();
-    if (pkg.length() > 0) {
-        bool found = false;
-        for (const auto& p : s_sessionGrantedPackages) {
-            if (p == pkg) { found = true; break; }
-        }
-        if (!found) s_sessionGrantedPackages.push_back(pkg);
-    }
+    if (pkg.length() > 0) grantForSession(pkg, "storage");
 
     duk_push_string(ctx, result.c_str());
     return 1;
@@ -3777,13 +3539,7 @@ duk_ret_t JSBindings::js_fs_pickDir(duk_context *ctx) {
     }
 
     String pkg = getAppPackageName();
-    if (pkg.length() > 0) {
-        bool found = false;
-        for (const auto& p : s_sessionGrantedPackages) {
-            if (p == pkg) { found = true; break; }
-        }
-        if (!found) s_sessionGrantedPackages.push_back(pkg);
-    }
+    if (pkg.length() > 0) grantForSession(pkg, "storage");
 
     duk_push_string(ctx, result.c_str());
     return 1;
@@ -3800,6 +3556,7 @@ duk_ret_t JSBindings::js_prompt(duk_context *ctx) {
     const char *initialText = "";
     if (duk_is_string(ctx, 1)) initialText = duk_require_string(ctx, 1);
 
+    waitForDisplay();
     String result = MyKeyboard::getString(String(initialText), String(promptMsg));
     
     duk_push_string(ctx, result.c_str());
@@ -4076,6 +3833,54 @@ duk_ret_t JSBindings::js_speaker_isMuted(duk_context *ctx) {
 // Device Information Bindings
 // =====================================================
 
+// =====================================================
+// Microphone Bindings
+// =====================================================
+duk_ret_t JSBindings::js_microphone_isAvailable(duk_context *ctx) {
+    duk_push_boolean(ctx, Microphone::isAvailable());
+    return 1;
+}
+
+duk_ret_t JSBindings::js_microphone_requestPermission(duk_context *ctx) {
+    duk_push_boolean(ctx, Microphone::isAvailable() && checkMicrophonePermission());
+    return 1;
+}
+
+// An app calls this for every picture, so it does not ask again after "Deny": there would be no way out of the question.
+duk_ret_t JSBindings::js_microphone_getLevel(duk_context *ctx) {
+    bool allowed = Microphone::isAvailable() && !s_microphoneDenied && checkMicrophonePermission();
+    duk_push_int(ctx, allowed ? Microphone::getLevel() : 0);
+    return 1;
+}
+
+duk_ret_t JSBindings::js_microphone_record(duk_context *ctx) {
+    const char *path = duk_require_string(ctx, 0);
+    int seconds = duk_require_int(ctx, 1);
+    bool allowed = seconds > 0 && Microphone::isAvailable() && checkMicrophonePermission() && isPathAllowed(path);
+    duk_push_boolean(ctx, allowed && Microphone::record(resolveAppPath(path).c_str(), seconds));
+    return 1;
+}
+
+duk_ret_t JSBindings::js_microphone_isRecording(duk_context *ctx) {
+    duk_push_boolean(ctx, Microphone::isRecording());
+    return 1;
+}
+
+duk_ret_t JSBindings::js_microphone_stop(duk_context *ctx) {
+    Microphone::stop();
+    return 0;
+}
+
+void JSBindings::pushMicrophone(duk_context *ctx) {
+    duk_push_object(ctx);
+    duk_push_c_function(ctx, js_microphone_isAvailable, 0); duk_put_prop_string(ctx, -2, "isAvailable");
+    duk_push_c_function(ctx, js_microphone_requestPermission, 0); duk_put_prop_string(ctx, -2, "requestPermission");
+    duk_push_c_function(ctx, js_microphone_getLevel, 0); duk_put_prop_string(ctx, -2, "getLevel");
+    duk_push_c_function(ctx, js_microphone_record, 2); duk_put_prop_string(ctx, -2, "record");
+    duk_push_c_function(ctx, js_microphone_isRecording, 0); duk_put_prop_string(ctx, -2, "isRecording");
+    duk_push_c_function(ctx, js_microphone_stop, 0); duk_put_prop_string(ctx, -2, "stop");
+}
+
 duk_ret_t JSBindings::js_device_getName(duk_context *ctx) {
     duk_push_string(ctx, getBoardModelName());
     return 1;
@@ -4093,6 +3898,24 @@ duk_ret_t JSBindings::js_device_hasKeyboard(duk_context *ctx) {
 
 duk_ret_t JSBindings::js_device_hasSpeaker(duk_context *ctx) {
     duk_push_boolean(ctx, hasSpeaker());
+    return 1;
+}
+
+duk_ret_t JSBindings::js_device_hasMicrophone(duk_context *ctx) {
+    duk_push_boolean(ctx, Microphone::isAvailable());
+    return 1;
+}
+
+duk_ret_t JSBindings::js_device_hasLED(duk_context *ctx) {
+    duk_push_boolean(ctx, hasRGBLED());
+    return 1;
+}
+
+duk_ret_t JSBindings::js_device_setLED(duk_context *ctx) {
+    int parts[3]; // red, green, blue
+    for (int i = 0; i < 3; i++) parts[i] = constrain(duk_require_int(ctx, i), 0, 255);
+    if (hasRGBLED()) setRGBLED(parts[0], parts[1], parts[2]);
+    duk_push_boolean(ctx, hasRGBLED());
     return 1;
 }
 
@@ -4271,10 +4094,30 @@ duk_ret_t JSBindings::js_math_random(duk_context *ctx) {
     return 1;
 }
 
+// esp_random() waits until the hardware has collected enough noise for a new number: 22 us on an ESP32-S3 and 56 us
+// on an ESP32-P4. For games and effects a generator (Marsaglia's xorshift128) that starts from such numbers will do.
+// Boards choose it with BOARD_FAST_RANDOM.
+uint32_t JSBindings::randomForRange() {
+#if defined(BOARD_FAST_RANDOM)
+    static uint32_t state[4] = {0, 0, 0, 0};
+    if ((state[0] | state[1] | state[2] | state[3]) == 0) {
+        for (uint32_t &word : state) word = esp_random();
+    }
+    uint32_t mixed = state[0] ^ (state[0] << 11);
+    state[0] = state[1];
+    state[1] = state[2];
+    state[2] = state[3];
+    state[3] ^= (state[3] >> 19) ^ mixed ^ (mixed >> 8);
+    return state[3];
+#else
+    return esp_random();
+#endif
+}
+
 duk_ret_t JSBindings::js_math_randomRange(duk_context *ctx) {
     float minV = (float)duk_require_number(ctx, 0);
     float maxV = (float)duk_require_number(ctx, 1);
-    uint32_t r = esp_random();
+    uint32_t r = randomForRange();
     duk_push_number(ctx, minV + ((double)r / (double)4294967296.0) * (maxV - minV));
     return 1;
 }
@@ -6298,12 +6141,19 @@ void JSBindings::init(duk_context *ctx, TFT_eSPI *tft) {
     duk_push_c_function(ctx, js_speaker_isMuted, 0); duk_put_prop_string(ctx, -2, "isMuted");
     duk_put_prop_string(ctx, -2, "speaker");
 
+    // System.microphone sub-object
+    pushMicrophone(ctx);
+    duk_put_prop_string(ctx, -2, "microphone");
+
     // System.device sub-object
     duk_push_object(ctx);
     duk_push_c_function(ctx, js_device_getName, 0); duk_put_prop_string(ctx, -2, "getName");
     duk_push_c_function(ctx, js_device_hasTrackball, 0); duk_put_prop_string(ctx, -2, "hasTrackball");
     duk_push_c_function(ctx, js_device_hasKeyboard, 0); duk_put_prop_string(ctx, -2, "hasKeyboard");
     duk_push_c_function(ctx, js_device_hasSpeaker, 0); duk_put_prop_string(ctx, -2, "hasSpeaker");
+    duk_push_c_function(ctx, js_device_hasMicrophone, 0); duk_put_prop_string(ctx, -2, "hasMicrophone");
+    duk_push_c_function(ctx, js_device_hasLED, 0); duk_put_prop_string(ctx, -2, "hasLED");
+    duk_push_c_function(ctx, js_device_setLED, 3); duk_put_prop_string(ctx, -2, "setLED");
     duk_push_c_function(ctx, js_device_hasTouch, 0); duk_put_prop_string(ctx, -2, "hasTouch");
     duk_push_c_function(ctx, js_device_hasBattery, 0); duk_put_prop_string(ctx, -2, "hasBattery");
     duk_push_c_function(ctx, js_device_getBatteryPercent, 0); duk_put_prop_string(ctx, -2, "getBatteryPercent");
@@ -6700,6 +6550,10 @@ void JSBindings::init(duk_context *ctx, TFT_eSPI *tft) {
     duk_push_c_function(ctx, js_speaker_isMuted, 0); duk_put_prop_string(ctx, -2, "isMuted");
     duk_put_prop_string(ctx, -2, "Audio");
 
+    // --- Microphone Object on Global Scope ---
+    pushMicrophone(ctx);
+    duk_put_prop_string(ctx, -2, "Microphone");
+
     // --- Global Image & Display API ---
     duk_push_c_function(ctx, js_drawImage, DUK_VARARGS); duk_put_prop_string(ctx, -2, "drawImage");
     duk_push_c_function(ctx, js_drawPNG, DUK_VARARGS); duk_put_prop_string(ctx, -2, "drawPNG");
@@ -6750,6 +6604,9 @@ void JSBindings::init(duk_context *ctx, TFT_eSPI *tft) {
     duk_push_c_function(ctx, js_device_hasTrackball, 0); duk_put_prop_string(ctx, -2, "hasTrackball");
     duk_push_c_function(ctx, js_device_hasKeyboard, 0); duk_put_prop_string(ctx, -2, "hasKeyboard");
     duk_push_c_function(ctx, js_device_hasSpeaker, 0); duk_put_prop_string(ctx, -2, "hasSpeaker");
+    duk_push_c_function(ctx, js_device_hasMicrophone, 0); duk_put_prop_string(ctx, -2, "hasMicrophone");
+    duk_push_c_function(ctx, js_device_hasLED, 0); duk_put_prop_string(ctx, -2, "hasLED");
+    duk_push_c_function(ctx, js_device_setLED, 3); duk_put_prop_string(ctx, -2, "setLED");
     duk_push_c_function(ctx, js_device_hasTouch, 0); duk_put_prop_string(ctx, -2, "hasTouch");
     duk_push_c_function(ctx, js_device_hasBattery, 0); duk_put_prop_string(ctx, -2, "hasBattery");
     duk_push_c_function(ctx, js_device_getBatteryPercent, 0); duk_put_prop_string(ctx, -2, "getBatteryPercent");

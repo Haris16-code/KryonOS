@@ -2,6 +2,7 @@
 #include "../FileSystem.h"
 #include "../../Settings/TouchDriver.h"
 #include "../../Keyboard/MyKeyboard.h"
+#include "../../Runtime/JSBindings.h"
 #include <esp_heap_caps.h>
 #include <esp_task_wdt.h>
 #include <algorithm>
@@ -296,6 +297,7 @@ void FilePickerDialog::render(TFT_eSPI* tft, const String& currentPath, const st
 
 String FilePickerDialog::show(TFT_eSPI* tft, const FilePickerOptions& options) {
     if (!tft) return "";
+    JSBindings::waitForDisplay();
 
     int sh = tft->height();
     int actH = (sh < 280) ? 30 : 36;

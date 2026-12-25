@@ -74,7 +74,7 @@ All standard identity and configuration fields are **COMPULSORY**:
 
 > [!NOTE]
 > **On-Demand Storage Permissions (No `permissions` field needed in `app.json`)**:
-> KryonOS applications execute inside an isolated sandbox directory (their own package folder on LittleFS or SD Card) with unrestricted access to their own files. Standard hardware and network APIs require no permissions. If an app attempts to access external storage outside its folder (e.g., cross-storage LittleFS &harr; SD Card or shared paths), KryonOS automatically pauses and displays a native on-demand prompt (`Allow Once`, `Always Allow`, or `Deny`). Granted permissions can be reviewed and revoked anytime in **Settings &rarr; Permissions Manager**.
+> KryonOS applications execute inside an isolated sandbox directory (their own package folder on LittleFS or SD Card) with unrestricted access to their own files. Standard hardware and network APIs require no permissions, except GPS and the microphone: the user is asked for these in the same way. If an app attempts to access external storage outside its folder (e.g., cross-storage LittleFS &harr; SD Card or shared paths), KryonOS automatically pauses and displays a native on-demand prompt (`Allow Once`, `Always Allow`, or `Deny`). Granted permissions can be reviewed and revoked anytime in **Settings &rarr; Permissions Manager**.
 
 ### App Icon Specification & Conversion
 

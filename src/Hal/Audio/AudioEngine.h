@@ -31,7 +31,8 @@ public:
     static void stop();
     static void pause();
     static void resume();
-    static bool isPlaying();
+    static bool isPlaying(); // also while it is paused
+    static bool isPaused();
     static uint32_t getDuration();   // Total duration in seconds
     static uint32_t getPosition();   // Current elapsed position in seconds
     static uint32_t getDurationMs(); // Total duration in milliseconds
@@ -42,6 +43,11 @@ public:
     static uint8_t getVolume();
     static void mute(bool m);
     static bool isMuted();
+
+    // The sample rate the I2S port runs at. The microphone, which uses the same port, may choose it while
+    // nothing plays; each sound sets its own.
+    static uint32_t getSampleRate();
+    static void setIdleSampleRate(uint32_t sampleRate);
 
     // Background Processing Poll (called in main loop if needed)
     static void poll();

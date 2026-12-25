@@ -409,6 +409,9 @@
         drawHeader("JS Benchmark Results");
 
         var total = scoreMath + score2D + scoreCube + scoreMulti + scoreComplex;
+        console.log("[KryonBench] FastMath " + scoreMath + ", 2D " + score2D + ", cube " + scoreCube +
+                    ", cubes " + scoreMulti + ", scene " + scoreComplex + ", total " + total +
+                    " (" + System.screenWidth() + "x" + System.screenHeight() + ")");
 
         System.setTextColor(C_CYAN, C_BLACK);
         System.drawString("FastMath FPU:", 12, 38, 2);

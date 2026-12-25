@@ -1,5 +1,6 @@
 #include "TouchDriver.h"
 #include "../Hal/Boards/Board.h"
+#include "../Kernel/Services/TestConsole.h"
 
 TFT_eSPI *TouchDriver::tftInstance = nullptr;
 uint16_t TouchDriver::calData[5] = {0, 0, 0, 0, 0};
@@ -73,7 +74,7 @@ void TouchDriver::init(TFT_eSPI *tft) {
 #if defined(T_IRQ_PIN) && (T_IRQ_PIN >= 0)
     pinMode(T_IRQ_PIN, INPUT_PULLUP);
 #endif
-#elif defined(TARGET_T_DECK)
+#elif defined(TARGET_T_DECK) || defined(BOARD_CAPACITIVE_TOUCH)
     ::initTouch();
 #elif defined(TOUCH_CS)
     if (TOUCH_CS >= 0) {
@@ -114,7 +115,7 @@ bool TouchDriver::getTouchRaw(uint16_t *x, uint16_t *y) {
         return false;
     }
     return true;
-#elif defined(TARGET_T_DECK)
+#elif defined(TARGET_T_DECK) || defined(BOARD_CAPACITIVE_TOUCH)
     return ::getTouchRaw(x, y);
 #elif defined(TOUCH_CS)
     if (!tftInstance) return false;
@@ -125,6 +126,17 @@ bool TouchDriver::getTouchRaw(uint16_t *x, uint16_t *y) {
 }
 
 bool TouchDriver::getTouch(uint16_t *x, uint16_t *y, uint16_t threshold) {
+#if defined(KRYONOS_TEST_CONSOLE)
+    if (TestConsole::getTouch(x, y)) return true;
+    const bool touched = readTouch(x, y, threshold);
+    if (touched) TestConsole::reportFinger(*x, *y);
+    return touched;
+#else
+    return readTouch(x, y, threshold);
+#endif
+}
+
+bool TouchDriver::readTouch(uint16_t *x, uint16_t *y, uint16_t threshold) {
     // 60 Hz rate limiter to eliminate bus contention and bitbang stalls
     static uint32_t s_lastTouchMs = 0;
     static bool s_cachedTouched = false;
@@ -144,7 +156,7 @@ bool TouchDriver::getTouch(uint16_t *x, uint16_t *y, uint16_t threshold) {
     uint16_t tx = 0, ty = 0;
     bool touched = false;
 
-#if defined(TARGET_T_DECK)
+#if defined(TARGET_T_DECK) || defined(BOARD_CAPACITIVE_TOUCH)
     // T-Deck Plus uses factory-calibrated Goodix GT911 capacitive touch.
     // Fixed hardware coordinate mapping handles upright orientation.
     touched = ::getTouch(&tx, &ty);
@@ -257,7 +269,7 @@ static void drawCornerArrow(TFT_eSPI *tft, uint8_t corner, uint8_t size, uint32_
 }
 
 void TouchDriver::calibrateTouch(uint16_t *parameters, uint32_t color_fg, uint32_t color_bg, uint8_t size) {
-#if (defined(T_CLK_PIN) && defined(T_DIN_PIN) && defined(T_DO_PIN) && defined(T_CS_PIN)) || defined(TARGET_T_DECK)
+#if (defined(T_CLK_PIN) && defined(T_DIN_PIN) && defined(T_DO_PIN) && defined(T_CS_PIN)) || defined(TARGET_T_DECK) || defined(BOARD_CAPACITIVE_TOUCH)
     if (!tftInstance) return;
 
     int16_t _width = tftInstance->width();

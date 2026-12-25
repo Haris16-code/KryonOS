@@ -1,6 +1,12 @@
 #include "FileSystem.h"
 #include "Hal/Boards/Board.h"
 #include <mbedtls/md5.h>
+#include <mbedtls/version.h>
+#if MBEDTLS_VERSION_MAJOR >= 3
+#define mbedtls_md5_starts_ret mbedtls_md5_starts
+#define mbedtls_md5_update_ret mbedtls_md5_update
+#define mbedtls_md5_finish_ret mbedtls_md5_finish
+#endif
 #include <vector>
 
 static SPIClass *sdSPI = nullptr;
@@ -124,7 +130,7 @@ bool FileSystem::init() {
     // NOTE: key this off the *chip*, never off ARDUINO_USB_CDC_ON_BOOT. The Arduino core always
     // defines that macro -- as 0 when USB CDC is off (cores/esp32/HardwareSerial.h) -- so testing it
     // with a bare defined() compiles the ESP32-S3 pin map into classic-ESP32 builds.
-#if defined(CONFIG_IDF_TARGET_ESP32S3) && !defined(TARGET_T_DECK)
+#if defined(CONFIG_IDF_TARGET_ESP32S3) && !defined(TARGET_T_DECK) && !defined(BOARD_SD_IN_BOARD_LAYER)
     pinMode(42, OUTPUT);
     digitalWrite(42, HIGH);    // De-select SD card CS during startup
     pinMode(39, INPUT_PULLUP); // Enable internal pull-up on MISO/DO for reliable card response
@@ -179,7 +185,7 @@ bool FileSystem::init() {
     } else {
         Serial.println("SD Card: Mount failed (Verify 5V power, FAT32 format, & wiring: CS=42, MOSI=40, MISO=39, SCK=41)");
     }
-#elif defined(TARGET_CYD) || defined(TARGET_T_DECK)
+#elif defined(TARGET_CYD) || defined(TARGET_T_DECK) || defined(BOARD_SD_IN_BOARD_LAYER)
     // CYD has its own micro-SD slot on a dedicated VSPI bus. Delegate to the board layer so the pin
     // map lives in one place (cyd/BoardConfig.cpp). Do not fold this into the #else below: that one
     // is the esp32doit-devkit-v1 map, whose SCK/MOSI 14/13 and CS 15 are this board's TFT pins.
@@ -378,7 +384,7 @@ bool FileSystem::readCalData(uint16_t* calData) {
         // deltaX (calData[1]) and deltaY (calData[3]) must be reasonably large (typically 1500-3800)
         // If they are < 500 or > 4096, or if all are 0, the data is invalid/corrupt
         // Capacitive panels (T-Deck) report small raw ranges (~240x320), so allow smaller deltas.
-#if defined(TARGET_T_DECK)
+#if defined(TARGET_T_DECK) || defined(BOARD_CAPACITIVE_TOUCH)
         const uint16_t kMinDelta = 100;
 #else
         const uint16_t kMinDelta = 500;
@@ -454,6 +460,7 @@ bool FileSystem::copyFile(const char* srcPath, const char* dstPath) {
     }
 
     size_t n = 0;
+    size_t expectedSize = srcFile.size();
     bool writeError = false;
     while ((n = srcFile.read(buf, actualBufSize)) > 0) {
         size_t written = dstFile.write(buf, n);
@@ -476,7 +483,16 @@ bool FileSystem::copyFile(const char* srcPath, const char* dstPath) {
 
     dstFile.flush(); // Flush FAT sector cache to physical SD card
     dstFile.close();
-    return true;
+
+    // The last block is written by flush() and close(), which report no error: check what arrived
+    File check = dstFS->open(dstRel.c_str(), FILE_READ);
+    bool complete = check && check.size() == expectedSize;
+    if (check) check.close();
+    if (!complete) {
+        Serial.println("[FS] copyFile: Destination is incomplete! Rolling back.");
+        dstFS->remove(dstRel.c_str());
+    }
+    return complete;
 }
 
 int FileSystem::countFilesInDir(const char* dirPath) {
@@ -523,6 +539,7 @@ bool FileSystem::copyDirectory(const char* srcDir, const char* destDir, void (*p
         isTopLevel = false;
     }
     
+    bool allCopied = true; // Callers delete the source after a copy, so a failure must reach them
     File file = dir.openNextFile();
     while (file) {
         String fileName = file.name();
@@ -541,10 +558,10 @@ bool FileSystem::copyDirectory(const char* srcDir, const char* destDir, void (*p
         if (file.isDirectory()) {
             bool wasTopLevel = isTopLevel;
             isTopLevel = false;
-            copyDirectory(srcFilePath.c_str(), dstFilePath.c_str(), progressCb);
+            if (!copyDirectory(srcFilePath.c_str(), dstFilePath.c_str(), progressCb)) allCopied = false;
             isTopLevel = wasTopLevel;
         } else {
-            copyFile(srcFilePath.c_str(), dstFilePath.c_str());
+            if (!copyFile(srcFilePath.c_str(), dstFilePath.c_str())) allCopied = false;
             copiedFiles++;
             if (progressCb) progressCb(copiedFiles, totalFiles);
             yield();
@@ -553,7 +570,7 @@ bool FileSystem::copyDirectory(const char* srcDir, const char* destDir, void (*p
     }
     
     isTopLevel = true;
-    return true;
+    return allCopied;
 }
 
 String FileSystem::parseJsonValue(const String& json, const char* key) {
@@ -731,26 +748,34 @@ time_t FileSystem::getLastModified(const char* path) {
     return mod;
 }
 
-size_t FileSystem::getTotalSpace(const char* drive) {
+uint64_t FileSystem::getTotalSpace(const char* drive) {
     if (strncmp(drive, "/sd", 3) == 0) {
         if (!sdMounted) return 0;
-        size_t total = SD.totalBytes();
-        if (total == 0) total = (size_t)SD.cardSize();
+#if defined(BOARD_SD_IN_BOARD_LAYER)
+        return getSDTotalBytes();
+#else
+        uint64_t total = SD.totalBytes();
+        if (total == 0) total = SD.cardSize();
         return total;
+#endif
     }
     if (strncmp(drive, "/local", 6) == 0) return LittleFS.totalBytes();
     return 0;
 }
 
-size_t FileSystem::getUsedSpace(const char* drive) {
+uint64_t FileSystem::getUsedSpace(const char* drive) {
+#if defined(BOARD_SD_IN_BOARD_LAYER)
+    if (strncmp(drive, "/sd", 3) == 0) return sdMounted ? getSDUsedBytes() : 0;
+#else
     if (strncmp(drive, "/sd", 3) == 0) return sdMounted ? SD.usedBytes() : 0;
+#endif
     if (strncmp(drive, "/local", 6) == 0) return LittleFS.usedBytes();
     return 0;
 }
 
-size_t FileSystem::getFreeSpace(const char* drive) {
-    size_t total = getTotalSpace(drive);
-    size_t used = getUsedSpace(drive);
+uint64_t FileSystem::getFreeSpace(const char* drive) {
+    uint64_t total = getTotalSpace(drive);
+    uint64_t used = getUsedSpace(drive);
     return total > used ? (total - used) : 0;
 }
 
@@ -786,7 +811,7 @@ String FileSystem::getFileMD5(const char* path) {
 }
 
 bool FileSystem::mountSD() {
-#if defined(CONFIG_IDF_TARGET_ESP32S3) && !defined(TARGET_T_DECK)
+#if defined(CONFIG_IDF_TARGET_ESP32S3) && !defined(TARGET_T_DECK) && !defined(BOARD_SD_IN_BOARD_LAYER)
     pinMode(42, OUTPUT);
     digitalWrite(42, HIGH);
     pinMode(39, INPUT_PULLUP);
@@ -807,7 +832,7 @@ bool FileSystem::mountSD() {
     sdMounted = (SD.begin(42, *sdSPI, 4000000, "/sd", 5, false) || 
                  SD.begin(42, *sdSPI, 1000000, "/sd", 5, false) || 
                  SD.begin(42, *sdSPI, 400000, "/sd", 5, false));
-#elif defined(TARGET_CYD) || defined(TARGET_T_DECK)
+#elif defined(TARGET_CYD) || defined(TARGET_T_DECK) || defined(BOARD_SD_IN_BOARD_LAYER)
     sdMounted = (initSD() != nullptr);
 #else
     if (!sdSPI) return false;

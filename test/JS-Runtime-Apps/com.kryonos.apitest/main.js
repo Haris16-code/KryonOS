@@ -175,6 +175,16 @@
         return "T:" + (touch ? "Y" : "N") + " KB:" + (kb ? "Y" : "N") + " TB:" + (tb ? "Y" : "N");
     });
 
+    addTest("DEVICE", "Device.hasLED() / setLED()", function () {
+        if (typeof Device === "undefined" || typeof Device.setLED !== "function") return { skip: true, msg: "Device API absent" };
+        var led = Device.hasLED();
+        var answers = [Device.setLED(0, 0, 30), Device.setLED(-1, 999, 0), Device.setLED(0, 0, 0)];
+        for (var i = 0; i < answers.length; i++) {
+            if (answers[i] !== led) throw new Error("setLED said " + answers[i] + ", hasLED " + led);
+        }
+        return led ? "RGB LED" : "None on this board";
+    });
+
     // ========================================================================
     // 3. FILESYSTEM (FS) APIS
     // ========================================================================
@@ -299,16 +309,12 @@
         return "Volume API OK (Cur: " + origVol + ")";
     });
 
-    addTest("AUDIO", "Speaker.tone() / stop()", function () {
-        if (typeof Speaker === "undefined" || typeof Speaker.tone !== "function") return { skip: true, msg: "Speaker tone missing" };
-        try {
-            Speaker.tone(1200, 20); // 20ms gentle chirp
-            if (typeof Speaker.stop === "function") {
-                Speaker.stop();
-            }
-        } catch (e) {
-            throw new Error("Tone error: " + e);
-        }
+    addTest("AUDIO", "Speaker.playTone() / stop()", function () {
+        if (!Device.hasSpeaker()) return { skip: true, msg: "No speaker" };
+        if (!Speaker.playTone(1200, 200)) throw new Error("The tone is refused");
+        if (!Speaker.isPlaying()) throw new Error("The tone does not play");
+        Speaker.stop();
+        if (Speaker.isPlaying()) throw new Error("stop() does not stop it");
         return "Audio chirp executed";
     });
 
@@ -814,6 +820,10 @@
                 suiteTotalDurationMs = System.millis() - suiteStartTime;
                 appState = STATE_RESULTS;
                 drawResultsScreen();
+                for (var i = 0; i < testResults.length; i++) {
+                    if (testResults[i].status === "FAIL") console.log("[ApiTest] FAIL " + testResults[i].name + ": " + testResults[i].msg);
+                }
+                console.log("[ApiTest] " + testResults.length + " tests, " + passCount + " passed, " + skipCount + " skipped, " + failCount + " failed");
             }
         }
 

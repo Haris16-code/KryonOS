@@ -14,10 +14,15 @@ public:
     static TFT_eSPI* getTFT() { return tftInstance; }
     static void setTFT(TFT_eSPI* tft) { tftInstance = tft; }
     static TFT_eSprite* getActiveSprite();
+    // Returns when no picture is on its way to the display from the other core. To be called before anything else
+    // than an app's own drawing functions touches the display while an app runs.
+    static void waitForDisplay();
+    static uint32_t randomForRange(); // for the randomRange() of both runtimes, not for secrets
     static void revokeSessionPermission(const String& pkg);
     static void clearAllSessionPermissions();
     static String getAppPackageName();
     static bool checkLocationPermission();
+    static bool checkMicrophonePermission();
     static bool checkStoragePath(const char* rawPath, String& outResolved);
     static bool promptEnableGPSMasterSwitch();
 
@@ -273,11 +278,23 @@ private:
     static duk_ret_t js_speaker_mute(duk_context *ctx);
     static duk_ret_t js_speaker_isMuted(duk_context *ctx);
 
+    // Microphone Bindings
+    static void pushMicrophone(duk_context *ctx);
+    static duk_ret_t js_microphone_isAvailable(duk_context *ctx);
+    static duk_ret_t js_microphone_requestPermission(duk_context *ctx);
+    static duk_ret_t js_microphone_getLevel(duk_context *ctx);
+    static duk_ret_t js_microphone_record(duk_context *ctx);
+    static duk_ret_t js_microphone_isRecording(duk_context *ctx);
+    static duk_ret_t js_microphone_stop(duk_context *ctx);
+
     // Device Information Bindings
     static duk_ret_t js_device_getName(duk_context *ctx);
     static duk_ret_t js_device_hasTrackball(duk_context *ctx);
     static duk_ret_t js_device_hasKeyboard(duk_context *ctx);
     static duk_ret_t js_device_hasSpeaker(duk_context *ctx);
+    static duk_ret_t js_device_hasMicrophone(duk_context *ctx);
+    static duk_ret_t js_device_hasLED(duk_context *ctx);
+    static duk_ret_t js_device_setLED(duk_context *ctx);
     static duk_ret_t js_device_hasTouch(duk_context *ctx);
     static duk_ret_t js_device_hasBattery(duk_context *ctx);
     static duk_ret_t js_device_getBatteryPercent(duk_context *ctx);

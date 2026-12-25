@@ -1,0 +1,680 @@
+#!/usr/bin/env python3
+"""
+KryonOS board test
+------------------
+Usage:
+    python tools/board_test.py --port <serial port> [--save <folder>] [suite ...]
+
+Runs the test apps on a connected board, answers their permission requests, reads the screen back and says
+what passed. The board needs an image with the test console, see test/README.md.
+
+Suites (all of them when none is named):
+    screens     opens every page of the settings and leaves it with the button that is drawn on it
+    images      com.kryonos.imagetest: every picture is compared pixel by pixel with the same pattern
+    api         com.kryonos.apitest
+    crypto      com.kryonos.cryptotest
+    permissions com.kryonos.permissiontest: "Deny", "Allow Once" and "Always Allow" do what they say
+    sound       tones and files are played, and what reaches the codec is recorded and measured
+    microphone  com.kryonos.microphonetest: a recording is made, fetched and measured
+    benchmark   com.kryonos.benchmark, only reports the scores
+    emulator    com.kryonos.emulatortest: a game's speed, its sound, and a tone after it
+    webassembly com.kryonos.benchmark.wasm and .aot run to their end
+
+The exit code is 0 when everything passed. Needs pyserial.
+"""
+
+import argparse
+import array
+import base64
+import json
+import math
+import os
+import re
+import struct
+import sys
+import time
+import zlib
+
+import serial
+
+TESTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "test")
+APPS = [os.path.join(TESTS, "JS-Runtime-Apps"), os.path.join(TESTS, "WAMR-Runtime-Apps")]
+START = 30  # seconds a board may take to start
+TRANSFER_BLOCK = 64  # bytes, as in src/Kernel/Services/TestConsole.cpp
+
+
+class BoardError(Exception):
+    pass
+
+
+class Board:
+    """The board's end of the serial line: one command, one answer, and whatever else is printed meanwhile."""
+
+    def __init__(self, port, baud, log):
+        self.serial = serial.Serial()
+        self.serial.port, self.serial.baudrate, self.serial.timeout = port, baud, 0.05
+        # Both on, as the system leaves them. RTS alone resets the chip, and switching them off one after
+        # the other does that for a moment, each time the port is opened.
+        self.serial.dtr = self.serial.rts = True
+        self.serial.open()
+        self.log = log
+        self.rest = b""
+        self.number = 0
+
+    def lines(self, seconds):
+        """The lines the board prints within the given time."""
+        end = time.time() + seconds
+        while time.time() < end:
+            try:
+                if not self.serial.is_open:
+                    self.serial.open()
+                self.rest += self.serial.read(max(1, self.serial.in_waiting))
+            except (serial.SerialException, OSError):  # a USB port goes away while the board restarts
+                self.serial.close()
+                time.sleep(0.3)
+            while b"\n" in self.rest:
+                line, self.rest = self.rest.split(b"\n", 1)
+                line = line.decode("utf-8", "replace").strip()
+                if self.log and "[TEST] row" not in line:
+                    self.log.write(time.strftime("%H:%M:%S ") + line + "\n")
+                    self.log.flush()
+                if "Guru Meditation" in line or "abort() was called" in line or "assert failed" in line:
+                    raise BoardError("the board crashed: " + line)
+                if "[TEST] finger" in line:
+                    print("  note  a finger is on the screen: what follows may fail because of it", flush=True)
+                yield line
+
+    def wait_for(self, pattern, seconds):
+        for line in self.lines(seconds):
+            match = re.search(pattern, line)
+            if match:
+                return match
+        return None
+
+    def send(self, command, again=False):
+        """Sends a command with a number and returns what its answer looks like. Sent again under the same
+        number, the board does not do it a second time but repeats the answer that was lost."""
+        self.number += not again
+        if self.log:
+            self.log.write(time.strftime("%H:%M:%S ") + f"> #{self.number} {command}\n")
+        try:
+            self.serial.write(f"#{self.number} {command}\n".encode())
+        except serial.SerialException:
+            pass  # lines() opens the port again, and the command is repeated
+        return rf"\[TEST\] #{self.number} (ok|failed)(.*)"
+
+    def ask(self, command, attempts=5):
+        """Sends a command and returns the text after "ok", or None if the board could not do it."""
+        for attempt in range(attempts):
+            match = self.wait_for(self.send(command, again=attempt > 0), 4)
+            if match:
+                return match[2].strip() if match[1] == "ok" else None
+        raise BoardError(f'no answer to "{command}"')
+
+    def restart(self):
+        """Resets the chip and waits until the system answers."""
+        self.serial.dtr = False
+        time.sleep(0.15)
+        self.serial.dtr = True
+        self.wait_for(r"KryonOS Booting", 5)
+        end = time.time() + START
+        while time.time() < end:
+            match = self.wait_for(self.send("info"), 1)
+            if match:
+                self.width, self.height = map(int, re.search(r"screen (\d+)x(\d+)", match[2]).groups())
+                return match[2].strip()
+        raise BoardError("no answer. Is an image with the test console on the board?")
+
+    def state(self):
+        return int(re.search(r"state (\d+)", self.ask("info"))[1])
+
+    def screen(self, x, y, w, h):
+        """A part of the screen: a list of rows, each a list of RGB565 colours."""
+        rows = {}
+        for _ in range(3):
+            self.read_rows(f"screen {x} {y} {w} {h}", rows)
+            if sorted(rows) == list(range(h)) and all(len(row) == w for row in rows.values()):
+                return [rows[i] for i in range(h)]
+        raise BoardError("the screen arrived incomplete")
+
+    def read_rows(self, command, rows):
+        end = self.send(command)
+        while True:
+            line = next(self.lines(5), None)
+            if line is None or re.search(end, line):
+                return
+            match = re.search(r"\[TEST\] row (\d+) ((?:[A-Za-z0-9+/]{4})*[A-Za-z0-9+/=]{4})$", line)
+            if match:
+                runs = base64.b64decode(match[2])
+                row = []
+                for i in range(0, len(runs) - 2, 3):
+                    row += [runs[i + 1] << 8 | runs[i + 2]] * runs[i]
+                rows[int(match[1])] = row
+
+    def sound(self, ms, what=""):
+        """Records for that long and plays "tone <frequency> <ms>" or a file meanwhile. Returns the measured sample rate, the
+        samples the codec got for the speaker, and those from its microphone. None: no sound here."""
+        for _ in range(3):
+            end = self.send(f"sound {ms} {what}".strip())
+            rate, frames, pieces = 0, 0, {}
+            for line in self.lines(ms / 1000 + 20):
+                match = re.search(r"\[TEST\] samples (\d+) ((?:[A-Za-z0-9+/]{4})*[A-Za-z0-9+/=]{4})$", line)
+                if match:
+                    pieces[int(match[1])] = base64.b64decode(match[2])
+                    continue
+                match = re.search(rf"\[TEST\] #{self.number} sound (\d+) (\d+)", line)
+                if match:
+                    rate, frames = int(match[1]), int(match[2])
+                    continue
+                match = re.search(end, line)
+                if match and match[1] == "failed":
+                    if "no sound" in match[2]:
+                        return None
+                    raise BoardError(f"sound {ms} {what}{match[2]}")
+                if match:
+                    break
+            samples = array.array("h", b"".join(pieces[i] for i in sorted(pieces)))
+            if sys.byteorder == "big":
+                samples.byteswap()
+            if frames and len(samples) == frames * 2:
+                return rate, samples[0::2], samples[1::2]
+        raise BoardError("the recording arrived incomplete")
+
+    def get(self, path):
+        """Fetches a file from the board."""
+        for _ in range(3):
+            end = self.send("send " + path)
+            pieces = {}
+            for line in self.lines(60):
+                match = re.search(r"\[TEST\] bytes (\d+) ([A-Za-z0-9+/]+=*)$", line)
+                if match and len(match[2]) % 4 == 0:
+                    pieces[int(match[1])] = base64.b64decode(match[2])
+                    continue
+                match = re.search(end, line)
+                if match and match[1] == "failed":
+                    raise BoardError(f"{path}{match[2]}")
+                if match:
+                    data = b"".join(pieces[i] for i in sorted(pieces))
+                    if len(data) == int(match[2]):
+                        return data
+                    break
+        raise BoardError(f"{path} arrived incomplete")
+
+    def press(self, text, seconds=5):
+        """Presses a text on the screen, which may still have to appear. False if it does not."""
+        end = time.time() + seconds
+        while self.ask("press " + text) is None:
+            if time.time() > end:
+                return False
+        return True
+
+    def wait_for_text(self, text, seconds):
+        """Waits until a text is on the screen, without pressing it."""
+        end = time.time() + seconds
+        while self.ask("find " + text) is None:
+            if time.time() > end:
+                return False
+            time.sleep(0.5)
+        return True
+
+    def install(self, app):
+        """Copies a test app to the board, only the files that differ. Returns True if there were any."""
+        changed = False
+        apps = next(folder for folder in APPS if os.path.isdir(os.path.join(folder, app)))
+        for folder, _, files in os.walk(os.path.join(apps, app)):
+            for file in sorted(files):
+                with open(os.path.join(folder, file), "rb") as f:
+                    data = f.read()
+                inside = os.path.relpath(os.path.join(folder, file), apps).replace(os.sep, "/")
+                changed |= self.put(data, "/local/apps/" + inside)
+        return changed
+
+    def put(self, data, path):
+        """Copies a file to the board if it differs from the one there. Returns True if it did."""
+        if self.ask("check " + path) == f"{len(data)} {zlib.crc32(data)}":
+            return False
+        print(f"  copying {path}")
+        for _ in range(3):
+            if self.copy(data, path):
+                return True
+        raise BoardError(f"{path} could not be copied")
+
+    def copy(self, data, path):
+        if not self.wait_for(self.send(f"receive {path} {len(data)}"), 5):
+            return False
+        for offset in range(0, len(data), TRANSFER_BLOCK):
+            self.serial.write(data[offset:offset + TRANSFER_BLOCK])
+            match = self.wait_for(rf"\[TEST\] #{self.number} (ok|failed)", 5)
+            if not match or match[1] == "failed":
+                return False
+        return self.ask("check " + path) == f"{len(data)} {zlib.crc32(data)}"
+
+    def run(self, app):
+        self.restart()
+        if self.ask(f"run /local/apps/{app}") is None:
+            raise BoardError(f"{app} does not start")
+
+
+class Report:
+    def __init__(self):
+        self.failed = 0
+
+    def __call__(self, passed, what, details=""):
+        self.failed += not passed
+        print(("  pass  " if passed else "  FAIL  ") + what + (": " + details if details else ""), flush=True)
+
+
+def rgb(colour):
+    """RGB565 as eight bits for each colour."""
+    r, g, b = colour >> 11, colour >> 5 & 0x3F, colour & 0x1F
+    return r << 3 | r >> 2, g << 2 | g >> 4, b << 3 | b >> 2
+
+
+def save_png(path, rows):
+    data = b"".join(b"\0" + b"".join(bytes(rgb(colour)) for colour in row) for row in rows)
+
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", len(rows[0]), len(rows), 8, 2, 0, 0, 0)) +
+                chunk(b"IDAT", zlib.compress(data)) + chunk(b"IEND", b""))
+
+
+def wrong_pixels(picture, reference, tolerance):
+    """The places where the two differ by more than the tolerance in one of the three colours."""
+    return [(x, y) for y, (a, b) in enumerate(zip(picture, reference)) for x, (p, q) in enumerate(zip(a, b))
+            if p != q and max(abs(i - j) for i, j in zip(rgb(p), rgb(q))) > tolerance]
+
+
+# ----------------------------------------------------------------------------
+# SUITES
+# ----------------------------------------------------------------------------
+def suite_images(board, report, save):
+    board.run("com.kryonos.imagetest")
+    pages, last = 0, None
+    while True:
+        match = board.wait_for(r"\[ImageTest\] (?:done, (\d+) pages|(\{.*\}))", 30)
+        if not match:
+            return report(False, "the app goes on", f"stopped after page {pages}")
+        if match[1]:
+            return report(pages == int(match[1]), "every page was seen", f"{pages} of {match[1]}")
+        page = json.loads(match[2])
+        if page["number"] == last:
+            continue  # said again while the last touch was on its way
+        last = page["number"]
+        pages += 1
+
+        if page["mustRefuse"]:
+            picture = board.screen(*page["picture"])
+            untouched = len({colour for row in picture for colour in row}) == 1
+            report(not page["drawn"] and untouched, page["page"],
+                   "refused" if not page["drawn"] else "reported as drawn")
+        elif not page["drawn"]:
+            report(not page["mustDraw"], page["page"], "refused" + ("" if page["mustDraw"] else ", wider than the screen"))
+        else:
+            picture, reference = board.screen(*page["picture"]), board.screen(*page["reference"])
+            wrong = wrong_pixels(picture, reference, page["tolerance"])
+            colours = len({colour for row in reference for colour in row})
+            passed = len(wrong) == page["wrongPixels"] and colours >= 7  # an empty reference would equal an empty picture
+            details = f"{len(wrong)} of {len(picture) * len(picture[0])} pixels wrong"
+            if wrong and not page["wrongPixels"]:
+                x, y = wrong[0]
+                details += f", the first at {x},{y}: {rgb(picture[y][x])} instead of {rgb(reference[y][x])}"
+            report(passed, page["page"], details if not passed else "" if not page["wrongPixels"] else "sees one wrong pixel")
+            if save or not passed:
+                name = re.sub(r"[^a-z0-9]+", "_", page["page"].lower()).strip("_") + ".png"
+                save_png(os.path.join(save or ".", name), picture + [[0] * len(picture[0])] * 4 + reference)
+        board.ask(f"tap {board.width // 2} {board.height // 2}")
+
+
+def suite_api(board, report, save):
+    board.run("com.kryonos.apitest")
+    end = time.time() + 90
+    answered = 0
+    answer = board.send("press Allow Once")
+    while time.time() < end:
+        match = board.wait_for(r"\[ApiTest\] (FAIL .*|\d+ tests, .* (\d+) failed)|" + answer, 5)
+        if not match:
+            board.send("press Allow Once", again=True)
+        elif match[2]:
+            print(f"  {answered} permission requests allowed")
+            return report(match[2] == "0", "API suite", match[1])
+        elif match[1]:
+            report(False, match[1][5:])
+        else:
+            answered += match[3] == "ok"
+            time.sleep(0.8)  # until this press is over: the next one would take its place
+            answer = board.send("press Allow Once")  # there may be another one
+    report(False, "API suite", "did not finish")
+
+
+def suite_crypto(board, report, save):
+    board.run("com.kryonos.cryptotest")
+    speed = board.wait_for(r"\[CryptoTest\] Benchmark: (.*)", 20)
+    match = board.wait_for(r"\[CryptoTest\] Decrypted Text: .*Match: (\w+)", 20)
+    report(speed is not None, "SHA-256", speed[1] if speed else "did not finish")
+    report(match is not None and match[1] == "true", "AES-256-CBC there and back")
+
+
+def suite_permissions(board, report, save):
+    app = "com.kryonos.permissiontest"
+
+    def run(button):
+        """Lets the app write a file outside its folder, and presses that button when the system asks. Returns what
+        the app was told, and what is stored for it afterwards."""
+        board.ask(f"run /local/apps/{app}")
+        place = board.wait_for(r"\[PermissionTest\] button (\d+) (\d+)", 8)
+        if place:
+            board.ask(f"tap {place[1]} {place[2]} 1000")  # a finger that stays until the question is there
+            time.sleep(1.6)
+        asked = board.press(button, 3) if button else False
+        match = board.wait_for(r"\[PermissionTest\] storage (\w+)", 8)
+        time.sleep(1)  # back to the home screen
+        return ("asked, " if asked else "not asked, ") + (match[1] if match else "no answer") + \
+               ", stored: " + (board.ask(f"permissions {app}") or "?")
+
+    def check(what, button, expected):
+        result = run(button)
+        report(result == expected, what, "" if result == expected else result)
+
+    board.restart()
+    board.ask(f"permissions {app} location")  # as if this had been allowed earlier
+    check("Deny", "Deny", "asked, denied, stored: location")
+    check("Allow Once", "Allow Once", "asked, allowed, stored: location")
+    check("Once is enough until the next start", None, "not asked, allowed, stored: location")
+    board.restart()
+    check("Always Allow keeps what was allowed before", "Always Allow", "asked, allowed, stored: location,storage")
+    board.restart()
+    check("Always is remembered after a restart", None, "not asked, allowed, stored: location,storage")
+    board.ask(f"permissions {app} none")
+
+
+def suite_microphone(board, report, save):
+    app = "com.kryonos.microphonetest"
+    recording = f"/local/apps/{app}/recording.wav"
+
+    def state(text, seconds=8):
+        return board.wait_for(r"\[Recorder\] " + text, seconds)
+
+    def fetch():
+        """The recording's header and samples."""
+        data = board.get(recording)
+        if len(data) < 44 + 3 * 3200 or len(data) % 2:
+            raise BoardError(f"the recording has only {len(data)} bytes")
+        samples = array.array("h", data[44:])
+        if sys.byteorder == "big":
+            samples.byteswap()
+        return struct.unpack("<4sI8sIHHIIHH4sI", data[:44]), samples
+
+    board.ask(f"permissions {app} none")
+    board.run(app)
+    there = state(r"microphone: \w+")
+    if there and there[0].endswith("false"):
+        if board.sound(200) is not None:  # a codec that hears itself has one
+            return report(False, "The microphone is there", "")
+        print("  no microphone on this board")
+        return
+    denied = board.press("Deny") and state("Not allowed to listen") and state("level without permission: 0")
+    report(denied, "Deny", "")
+    denied = board.press("RECORD") and board.press("Deny") and state("Not recorded")
+    report(denied and not state("Recording", 1.5), "Deny records nothing", "")
+    asked = board.press("RECORD") and board.press("Allow Once")
+    report(asked and state("Recording"), "RECORD asks again", "")
+
+    # The tone sets the sample rate that the microphone has to share to 44.1 kHz
+    time.sleep(1.5)
+    board.press("TONE")
+    report(state("Ready"), "Recording ends", "")
+    header, samples = fetch()
+    length = len(samples) / 16000
+    good = header[0] == b"RIFF" and header[4:10] == (1, 1, 16000, 32000, 2, 16) and header[11] == len(samples) * 2
+    report(good and length == 5, "WAV file", f"{length:.2f} s, header {'right' if good else header}")
+    if save:
+        with open(os.path.join(save, "recording.wav"), "wb") as f:
+            f.write(board.get(recording))
+    pieces = [samples[i:i + 1600] for i in range(1600, len(samples) - 1600, 1600)]
+    report(all(loudness(p) > 0 for p in pieces), "Something is heard all the time",
+           f"level {min(map(loudness, pieces)):.0f} to {max(map(loudness, pieces)):.0f}")
+    # Whether a speaker is connected is not known here, so this is no failure
+    heard = [p for p in pieces if purity(p, 3000, 16000) > 0.5]
+    print(f"        the tone of 3000 Hz for 1.0 s is heard for {len(heard) / 10:.1f} s")
+
+    began = board.press("RECORD") and state("Recording")
+    time.sleep(1)
+    board.press("STOP")
+    report(began and state("Ready", 20), "STOP", "")
+    header, samples = fetch()
+    report(0.5 < len(samples) / 16000 < 4 and header[11] == len(samples) * 2, "Its length is in the header",
+           f"{len(samples) / 16000:.2f} s")
+    board.press("PLAY")
+    report(state("Playing") and state("Ready"), "PLAY", "")
+    board.press("EXIT")
+
+
+def suite_benchmark(board, report, save):
+    board.run("com.kryonos.benchmark")
+    board.press("RUN ALL BENCHMARKS")
+    match = board.wait_for(r"\[KryonBench\] (.*)", 120)
+    report(match is not None, "KryonBench 3D", match[1] if match else "did not finish")
+
+
+def suite_emulator(board, report, save):
+    board.run("com.kryonos.emulatortest")
+    started = board.wait_for(r"\[EmulatorTest\] (\{.*started.*\})", 15)
+    for _ in range(3):  # the first second is not a full one
+        stats = started and board.wait_for(r"\[EmulatorTest\] (\{.*fps.*\})", 5)
+    fps = json.loads(stats[1])["fps"] if stats else 0
+    # A Game Boy makes 59.7. The JC8048W550C reaches 56: its display reads the same PSRAM all the time.
+    report(55 <= fps <= 61, "The game runs at its own speed", f"{fps:.1f} pictures in a second")
+    sound = board.sound(600) if fps else None
+    if sound:
+        rate, played, _ = sound
+        piece = played[len(played) // 2:len(played) // 2 + rate // 50]  # a short one: the frequency is not exact
+        purest = max(range(100, 5000, 50), key=lambda frequency: purity(piece, frequency, rate))
+        report(purest == 1000 and loudness(piece) > 100, "Its tone of 1000 Hz", f"{purest} Hz, level {loudness(piece):.0f}")
+    board.ask(f"tap {board.width // 2} {board.height // 2}")
+    report(board.wait_for(r"\[TEST\] app ended", 10) is not None, "It ends", "")
+    if sound:
+        rate, played, _ = board.sound(800, "tone 880 500")
+        lasts = sections(played, rate, (880,))
+        report(480 <= lasts[880] <= 520, "A tone after it has the right pitch", f"880 Hz for {lasts[880]} ms")
+
+
+def suite_webassembly(board, report, save):
+    """The same benchmark twice. Compiled for another processor, or too large for this board, it is its .wasm that runs."""
+    for app, what in (("com.kryonos.benchmark.wasm", "KryonBench 3D as .wasm"),
+                      ("com.kryonos.benchmark.aot", "KryonBench 3D, compiled")):
+        board.run(app)
+        started = board.press("RUN ALL BENCHMARKS", 8)
+        if not started and board.press("Run .wasm"):
+            print("        not enough fast memory for the compiled program, the .wasm is offered")
+            started = board.press("RUN ALL BENCHMARKS", 8)
+        done = started and board.wait_for_text("BACK TO MENU", 120)
+        if save and done:
+            save_png(os.path.join(save, app.split(".", 2)[2].replace(".", "_") + ".png"),
+                     board.screen(0, 0, board.width, board.height))
+        board.ask(f"tap {board.width - 15} 12")
+        ended = board.wait_for(r"\[TEST\] app ended", 10)
+        report(bool(done and ended), what, "" if done and ended else "does not end" if done else "did not finish")
+
+
+def suite_screens(board, report, save):
+    board.restart()
+    SETTINGS = 1
+
+    def press(text, seconds=3):
+        """Presses a text and returns the page the system shows afterwards, or None if the text is not there."""
+        before = board.state()
+        end = time.time() + seconds
+        while board.ask("press " + text) is None:  # the page may still be drawing
+            if time.time() > end:
+                return None
+        while time.time() < end:
+            time.sleep(0.2)
+            if board.state() != before:
+                break
+        time.sleep(0.4)
+        return board.state()
+
+    if press("Settings") != SETTINGS:
+        return report(False, "Settings opens")
+    low = ("Connections", "Display Settings", "Keyboard Light", "Battery & Power", "Manage Apps",
+           "Permissions Mgr", "Time & Region", "About Device", "Backup & Restore", "System Updates")
+    tall = ("Connections", "Display", "Keyboard", "Battery", "Apps",
+            "Permissions", "Time", "About", "Backup", "Updates")
+    for page in low if board.height < 280 else tall:  # as SettingsUI::draw() labels them
+        opened = press(page, 6)
+        if opened in (None, SETTINGS):
+            report(False, page, "is not there" if opened is None else "does not open")
+            continue
+        back = press("BACK", 20)
+        report(back == SETTINGS, page, "" if back == SETTINGS else "no BACK button" if back is None else "BACK does not react")
+        if save or back != SETTINGS:
+            name = re.sub(r"[^a-z]+", "_", page.lower())
+            save_png(os.path.join(save or ".", f"{name}.png"), board.screen(0, 0, board.width, board.height))
+        if back != SETTINGS:
+            board.restart()
+            press("Settings")
+    report(press("EXIT") == 0, "EXIT leads home")
+
+    if board.ask("back") is None:
+        print("  no back button on this board")
+        return
+
+    def back():
+        """Presses the button and returns the page that is shown afterwards."""
+        time.sleep(0.3)
+        board.ask("back")
+        time.sleep(1)
+        return board.state()
+
+    pages = press("Settings"), press(low[7] if board.height < 280 else tall[7], 6), back(), back(), back()
+    report(pages[0] == SETTINGS and pages[1] not in (None, SETTINGS) and pages[2:] == (SETTINGS, 0, 0),
+           "The back button leads from a page to the settings, home, and no further", "states " + " ".join(map(str, pages)))
+
+
+def loudness(samples):
+    middle = sum(samples) / len(samples)
+    return math.sqrt(sum((s - middle) ** 2 for s in samples) / len(samples))
+
+
+def purity(samples, frequency, rate):
+    """Which part of the sound is a sine of this frequency: 0 to 1 (Goertzel's algorithm)."""
+    middle = sum(samples) / len(samples)
+    k = 2 * math.cos(2 * math.pi * frequency / rate)
+    s1 = s2 = energy = 0.0
+    for sample in samples:
+        s1, s2 = (sample - middle) + k * s1 - s2, s1
+        energy += (sample - middle) ** 2
+    return 2 * (s1 * s1 + s2 * s2 - k * s1 * s2) / (len(samples) * energy) if energy else 0.0
+
+
+def sections(samples, rate, frequencies):
+    """How long each of the frequencies can be heard, in ms, looking at 5 ms at a time."""
+    step = rate // 200
+    result = dict.fromkeys(frequencies, 0)
+    for i in range(0, len(samples) - step + 1, step):
+        piece = samples[i:i + step]
+        if loudness(piece) > 100:
+            best = max(frequencies, key=lambda f: purity(piece, f, rate))
+            if purity(piece, best, rate) > 0.7:
+                result[best] += 5
+    return result
+
+
+def wav(rate, parts):
+    """A mono WAV file with one tone after the other, each given as (frequency, ms)."""
+    samples = array.array("h")
+    for frequency, ms in parts:
+        samples.extend(round(8000 * math.sin(2 * math.pi * frequency * i / rate)) for i in range(rate * ms // 1000))
+    if sys.byteorder == "big":
+        samples.byteswap()
+    data = samples.tobytes()
+    return (b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt " +
+            struct.pack("<IHHIIHH", 16, 1, 1, rate, rate * 2, 2, 16) + b"data" + struct.pack("<I", len(data)) + data)
+
+
+def suite_sound(board, report, save):
+    slow, mp3 = "/local/test_tones.wav", "/local/test_tone.mp3"
+    board.put(wav(24000, [(600, 400), (1500, 100)]), slow)
+    with open(os.path.join(TESTS, "sounds", "tone_800hz.mp3"), "rb") as f:
+        board.put(f.read(), mp3)
+    board.restart()
+    time.sleep(4.5)  # the start-up sound lasts 3.8 s
+    silence = board.sound(200)
+    if not silence:
+        print("  no sound on this board, or none that comes back")
+        return
+    rate, played, heard = silence
+    report(loudness(played) < 5, "silence", f"level {loudness(played):.0f}")
+
+    # The first tone comes after a sound of 24 kHz, like the one at every start
+    for frequency in (880, 440, 1700):
+        rate, played, heard = board.sound(800, f"tone {frequency} 500")
+        lasts = sections(played, rate, (frequency, frequency * 24000 / 44100))
+        report(480 <= lasts[frequency] <= 520, f"tone of {frequency} Hz for 500 ms",
+               ", ".join(f"{f:.0f} Hz for {ms} ms" for f, ms in lasts.items() if ms) or "not heard")
+
+    rate, played, heard = board.sound(900, slow)
+    lasts = sections(played, rate, (600, 1500))
+    report(abs(rate - 24000) < 240 and lasts[600] >= 380 and lasts[1500] >= 90, "WAV of 24 kHz to its end",
+           f"at {rate} Hz: {lasts[600]} of 400 ms and {lasts[1500]} of the last 100 ms")
+
+    rate, played, heard = board.sound(900, mp3)
+    lasts = sections(played, rate, (800, 800 * 24000 / 44100))
+    report(abs(rate - 44100) < 441 and lasts[800] >= 480, "MP3 of 44.1 kHz after it", f"at {rate} Hz: {lasts[800]} of 500 ms")
+
+    rate, played, heard = board.sound(400, "notification")
+    lasts = sections(played, rate, (2200, 2200 * 24000 / 44100))
+    report(60 <= lasts[2200] <= 100, "A notification with a sound", f"2200 Hz for {lasts[2200]} ms")
+
+    # Whether a speaker is connected is not known here, so this is no failure. Small ones are loudest at 3 kHz.
+    rate, played, heard = board.sound(800, "tone 3000 500")
+    middle = heard[len(heard) // 3:len(heard) * 2 // 3]
+    print(f"        the microphone hears the tone: {100 * purity(middle, 3000, rate):.0f} % of a level of {loudness(middle):.0f}")
+
+
+SUITES = {"screens": (suite_screens, None), "images": (suite_images, "com.kryonos.imagetest"),
+          "api": (suite_api, "com.kryonos.apitest"), "crypto": (suite_crypto, "com.kryonos.cryptotest"),
+          "permissions": (suite_permissions, "com.kryonos.permissiontest"),
+          "sound": (suite_sound, None), "microphone": (suite_microphone, "com.kryonos.microphonetest"),
+          "benchmark": (suite_benchmark, "com.kryonos.benchmark"),
+          "emulator": (suite_emulator, "com.kryonos.emulatortest"),
+          "webassembly": (suite_webassembly, "com.kryonos.benchmark.wasm", "com.kryonos.benchmark.aot")}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("suites", nargs="*", metavar="suite", choices=[*SUITES, []], help=", ".join(SUITES))
+    parser.add_argument("--port", required=True)
+    parser.add_argument("--baud", type=int, default=115200)
+    parser.add_argument("--save", metavar="FOLDER", help="keep every picture that was compared, and the board's output")
+    arguments = parser.parse_args()
+    names = arguments.suites or list(SUITES)
+    if arguments.save:
+        os.makedirs(arguments.save, exist_ok=True)
+    log = open(os.path.join(arguments.save, "serial.log"), "w", encoding="utf-8") if arguments.save else None
+
+    report = Report()
+    board = Board(arguments.port, arguments.baud, log)
+    try:
+        print(board.restart())
+        for name in names:
+            for app in SUITES[name][1:]:
+                if app:
+                    board.install(app)
+        for name in names:
+            print(name)
+            try:
+                SUITES[name][0](board, report, arguments.save)
+            except BoardError as error:
+                report(False, name, str(error))
+        board.restart()
+    except BoardError as error:
+        report(False, "board", str(error))
+    print(f"{report.failed} failed" if report.failed else "Everything passed")
+    return 1 if report.failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

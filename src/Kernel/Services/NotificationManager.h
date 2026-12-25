@@ -40,7 +40,11 @@ public:
     static const int16_t CARD_R = 6;
     static const int16_t RESTING_Y = 8;
     static const int16_t HIDDEN_Y = -44;
+#if defined(DISP_HOR_RES) && (DISP_HOR_RES > 320)
+    static const int16_t SHADOW_W = DISP_HOR_RES; // the card is centred, so the whole width is kept
+#else
     static const int16_t SHADOW_W = 320;
+#endif
     static const int16_t SHADOW_H = 64;
 
     static void init();

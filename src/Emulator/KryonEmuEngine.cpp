@@ -148,6 +148,7 @@ KryonEmuEngine::KryonEmuEngine()
       m_displayBusy(false),
       m_stripBuf(nullptr),
       m_scaledLineBuf(nullptr),
+      m_scaledLineBufW(320),
       m_vpX(0), m_vpY(0), m_vpW(320), m_vpH(240),
       m_scaleMode(SCALE_ASPECT),
       m_rotation(0),
@@ -226,9 +227,10 @@ void KryonEmuEngine::init(TFT_eSPI* tft) {
         if (m_stripBuf) memset(m_stripBuf, 0, stripBytes);
     }
 
-    // Allocate temporary row buffer for scaling (320 * sizeof(uint16_t) = 640 bytes)
+    // Allocate temporary row buffer for scaling: as long as the display's longer side, and at least 320 pixels
     if (!m_scaledLineBuf) {
-        m_scaledLineBuf = (uint16_t*)heap_caps_malloc(320 * sizeof(uint16_t), MALLOC_CAP_8BIT);
+        m_scaledLineBufW = tft ? max(320, (int)max(tft->width(), tft->height())) : 320;
+        m_scaledLineBuf = (uint16_t*)heap_caps_malloc(m_scaledLineBufW * sizeof(uint16_t), MALLOC_CAP_8BIT);
     }
 
     // Allocate PCM Audio Buffer (AUDIO_SAMPLES_TOTAL stereo interleaved samples)
@@ -434,9 +436,7 @@ bool KryonEmuEngine::load(const char* coreId, const char* romPath, const char* o
     loadSRAM();
 
     minigb_apu_audio_init(&m_apu);
-#if defined(TARGET_T_DECK)
     emuInitAudioHardware(AUDIO_STREAM_SAMPLE_RATE);
-#endif
     m_state = EMU_STATE_LOADED;
     return true;
 }
@@ -507,9 +507,7 @@ bool KryonEmuEngine::loadBuffer(const char* coreId, const uint8_t* buffer, size_
     }
 
     minigb_apu_audio_init(&m_apu);
-#if defined(TARGET_T_DECK)
     emuInitAudioHardware(AUDIO_STREAM_SAMPLE_RATE);
-#endif
     m_state = EMU_STATE_LOADED;
     return true;
 }
@@ -530,9 +528,7 @@ void KryonEmuEngine::unload() {
         m_j2meActive = false;
     }
 
-#if defined(TARGET_T_DECK)
     emuCloseAudioHardware();
-#endif
 
     if (m_state != EMU_STATE_UNLOADED && m_romInfo.hasBattery) {
         saveSRAM();
@@ -855,7 +851,7 @@ void KryonEmuEngine::processHardwareKey(BoardKey key, bool pressed) {
 void KryonEmuEngine::setViewport(int x, int y, int width, int height, ScaleMode mode) {
     m_vpX = x;
     m_vpY = y;
-    m_vpW = width > 0 ? width : 320;
+    m_vpW = width > 0 ? min(width, m_scaledLineBufW) : 320;
     m_vpH = height > 0 ? height : 240;
     m_scaleMode = mode;
     if (m_j2meActive) {
