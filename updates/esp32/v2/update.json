@@ -1,46 +1,44 @@
 {
   "release": {
-    "version": "3.0.0",
-    "api_version": 3,
+    "version": "4.0.0",
+    "api_version": 4,
     "type": "major",
-    "changelog": "- Major Update: T-Deck Plus Support, Bluetooth, GPS, Local AI & More"
+    "changelog": "- Major Update: WAMR Multi-Language Runtime, KryonEMU, Advanced 3D Engine, Custom Home Launcher & More"
   },
   "boards": {
     "esp32-s3-devkitc-1-n16r8": {
-      "version": "3.0.0",
+      "version": "4.0.0",
       "type": "major",
-      "changelog": "- Major Update: T-Deck Plus Support, Bluetooth, GPS, Local AI & More",
+      "changelog": "- Major Update: WAMR Multi-Language Runtime, KryonEMU, Advanced 3D Engine, Custom Home Launcher & More",
       "supports_ota": true,
-      "firmware_url": "https://github.com/Haris16-code/KryonOS/releases/download/v3.0.0/KryonOS-v3.0.0-esp32-s3-devkitc-1-n16r8-firmware-0x10000.bin",
-      "firmware_size": 2808448,
-      "firmware_md5": "937659e0e845d78a788a0724bf8b6a97"
+      "firmware_url": "https://github.com/Haris16-code/KryonOS/releases/download/v4.0.0/KryonOS-v4.0.0-esp32-s3-devkitc-1-n16r8-firmware-0x10000.bin",
+      "firmware_size": 4108080,
+      "firmware_md5": "0628dcadbd84fff5703519f924fb2227"
     },
     "m5stack-cardputer": {
-      "version": "3.0.0",
+      "version": "4.0.0",
       "type": "major",
-      "changelog": "- Major Update: T-Deck Plus Support, Bluetooth, GPS, Local AI & More",
-      "supports_ota": true,
-      "firmware_url": "https://github.com/Haris16-code/KryonOS/releases/download/v3.0.0/KryonOS-v3.0.0-m5stack-cardputer-firmware-0x10000.bin",
-      "firmware_size": 2796016,
-      "firmware_md5": "4e0a08c2fc3275186f852158812e86dc"
+      "changelog": "- Major Update: WAMR Multi-Language Runtime, KryonEMU, Advanced 3D Engine, Custom Home Launcher & More",
+      "supports_ota": false,
+      "guide": "Flash via Web Flasher:\nkryonos.harislab.tech/flasher"
     },
     "lilygo-t-hmi": {
-      "version": "3.0.0",
+      "version": "4.0.0",
       "type": "major",
-      "changelog": "- Major Update: T-Deck Plus Support, Bluetooth, GPS, Local AI & More",
+      "changelog": "- Major Update: WAMR Multi-Language Runtime, KryonEMU, Advanced 3D Engine, Custom Home Launcher & More",
       "supports_ota": true,
-      "firmware_url": "https://github.com/Haris16-code/KryonOS/releases/download/v3.0.0/KryonOS-v3.0.0-lilygo-t-hmi-firmware-0x10000.bin",
-      "firmware_size": 2807104,
-      "firmware_md5": "0ccba7fd785a696a4b677c713c72bccf"
+      "firmware_url": "https://github.com/Haris16-code/KryonOS/releases/download/v4.0.0/KryonOS-v4.0.0-lilygo-t-hmi-firmware-0x10000.bin",
+      "firmware_size": 4106480,
+      "firmware_md5": "e6e91f550ddaba65a3d8449c3483d6f8"
     },
     "lilygo-t-deck": {
-      "version": "3.0.0",
+      "version": "4.0.0",
       "type": "major",
-      "changelog": "- Major Update: T-Deck Plus Support, Bluetooth, GPS, Local AI & More",
+      "changelog": "- Major Update: WAMR Multi-Language Runtime, KryonEMU, Advanced 3D Engine, Custom Home Launcher & More",
       "supports_ota": true,
-      "firmware_url": "https://github.com/Haris16-code/KryonOS/releases/download/v3.0.0/KryonOS-v3.0.0-lilygo-t-deck-firmware-0x10000.bin",
-      "firmware_size": 2857248,
-      "firmware_md5": "97827d53ca1e6ecb646d1b032e40f6f0"
+      "firmware_url": "https://github.com/Haris16-code/KryonOS/releases/download/v4.0.0/KryonOS-v4.0.0-lilygo-t-deck-firmware-0x10000.bin",
+      "firmware_size": 4157856,
+      "firmware_md5": "4a94b6103914b0947eea002b2a9a2a3d"
     }
   }
 }
