@@ -1,0 +1,11 @@
+{
+    "name": "Physics Drop (AOT)",
+    "packageName": "com.kryonos.physicsdrop.aot",
+    "version": "1.0.0",
+    "author": "KryonOS Team",
+    "description": "Verlet Integration Sandbox with sliced double buffering compiled to WAMR Xtensa AOT (.aot).",
+    "type": "Game",
+    "category": "Games",
+    "api_level": 4,
+    "main": "main.aot"
+}

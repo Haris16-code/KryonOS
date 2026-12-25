@@ -1,4 +1,4 @@
 {
   "title": "Cloud Backups & Restore",
-  "content": "Protect your device settings and files:\n\n- Open KryonCloud -> Cloud Storage tab.\n- Create an encrypted full device backup uploaded to your private cloud storage.\n- In case of SD card replacement or device reinstall, restore your backup with one click to recover network credentials and app data."
+  "content": "All device backups and restores are managed in Settings -> Backup & Restore:\n\n- Creating a Backup: Tap Quick Backup (Device Key) or Password Backup, then choose SD Card or KryonCloud.\n- KryonCloud Requirements: Your device must be paired in KryonCloud and connected to WiFi.\n- Restoring: In the Restore section, switch between SD Card and Cloud, select an archive (LATEST is highlighted), and tap RESTORE with a live download/restore progress bar."
 }

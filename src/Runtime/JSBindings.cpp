@@ -8,6 +8,7 @@
 #include "../Hal/Audio/AudioEngine.h"
 #include "../Hal/Audio/Microphone.h"
 #include "../Hal/Graphics/ImageRenderer.h"
+#include "../Hal/Graphics/Kryon3DEngine.h"
 #include "../Kernel/Services/NotificationManager.h"
 #include "../Kernel/Services/IPCManager.h"
 #include "../Kernel/Core/HarixKernel.h"
@@ -21,6 +22,8 @@
 #include "../Kernel/Services/KryonCloud/KryonCloudManager.h"
 #include "../LocalAI/AIBindings.h"
 #include "../LocalAI/AIEngine.h"
+#include "../Emulator/KryonEmuBindings.h"
+#include "../Emulator/KryonEmuEngine.h"
 #include "../FileSystem/Dialogs/FilePickerDialog.h"
 #include "../Hal/Boards/Board.h"
 #include "../Hal/Bluetooth/BluetoothEngine.h"
@@ -33,7 +36,12 @@ void js_poll_gps(duk_context *ctx);
 void js_cleanup_gps(duk_context *ctx);
 #include <math.h>
 #include <esp_random.h>
+#include <esp_heap_caps.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <freertos/semphr.h>
 #include <esp_task_wdt.h>
+#include <algorithm>
 #include <map>
 #include <vector>
 
@@ -1095,7 +1103,89 @@ duk_ret_t JSBindings::js_createSprite(duk_context *ctx) {
     return 1;
 }
 
+// =====================================================
+// Async display push (pipelined rendering)
+// Frame is copied to a back buffer, then a core-0 task streams it to the
+// panel while JS computes the next frame. No DMA / no PSRAM DMA is used.
+// Falls back to the synchronous push if the task or buffer cannot be created.
+// =====================================================
+struct AsyncPushJob { int x, y, w, h; };
+static TaskHandle_t      s_pushTask   = nullptr;
+static SemaphoreHandle_t s_pushReq    = nullptr;   // main -> task: job ready
+static SemaphoreHandle_t s_pushIdle   = nullptr;   // task -> main: display idle (given when idle)
+static uint16_t*         s_backBuf    = nullptr;
+static size_t            s_backBytes  = 0;
+static AsyncPushJob      s_pushJob    = {0, 0, 0, 0};
+static bool              s_asyncInit  = false;
+static bool              s_asyncOK    = false;
+static volatile uint32_t s_lastPushUs = 0;
+static TFT_eSPI*         s_pushTft    = nullptr;
+
+static void asyncPushTaskFn(void *arg) {
+    (void)arg;
+    for (;;) {
+        if (xSemaphoreTake(s_pushReq, portMAX_DELAY) != pdTRUE) continue;
+        uint32_t t0 = micros();
+        if (s_pushTft && s_backBuf) {
+            TFT_eSPI* tftInstance = s_pushTft;
+            bool oldSwap = tftInstance->getSwapBytes();
+            tftInstance->setSwapBytes(false);
+            tftInstance->startWrite();
+            tftInstance->pushImage(s_pushJob.x, s_pushJob.y, s_pushJob.w, s_pushJob.h, s_backBuf);
+            tftInstance->endWrite();
+            tftInstance->setSwapBytes(oldSwap);
+        }
+        s_lastPushUs = micros() - t0;
+        xSemaphoreGive(s_pushIdle);
+    }
+}
+
+static void asyncPushInit() {
+    if (s_asyncInit) return;
+    s_asyncInit = true;
+#if !defined(CONFIG_FREERTOS_UNICORE)
+    s_pushReq  = xSemaphoreCreateBinary();
+    s_pushIdle = xSemaphoreCreateBinary();
+    if (!s_pushReq || !s_pushIdle) return;
+    xSemaphoreGive(s_pushIdle);
+    if (xTaskCreatePinnedToCore(asyncPushTaskFn, "gfxPush", 4096, nullptr, 2, &s_pushTask, 0) == pdPASS) {
+        s_asyncOK = true;
+    }
+#endif
+}
+
+// Block until any in-flight frame has been fully sent to the panel.
+static void waitDisplayIdle() {
+    if (!s_asyncOK) return;
+    if (xSemaphoreTake(s_pushIdle, portMAX_DELAY) == pdTRUE) xSemaphoreGive(s_pushIdle);
+}
+
+// Queue a frame. Returns false if async is unavailable (caller must push synchronously).
+static bool asyncPushFrame(TFT_eSPI* tft, TFT_eSprite* spr, int x, int y, int rows) {
+    asyncPushInit();
+    if (!s_asyncOK || !tft || !spr || spr->getColorDepth() != 16) return false;
+    s_pushTft = tft;
+    uint16_t* src = (uint16_t*)spr->getPointer();
+    int w = spr->width();
+    if (!src || rows <= 0 || rows > spr->height()) return false;
+    size_t bytes = (size_t)w * rows * 2;
+
+    if (xSemaphoreTake(s_pushIdle, portMAX_DELAY) != pdTRUE) return false; // wait for previous frame
+    if (bytes > s_backBytes) {
+        if (s_backBuf) { heap_caps_free(s_backBuf); s_backBuf = nullptr; s_backBytes = 0; }
+        s_backBuf = (uint16_t*)heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!s_backBuf) s_backBuf = (uint16_t*)heap_caps_malloc(bytes, MALLOC_CAP_8BIT);
+        if (!s_backBuf) { xSemaphoreGive(s_pushIdle); return false; }
+        s_backBytes = bytes;
+    }
+    memcpy(s_backBuf, src, bytes);
+    s_pushJob = { x, y, w, rows };
+    xSemaphoreGive(s_pushReq);
+    return true;
+}
+
 duk_ret_t JSBindings::js_deleteSprite(duk_context *ctx) {
+    waitDisplayIdle();
     if (tftSprite) {
         tftSprite->deleteSprite();
         delete tftSprite;
@@ -1105,11 +1195,35 @@ duk_ret_t JSBindings::js_deleteSprite(duk_context *ctx) {
     return 0;
 }
 
+// Lightweight display-push profiler: prints avg push time + FPS over Serial every 2 s
+static void perfNotePush(uint32_t pushUs) {
+    static uint32_t accUs = 0, frames = 0, winStart = 0;
+    if (winStart == 0) winStart = millis();
+    accUs += pushUs;
+    frames++;
+    uint32_t now = millis();
+    if (now - winStart >= 2000) {
+        Serial.printf("[Perf] %u frames in %u ms = %.1f FPS | push: %.2f ms | bg SPI: %.2f ms | total/frame: %.2f ms\n",
+                      (unsigned)frames, (unsigned)(now - winStart),
+                      frames * 1000.0f / (now - winStart),
+                      accUs / 1000.0f / frames,
+                      s_lastPushUs / 1000.0f,
+                      (now - winStart) / (float)frames);
+        accUs = 0; frames = 0; winStart = now;
+    }
+}
+
 duk_ret_t JSBindings::js_pushSprite(duk_context *ctx) {
     if (!tftInstance || !tftSprite) return 0;
     int x = scaleX(duk_require_int(ctx, 0));
     int y = scaleY(duk_require_int(ctx, 1));
-    tftSprite->pushSprite(x, y);
+    uint32_t t0 = micros();
+    if (!asyncPushFrame(tftInstance, tftSprite, x, y, tftSprite->height())) {
+        tftInstance->startWrite();
+        tftSprite->pushSprite(x, y);
+        tftInstance->endWrite();
+    }
+    perfNotePush(micros() - t0);
     return 0;
 }
 
@@ -1121,8 +1235,12 @@ duk_ret_t JSBindings::js_bindSprite(duk_context *ctx) {
 }
 
 TFT_eSprite* JSBindings::getActiveSprite() {
-    if (!directDrawMode && sprite3D) return sprite3D;
+    if (!directDrawMode && sprite3D) {
+        flush3DQueue();
+        return sprite3D;
+    }
     if (useSprite && tftSprite) return tftSprite;
+    waitDisplayIdle(); // caller is about to draw straight to the panel
     return nullptr;
 }
 
@@ -1173,7 +1291,7 @@ duk_ret_t JSBindings::js_drawFastHLine(duk_context *ctx) {
 
 duk_ret_t JSBindings::js_fillScreen(duk_context *ctx) {
     if (!tftInstance) return 0;
-    uint32_t color = duk_require_uint(ctx, 0);
+    uint32_t color = duk_is_number(ctx, 0) ? duk_get_uint(ctx, 0) : 0;
     TFT_eSprite* sp = getActiveSprite();
     if (sp) sp->fillSprite(color);
     else {
@@ -1570,6 +1688,19 @@ duk_ret_t JSBindings::js_screenHeight(duk_context *ctx) {
 #include "../Settings/TouchDriver.h"
 
 // Returns an object { x, y, touched } 
+static uint32_t s_jsExitOverlayUntil = 0;
+
+static void drawJsExitOverlay(TFT_eSPI* tft) {
+    if (!tft) return;
+    uint8_t prevDatum = tft->getTextDatum();
+    tft->setTextDatum(TL_DATUM);
+    tft->fillRoundRect(4, 4, 30, 26, 5, TFT_RED);
+    tft->drawRoundRect(4, 4, 30, 26, 5, TFT_WHITE);
+    tft->setTextColor(TFT_WHITE, TFT_RED);
+    tft->drawString("X", 14, 9, 2);
+    tft->setTextDatum(prevDatum);
+}
+
 duk_ret_t JSBindings::js_getTouch(duk_context *ctx) {
     uint16_t rawX = 0, rawY = 0;
     bool touched = false;
@@ -1582,8 +1713,29 @@ duk_ret_t JSBindings::js_getTouch(duk_context *ctx) {
         
         // Hidden OS Exit Button (Top Right Corner: 40x40 area)
         if (touched && (int)rawX >= (pw - 40) && (int)rawY <= 40) {
+            s_jsExitOverlayUntil = 0;
             duk_error(ctx, DUK_ERR_ERROR, "OS_EXIT");
             return 0; // Unreachable, but good practice
+        }
+
+        // Top-Left Corner: Show visible [X] exit button on first tap, exit on second tap
+        if (touched && (int)rawX <= 40 && (int)rawY <= 40) {
+            uint32_t now = millis();
+            if (now < s_jsExitOverlayUntil) {
+                s_jsExitOverlayUntil = 0;
+                while (TouchDriver::getTouch(&rawX, &rawY)) { delay(10); esp_task_wdt_reset(); }
+                duk_error(ctx, DUK_ERR_ERROR, "OS_EXIT");
+                return 0;
+            } else {
+                s_jsExitOverlayUntil = now + 3500;
+                waitDisplayIdle();
+                drawJsExitOverlay(tftInstance);
+                while (TouchDriver::getTouch(&rawX, &rawY)) { delay(10); esp_task_wdt_reset(); }
+                touched = false;
+            }
+        } else if (millis() < s_jsExitOverlayUntil) {
+            waitDisplayIdle();
+            drawJsExitOverlay(tftInstance);
         }
 
         if (touched) {
@@ -1627,22 +1779,38 @@ duk_ret_t JSBindings::js_delay(duk_context *ctx) {
         delay(ms);
     }
     if (isBackButtonPressed()) duk_error(ctx, DUK_ERR_ERROR, "OS_EXIT");
-    pollActiveWebSockets(ctx);
-    HTTPServerEngine::poll(ctx);
+
+    // High-performance conditional polling: only poll subsystems if they are active
+    if (!g_activeWebSockets.empty()) {
+        pollActiveWebSockets(ctx);
+    }
+    if (HTTPServerEngine::isRunning()) {
+        HTTPServerEngine::poll(ctx);
+    }
     PWMEngine::poll();
     IPCManager::dispatchPendingMessages(ctx);
-    BluetoothEngine::poll();
-    LocalAI::AIEngine::getInstance().poll(ctx);
-    js_poll_gps(ctx);
-    if (tftInstance) {
-        NotificationManager::updateAndRender(tftInstance);
+    if (BluetoothEngine::isEnabled()) {
+        BluetoothEngine::poll();
     }
+    LocalAI::AIEngine::getInstance().poll(ctx);
+    if (GPSEngine::isRunning()) {
+        js_poll_gps(ctx);
+    }
+    
+    // Throttle notifications and periodic GC to avoid eating frame budgets
+    uint32_t now = millis();
+    static uint32_t lastNotifTime = 0;
+    if (tftInstance && NotificationManager::hasActiveNotification() && (now - lastNotifTime >= 33)) { // 30 Hz rate limit
+        waitDisplayIdle();
+        NotificationManager::updateAndRender(tftInstance);
+        lastNotifTime = now;
+    }
+
     // Perform manual garbage collection periodically, but NOT every frame!
-    // Running GC every 1ms causes severe stuttering in games.
     static uint32_t lastGCTime = 0;
-    if (millis() - lastGCTime > 2000) { // Only GC once every 2 seconds
+    if (now - lastGCTime > 2000) { // Only GC once every 2 seconds
         duk_gc(ctx, 0);
-        lastGCTime = millis();
+        lastGCTime = now;
     }
     return 0;
 }
@@ -1797,6 +1965,13 @@ duk_ret_t JSBindings::js_restart(duk_context *ctx) {
     return 0;
 }
 
+duk_ret_t JSBindings::js_exit(duk_context *ctx) {
+    (void)ctx;
+    HarixKernel::setExplicitExit(true);
+    duk_error(ctx, DUK_ERR_ERROR, "OS_EXIT");
+    return 0;
+}
+
 duk_ret_t JSBindings::js_getTime(duk_context *ctx) {
     duk_push_string(ctx, TimeManager::getFormattedTime().c_str());
     return 1;
@@ -1848,6 +2023,7 @@ duk_ret_t JSBindings::js_getAPILevel(duk_context *ctx) {
 
 void JSBindings::showWiFiAlertModal() {
     if (!tftInstance) return;
+    waitDisplayIdle();
     int sw = tftInstance->width();
     int sh = tftInstance->height();
     int boxW = 200;
@@ -2332,6 +2508,8 @@ void JSBindings::pollActiveWebSockets(duk_context *ctx) {
 static bool s_microphoneDenied = false; // by the last answer in this app
 
 void JSBindings::cleanup(duk_context *ctx) {
+    s_jsExitOverlayUntil = 0;
+    waitDisplayIdle();
     if (tftSprite) {
         tftSprite->deleteSprite();
         delete tftSprite;
@@ -2669,7 +2847,7 @@ static PermissionAnswer promptPermission(const char* title, const char* request,
         return answer;
     };
 
-    // Wait for touch with watchdog reset
+    // Wait for touch or keyboard with watchdog reset
     uint16_t tx = 0, ty = 0;
     while (true) {
         if (TouchDriver::getTouch(&tx, &ty)) {
@@ -2685,6 +2863,12 @@ static PermissionAnswer promptPermission(const char* title, const char* request,
             else if (tx >= btnX && tx <= (btnX + btnW) && ty >= btn3Y && ty <= (btn3Y + btnH)) {
                 return closed(PERMISSION_DENIED);
             }
+        }
+        BoardKey bk = getKeyInput();
+        if (bk == BOARD_KEY_ENTER || bk == BOARD_KEY_A || bk == BOARD_KEY_SPACE) {
+            return closed(PERMISSION_ONCE);
+        } else if (bk == BOARD_KEY_ESC || bk == BOARD_KEY_BACK) {
+            return closed(PERMISSION_DENIED);
         }
         delay(20);
         esp_task_wdt_reset();
@@ -2817,8 +3001,21 @@ static bool isPathAllowed(const char* rawPath) {
     }
 
     // Accessing outside app folder: Check if granted or prompt user
-    return requestPermission(getAppPackageName(), "storage", "Storage Permission", "App requests external access:",
-                             normalized, TFT_WHITE);
+    String pkg = getAppPackageName();
+    if (pkg == "com.kryonos.emulator" || pkg == "com.kryonos.filemanager") {
+        return true;
+    }
+    return requestPermission(pkg, "storage", "Storage Permission", "App requests external access:", normalized,
+                             TFT_WHITE);
+}
+
+bool JSBindings::checkStoragePath(const char* rawPath, String& outResolved) {
+    if (!isPathAllowed(rawPath)) return false;
+    String normalized = normalizePath(resolveAppPath(rawPath));
+    if (normalized == "__BLOCKED__") return false;
+    if (!normalized.startsWith("/")) normalized = "/" + normalized;
+    outResolved = normalized;
+    return true;
 }
 
 duk_ret_t JSBindings::js_readTextFile(duk_context *ctx) {
@@ -4273,7 +4470,7 @@ duk_ret_t JSBindings::js_math_arrayDot(duk_context *ctx) {
 }
 
 // =====================================================
-// Kryon3D Hardware-Accelerated 3D Engine
+// Kryon3D Hardware-Accelerated 3D Engine (v3.0.1 60+ FPS Pipeline)
 // =====================================================
 
 struct ScreenPoint3D {
@@ -4282,64 +4479,116 @@ struct ScreenPoint3D {
     bool valid;
 };
 
-static ScreenPoint3D project3DToScreen(float wx, float wy, float wz, 
-                                       float camX, float camY, float camZ,
-                                       float targetX, float targetY, float targetZ,
-                                       float fovDeg, int vX, int vY, int vW, int vH) {
-    ScreenPoint3D sp = {0, 0, 0.0f, false};
-    
-    // Forward vector F = Target - Cam
+struct CamSpaceVert3D {
+    float cx, cy, cz;
+};
+
+enum Prim3DType : uint8_t {
+    PRIM3D_FILL_TRI = 0,
+    PRIM3D_WIRE_TRI = 1,
+    PRIM3D_LINE     = 2,
+    PRIM3D_RECT     = 3
+};
+
+struct RenderPrim3D {
+    int16_t x0, y0;
+    int16_t x1, y1;
+    int16_t x2, y2;
+    uint16_t color;
+    float sortZ;
+    uint8_t type;
+};
+
+static std::vector<RenderPrim3D> s_renderQueue3D;
+
+// Cached camera basis vectors and projection constants (recomputed ONCE per setCamera/setViewport)
+static bool s_camBasisDirty = true;
+static float s_camFwdX = 0.0f, s_camFwdY = 0.0f, s_camFwdZ = 1.0f;
+static float s_camRightX = 1.0f, s_camRightY = 0.0f, s_camRightZ = 0.0f;
+static float s_camUpX = 0.0f, s_camUpY = 1.0f, s_camUpZ = 0.0f;
+static float s_projScale = 160.0f;
+static float s_vpHalfW = 160.0f;
+static float s_vpHalfH = 120.0f;
+static constexpr float KRYON3D_NEAR_Z = 0.08f;
+
+static void updateCameraBasis(float camX, float camY, float camZ,
+                              float targetX, float targetY, float targetZ,
+                              float fovDeg, int vW, int vH) {
     float fx = targetX - camX;
     float fy = targetY - camY;
     float fz = targetZ - camZ;
     float flen = sqrtf(fx * fx + fy * fy + fz * fz);
     if (flen < 0.0001f) { fx = 0.0f; fy = 0.0f; fz = 1.0f; }
-    else { fx /= flen; fy /= flen; fz /= flen; }
-    
-    // Right vector R = F x UpWorld (0, 1, 0)
-    float upX = 0.0f, upY = 1.0f, upZ = 0.0f;
-    float rx = fy * upZ - fz * upY;
-    float ry = fz * upX - fx * upZ;
-    float rz = fx * upY - fy * upX;
-    float rlen = sqrtf(rx * rx + ry * ry + rz * rz);
+    else { float inv = 1.0f / flen; fx *= inv; fy *= inv; fz *= inv; }
+
+    // Right vector R = F x UpWorld(0, 1, 0) = (-fz, 0, fx)
+    float rx = -fz;
+    float ry = 0.0f;
+    float rz = fx;
+    float rlen = sqrtf(rx * rx + rz * rz);
     if (rlen < 0.0001f) { rx = 1.0f; ry = 0.0f; rz = 0.0f; }
-    else { rx /= rlen; ry /= rlen; rz /= rlen; }
-    
+    else { float inv = 1.0f / rlen; rx *= inv; rz *= inv; }
+
     // Up vector U = R x F
     float ux = ry * fz - rz * fy;
     float uy = rz * fx - rx * fz;
     float uz = rx * fy - ry * fx;
-    
-    // Point relative to camera
-    float dx = wx - camX;
-    float dy = wy - camY;
-    float dz = wz - camZ;
-    
-    // Camera space
-    float cx = dx * rx + dy * ry + dz * rz;
-    float cy = dx * ux + dy * uy + dz * uz;
-    float cz = dx * fx + dy * fy + dz * fz;
-    
-    if (cz <= 0.05f) {
-        return sp; // Behind camera
-    }
-    
+
+    s_camFwdX = fx;   s_camFwdY = fy;   s_camFwdZ = fz;
+    s_camRightX = rx; s_camRightY = ry; s_camRightZ = rz;
+    s_camUpX = ux;    s_camUpY = uy;    s_camUpZ = uz;
+
     float halfFovRad = fovDeg * 0.5f * (float)(M_PI / 180.0);
     float tanHalfFov = tanf(halfFovRad);
     if (tanHalfFov < 0.001f) tanHalfFov = 0.001f;
-    
-    float scale = (vW * 0.5f) / tanHalfFov;
-    
-    sp.x = (int)((cx / cz) * scale + (vW * 0.5f)) + vX;
-    sp.y = (int)(-(cy / cz) * scale + (vH * 0.5f)) + vY;
-    sp.z = cz;
+
+    s_vpHalfW = vW * 0.5f;
+    s_vpHalfH = vH * 0.5f;
+    s_projScale = s_vpHalfW / tanHalfFov;
+    s_camBasisDirty = false;
+}
+
+static inline CamSpaceVert3D worldToCamera3D(float wx, float wy, float wz,
+                                             float camX, float camY, float camZ) {
+    float dx = wx - camX;
+    float dy = wy - camY;
+    float dz = wz - camZ;
+    return {
+        dx * s_camRightX + dy * s_camRightY + dz * s_camRightZ,
+        dx * s_camUpX    + dy * s_camUpY    + dz * s_camUpZ,
+        dx * s_camFwdX   + dy * s_camFwdY   + dz * s_camFwdZ
+    };
+}
+
+static inline void projectCamVertToScreen(const CamSpaceVert3D& cv, int vX, int vY, int& outX, int& outY) {
+    float invZ = s_projScale / cv.cz;
+    outX = (int)(cv.cx * invZ + s_vpHalfW) + vX;
+    outY = (int)(-cv.cy * invZ + s_vpHalfH) + vY;
+}
+
+static ScreenPoint3D project3DToScreen(float wx, float wy, float wz, 
+                                       float camX, float camY, float camZ,
+                                       float targetX, float targetY, float targetZ,
+                                       float fovDeg, int vX, int vY, int vW, int vH) {
+    if (s_camBasisDirty) {
+        updateCameraBasis(camX, camY, camZ, targetX, targetY, targetZ, fovDeg, vW, vH);
+    }
+    ScreenPoint3D sp = {0, 0, 0.0f, false};
+    CamSpaceVert3D cv = worldToCamera3D(wx, wy, wz, camX, camY, camZ);
+    if (cv.cz <= KRYON3D_NEAR_Z) {
+        return sp;
+    }
+    projectCamVertToScreen(cv, vX, vY, sp.x, sp.y);
+    sp.z = cv.cz;
     sp.valid = true;
     return sp;
 }
 
 static uint16_t shadeColor(uint16_t baseColor, float nx, float ny, float nz, 
                            float lx, float ly, float lz, 
-                           float ambient, float diffuse) {
+                           float ambient, float diffuse,
+                           float distZ = 0.0f, bool applyFog = false,
+                           uint16_t fColor = 0, float fNear = 5.0f, float fFar = 20.0f) {
     float dot = nx * lx + ny * ly + nz * lz;
     if (dot < 0.0f) dot = 0.0f;
     float intensity = ambient + diffuse * dot;
@@ -4354,11 +4603,143 @@ static uint16_t shadeColor(uint16_t baseColor, float nx, float ny, float nz,
     uint8_t g8 = (g6 * 259 + 33) >> 6;
     uint8_t b8 = (b5 * 527 + 23) >> 6;
     
-    uint8_t sr = (uint8_t)(r8 * intensity);
-    uint8_t sg = (uint8_t)(g8 * intensity);
-    uint8_t sb = (uint8_t)(b8 * intensity);
+    float sr = r8 * intensity;
+    float sg = g8 * intensity;
+    float sb = b8 * intensity;
+
+    if (applyFog && distZ > fNear && fFar > fNear) {
+        float fogFactor = (distZ - fNear) / (fFar - fNear);
+        if (fogFactor > 1.0f) fogFactor = 1.0f;
+        uint8_t fr8 = (((fColor >> 11) & 0x1F) * 527 + 23) >> 6;
+        uint8_t fg8 = (((fColor >> 5) & 0x3F) * 259 + 33) >> 6;
+        uint8_t fb8 = ((fColor & 0x1F) * 527 + 23) >> 6;
+        sr = sr + (fr8 - sr) * fogFactor;
+        sg = sg + (fg8 - sg) * fogFactor;
+        sb = sb + (fb8 - sb) * fogFactor;
+    }
     
-    return ((sr & 0xF8) << 8) | ((sg & 0xFC) << 3) | (sb >> 3);
+    uint8_t ur = (uint8_t)sr;
+    uint8_t ug = (uint8_t)sg;
+    uint8_t ub = (uint8_t)sb;
+    return ((ur & 0xF8) << 8) | ((ug & 0xFC) << 3) | (ub >> 3);
+}
+
+static inline CamSpaceVert3D lerpCamVert(const CamSpaceVert3D& a, const CamSpaceVert3D& b) {
+    float t = (KRYON3D_NEAR_Z - a.cz) / (b.cz - a.cz);
+    return {
+        a.cx + (b.cx - a.cx) * t,
+        a.cy + (b.cy - a.cy) * t,
+        KRYON3D_NEAR_Z
+    };
+}
+
+static inline void enqueueProjectedTri(const CamSpaceVert3D& v0, const CamSpaceVert3D& v1, const CamSpaceVert3D& v2,
+                                       int vX, int vY, int vW, int vH, uint16_t color, uint8_t type) {
+    int x0, y0, x1, y1, x2, y2;
+    projectCamVertToScreen(v0, vX, vY, x0, y0);
+    projectCamVertToScreen(v1, vX, vY, x1, y1);
+    projectCamVertToScreen(v2, vX, vY, x2, y2);
+
+    // Screen-space bounding box frustum rejection
+    int minX = (x0 < x1) ? ((x0 < x2) ? x0 : x2) : ((x1 < x2) ? x1 : x2);
+    int maxX = (x0 > x1) ? ((x0 > x2) ? x0 : x2) : ((x1 > x2) ? x1 : x2);
+    if (maxX < vX || minX >= vX + vW) return;
+
+    int minY = (y0 < y1) ? ((y0 < y2) ? y0 : y2) : ((y1 < y2) ? y1 : y2);
+    int maxY = (y0 > y1) ? ((y0 > y2) ? y0 : y2) : ((y1 > y2) ? y1 : y2);
+    if (maxY < vY || minY >= vY + vH) return;
+
+    // Clamp extreme screen coordinates after near-plane projection to prevent 16-bit overflow
+    if (x0 < -2048) x0 = -2048; else if (x0 > 2048) x0 = 2048;
+    if (y0 < -2048) y0 = -2048; else if (y0 > 2048) y0 = 2048;
+    if (x1 < -2048) x1 = -2048; else if (x1 > 2048) x1 = 2048;
+    if (y1 < -2048) y1 = -2048; else if (y1 > 2048) y1 = 2048;
+    if (x2 < -2048) x2 = -2048; else if (x2 > 2048) x2 = 2048;
+    if (y2 < -2048) y2 = -2048; else if (y2 > 2048) y2 = 2048;
+
+    float avgZ = (v0.cz + v1.cz + v2.cz) * 0.3333333f;
+    s_renderQueue3D.push_back({
+        (int16_t)x0, (int16_t)y0,
+        (int16_t)x1, (int16_t)y1,
+        (int16_t)x2, (int16_t)y2,
+        color, avgZ, type
+    });
+}
+
+// Clips a camera-space triangle against the near plane (cz >= KRYON3D_NEAR_Z) and queues 0, 1, or 2 triangles
+static void clipAndQueueTriangle3D(const CamSpaceVert3D& v0, const CamSpaceVert3D& v1, const CamSpaceVert3D& v2,
+                                   int vX, int vY, int vW, int vH, uint16_t color, uint8_t type) {
+    bool in0 = (v0.cz >= KRYON3D_NEAR_Z);
+    bool in1 = (v1.cz >= KRYON3D_NEAR_Z);
+    bool in2 = (v2.cz >= KRYON3D_NEAR_Z);
+    int inCount = (in0 ? 1 : 0) + (in1 ? 1 : 0) + (in2 ? 1 : 0);
+
+    if (inCount == 0) return;
+    if (inCount == 3) {
+        enqueueProjectedTri(v0, v1, v2, vX, vY, vW, vH, color, type);
+        return;
+    }
+
+    const CamSpaceVert3D* inV[3];
+    const CamSpaceVert3D* outV[3];
+    int ic = 0, oc = 0;
+    if (in0) inV[ic++] = &v0; else outV[oc++] = &v0;
+    if (in1) inV[ic++] = &v1; else outV[oc++] = &v1;
+    if (in2) inV[ic++] = &v2; else outV[oc++] = &v2;
+
+    if (inCount == 1) {
+        CamSpaceVert3D c1 = lerpCamVert(*inV[0], *outV[0]);
+        CamSpaceVert3D c2 = lerpCamVert(*inV[0], *outV[1]);
+        enqueueProjectedTri(*inV[0], c1, c2, vX, vY, vW, vH, color, type);
+    } else {
+        // 2 vertices inside, 1 vertex outside -> split into 2 triangles
+        CamSpaceVert3D c0 = lerpCamVert(*inV[0], *outV[0]);
+        CamSpaceVert3D c1 = lerpCamVert(*inV[1], *outV[0]);
+        enqueueProjectedTri(*inV[0], *inV[1], c0, vX, vY, vW, vH, color, type);
+        enqueueProjectedTri(*inV[1], c1, c0, vX, vY, vW, vH, color, type);
+    }
+}
+
+void JSBindings::flush3DQueue() {
+    if (!sprite3D || s_renderQueue3D.empty()) return;
+
+    // Painter's Algorithm: sort back-to-front (largest sortZ first)
+    if (s_renderQueue3D.size() > 1) {
+        std::sort(s_renderQueue3D.begin(), s_renderQueue3D.end(),
+                  [](const RenderPrim3D& a, const RenderPrim3D& b) {
+                      return a.sortZ > b.sortZ;
+                  });
+    }
+
+    // Apply hardware viewport clipping inside sprite3D so geometry never bleeds onto bottom 2D HUD
+    sprite3D->setViewport(vpX, vpY, vpW, vpH, false);
+
+    for (size_t i = 0; i < s_renderQueue3D.size(); i++) {
+        const RenderPrim3D& p = s_renderQueue3D[i];
+        switch (p.type) {
+            case PRIM3D_FILL_TRI:
+                sprite3D->fillTriangle(p.x0, p.y0, p.x1, p.y1, p.x2, p.y2, p.color);
+                break;
+            case PRIM3D_WIRE_TRI:
+                sprite3D->drawTriangle(p.x0, p.y0, p.x1, p.y1, p.x2, p.y2, p.color);
+                break;
+            case PRIM3D_LINE:
+                sprite3D->drawLine(p.x0, p.y0, p.x1, p.y1, p.color);
+                break;
+            case PRIM3D_RECT:
+                sprite3D->fillRect(p.x0, p.y0, p.x1, p.y1, p.color);
+                break;
+        }
+    }
+
+    sprite3D->resetViewport();
+    s_renderQueue3D.clear();
+}
+
+duk_ret_t JSBindings::js_3d_flush3D(duk_context *ctx) {
+    (void)ctx;
+    flush3DQueue();
+    return 0;
 }
 
 duk_ret_t JSBindings::js_3d_begin(duk_context *ctx) {
@@ -4372,6 +4753,9 @@ duk_ret_t JSBindings::js_3d_begin(duk_context *ctx) {
     int h = scaleH(0, reqH);
     int depth = (duk_get_top(ctx) >= 3 && !duk_is_undefined(ctx, 2)) ? duk_require_int(ctx, 2) : 16;
     
+    s_renderQueue3D.clear();
+    s_renderQueue3D.reserve(512);
+
     if (sprite3D) {
         sprite3D->deleteSprite();
         delete sprite3D;
@@ -4404,30 +4788,62 @@ duk_ret_t JSBindings::js_3d_begin(duk_context *ctx) {
     vpY = 0;
     vpW = w;
     vpH = h;
+    s_camBasisDirty = true;
     sprite3D->fillSprite(0);
+    Kryon3D::Kryon3DEngine::getInstance().setTarget(sprite3D, w, h);
     duk_push_boolean(ctx, true);
     return 1;
 }
 
 duk_ret_t JSBindings::js_3d_clear(duk_context *ctx) {
     if (!sprite3D) return 0;
-    uint32_t color = (duk_get_top(ctx) >= 1) ? duk_require_uint(ctx, 0) : 0x0000;
-    sprite3D->fillSprite((uint16_t)color);
+    s_renderQueue3D.clear();
+    Kryon3D::Kryon3DEngine::getInstance().clearZBuffer();
+
+    uint16_t ceilCol = (duk_get_top(ctx) >= 1 && !duk_is_undefined(ctx, 0)) ? (uint16_t)duk_require_uint(ctx, 0) : 0x0000;
+    bool hasFloorCol = (duk_get_top(ctx) >= 2 && !duk_is_undefined(ctx, 1));
+
+    if (hasFloorCol) {
+        uint16_t floorCol = (uint16_t)duk_require_uint(ctx, 1);
+        int halfH = vpH >> 1;
+        sprite3D->fillRect(vpX, vpY, vpW, halfH, ceilCol);
+        sprite3D->fillRect(vpX, vpY + halfH, vpW, vpH - halfH, floorCol);
+    } else if (vpX == 0 && vpY == 0 && vpW == sprite3D->width() && vpH == sprite3D->height()) {
+        sprite3D->fillSprite(ceilCol);
+    } else {
+        sprite3D->fillRect(vpX, vpY, vpW, vpH, ceilCol);
+    }
     return 0;
 }
 
 duk_ret_t JSBindings::js_3d_render(duk_context *ctx) {
     if (!tftInstance || !sprite3D) return 0;
-    int dx = (duk_get_top(ctx) >= 1) ? scaleX(duk_require_int(ctx, 0)) : 0;
-    int dy = (duk_get_top(ctx) >= 2) ? scaleY(duk_require_int(ctx, 1)) : 0;
-    
-    tftInstance->startWrite();
-    sprite3D->pushSprite(dx, dy);
-    tftInstance->endWrite();
+    flush3DQueue();
+
+    int dx = (duk_get_top(ctx) >= 1 && !duk_is_undefined(ctx, 0)) ? scaleX(duk_require_int(ctx, 0)) : 0;
+    int dy = (duk_get_top(ctx) >= 2 && !duk_is_undefined(ctx, 1)) ? scaleY(duk_require_int(ctx, 1)) : 0;
+    int pushH = (duk_get_top(ctx) >= 3 && !duk_is_undefined(ctx, 2)) ? scaleH(0, duk_require_int(ctx, 2)) : sprite3D->height();
+    if (pushH <= 0 || pushH > sprite3D->height()) pushH = sprite3D->height();
+
+    uint32_t perfT0 = micros();
+    if (!asyncPushFrame(tftInstance, sprite3D, dx, dy, pushH)) {
+        tftInstance->startWrite();
+        if (pushH < sprite3D->height()) {
+            sprite3D->pushSprite(dx, dy, 0, 0, sprite3D->width(), pushH);
+        } else {
+            sprite3D->pushSprite(dx, dy);
+        }
+        tftInstance->endWrite();
+    }
+    perfNotePush(micros() - perfT0);
     return 0;
 }
 
 duk_ret_t JSBindings::js_3d_end(duk_context *ctx) {
+    (void)ctx;
+    waitDisplayIdle();
+    s_renderQueue3D.clear();
+    Kryon3D::Kryon3DEngine::getInstance().releaseTarget();
     if (sprite3D) {
         sprite3D->deleteSprite();
         delete sprite3D;
@@ -4449,6 +4865,7 @@ duk_ret_t JSBindings::js_3d_setViewport(duk_context *ctx) {
     vpY = scaleY(ly);
     vpW = scaleW(lx, lw);
     vpH = scaleH(ly, lh);
+    s_camBasisDirty = true;
     return 0;
 }
 
@@ -4462,6 +4879,8 @@ duk_ret_t JSBindings::js_3d_setCamera(duk_context *ctx) {
     if (duk_get_top(ctx) >= 7 && !duk_is_undefined(ctx, 6)) {
         camFov = (float)duk_require_number(ctx, 6);
     }
+    updateCameraBasis(camPosX, camPosY, camPosZ, camTargetX, camTargetY, camTargetZ, camFov, vpW, vpH);
+    Kryon3D::Kryon3DEngine::getInstance().setCamera(camPosX, camPosY, camPosZ, camTargetX, camTargetY, camTargetZ, camFov);
     return 0;
 }
 
@@ -4481,6 +4900,7 @@ duk_ret_t JSBindings::js_3d_setLight(duk_context *ctx) {
     if (duk_get_top(ctx) >= 5 && !duk_is_undefined(ctx, 4)) {
         lightDiffuse = (float)duk_require_number(ctx, 4);
     }
+    Kryon3D::Kryon3DEngine::getInstance().setLight(lightDirX, lightDirY, lightDirZ, lightAmbient, lightDiffuse);
     return 0;
 }
 
@@ -4489,11 +4909,134 @@ duk_ret_t JSBindings::js_3d_setFog(duk_context *ctx) {
     if (duk_get_top(ctx) >= 2 && !duk_is_undefined(ctx, 1)) fogColor = (uint16_t)duk_require_uint(ctx, 1);
     if (duk_get_top(ctx) >= 3 && !duk_is_undefined(ctx, 2)) fogNear = (float)duk_require_number(ctx, 2);
     if (duk_get_top(ctx) >= 4 && !duk_is_undefined(ctx, 3)) fogFar = (float)duk_require_number(ctx, 3);
+    Kryon3D::Kryon3DEngine::getInstance().setFog(fogEnabled, fogColor, fogNear, fogFar);
     return 0;
+}
+
+duk_ret_t JSBindings::js_3d_enableZBuffer(duk_context *ctx) {
+    bool en = duk_require_boolean(ctx, 0);
+    duk_push_boolean(ctx, Kryon3D::Kryon3DEngine::getInstance().enableZBuffer(en));
+    return 1;
+}
+duk_ret_t JSBindings::js_3d_setClipPlanes(duk_context *ctx) {
+    Kryon3D::Kryon3DEngine::getInstance().setClipPlanes((float)duk_require_number(ctx, 0), (float)duk_require_number(ctx, 1));
+    return 0;
+}
+duk_ret_t JSBindings::js_3d_loadTexture(duk_context *ctx) {
+    const char* raw = duk_require_string(ctx, 0);
+    String p;
+    if (!checkStoragePath(raw, p)) { duk_push_int(ctx, -1); return 1; }
+    duk_push_int(ctx, Kryon3D::Kryon3DEngine::getInstance().loadTexture(p.c_str()));
+    return 1;
+}
+duk_ret_t JSBindings::js_3d_createTexture(duk_context *ctx) {
+    int w = duk_require_int(ctx, 0);
+    int h = duk_require_int(ctx, 1);
+    duk_size_t sz = 0;
+    const uint16_t* px = (const uint16_t*)duk_get_buffer_data(ctx, 2, &sz);
+    if (!px || sz < (size_t)w * (size_t)h * 2u) { duk_push_int(ctx, -1); return 1; }
+    duk_push_int(ctx, Kryon3D::Kryon3DEngine::getInstance().createTexture(w, h, px));
+    return 1;
+}
+duk_ret_t JSBindings::js_3d_freeTexture(duk_context *ctx) {
+    Kryon3D::Kryon3DEngine::getInstance().freeTexture(duk_require_int(ctx, 0));
+    return 0;
+}
+duk_ret_t JSBindings::js_3d_bindTexture(duk_context *ctx) {
+    int id = duk_require_int(ctx, 0);
+    int32_t tk = (duk_get_top(ctx) >= 2 && !duk_is_undefined(ctx, 1)) ? duk_require_int(ctx, 1) : -1;
+    Kryon3D::Kryon3DEngine::getInstance().bindTexture(id, tk);
+    return 0;
+}
+duk_ret_t JSBindings::js_3d_fillTexturedTriangle(duk_context *ctx) {
+    Kryon3D::Kryon3DEngine::getInstance().fillTexturedTriangle3D(
+        (float)duk_require_number(ctx, 0), (float)duk_require_number(ctx, 1), (float)duk_require_number(ctx, 2),
+        (float)duk_require_number(ctx, 3), (float)duk_require_number(ctx, 4),
+        (float)duk_require_number(ctx, 5), (float)duk_require_number(ctx, 6), (float)duk_require_number(ctx, 7),
+        (float)duk_require_number(ctx, 8), (float)duk_require_number(ctx, 9),
+        (float)duk_require_number(ctx, 10), (float)duk_require_number(ctx, 11), (float)duk_require_number(ctx, 12),
+        (float)duk_require_number(ctx, 13), (float)duk_require_number(ctx, 14)
+    );
+    return 0;
+}
+duk_ret_t JSBindings::js_3d_drawTexturedCube(duk_context *ctx) {
+    uint8_t fm = (duk_get_top(ctx) >= 11 && !duk_is_undefined(ctx, 10)) ? (uint8_t)duk_require_uint(ctx, 10) : 0x3F;
+    Kryon3D::Kryon3DEngine::getInstance().drawTexturedCube3D(
+        (float)duk_require_number(ctx, 0), (float)duk_require_number(ctx, 1), (float)duk_require_number(ctx, 2),
+        (float)duk_require_number(ctx, 3), (float)duk_require_number(ctx, 4), (float)duk_require_number(ctx, 5),
+        (float)duk_require_number(ctx, 6), (float)duk_require_number(ctx, 7), (float)duk_require_number(ctx, 8),
+        duk_require_int(ctx, 9), fm
+    );
+    return 0;
+}
+duk_ret_t JSBindings::js_3d_setShadingMode(duk_context *ctx) {
+    Kryon3D::Kryon3DEngine::getInstance().setShadingMode(duk_require_int(ctx, 0));
+    return 0;
+}
+duk_ret_t JSBindings::js_3d_setPointLight(duk_context *ctx) {
+    Kryon3D::Kryon3DEngine::getInstance().setPointLight(
+        duk_require_int(ctx, 0),
+        (float)duk_require_number(ctx, 1), (float)duk_require_number(ctx, 2), (float)duk_require_number(ctx, 3),
+        (uint16_t)duk_require_uint(ctx, 4),
+        (float)duk_require_number(ctx, 5), (float)duk_require_number(ctx, 6)
+    );
+    return 0;
+}
+duk_ret_t JSBindings::js_3d_createMesh(duk_context *ctx) {
+    duk_size_t vsz = 0, uvsz = 0, isz = 0;
+    const float* verts = (const float*)duk_get_buffer_data(ctx, 0, &vsz);
+    const float* uvs = (!duk_is_null_or_undefined(ctx, 1)) ? (const float*)duk_get_buffer_data(ctx, 1, &uvsz) : nullptr;
+    const uint16_t* idxs = (const uint16_t*)duk_get_buffer_data(ctx, 2, &isz);
+    int frames = (duk_get_top(ctx) >= 4 && !duk_is_undefined(ctx, 3)) ? duk_require_int(ctx, 3) : 1;
+    if (!verts || !idxs || frames <= 0) { duk_push_int(ctx, -1); return 1; }
+    int vCount = (int)(vsz / (sizeof(float) * 3u * (size_t)frames));
+    int iCount = (int)(isz / sizeof(uint16_t));
+    duk_push_int(ctx, Kryon3D::Kryon3DEngine::getInstance().createMesh(verts, vCount, uvs, idxs, iCount, frames));
+    return 1;
+}
+duk_ret_t JSBindings::js_3d_drawModel(duk_context *ctx) {
+    int texId = (duk_get_top(ctx) >= 9 && !duk_is_undefined(ctx, 8)) ? duk_require_int(ctx, 8) : -1;
+    int fA = (duk_get_top(ctx) >= 10 && !duk_is_undefined(ctx, 9)) ? duk_require_int(ctx, 9) : 0;
+    int fB = (duk_get_top(ctx) >= 11 && !duk_is_undefined(ctx, 10)) ? duk_require_int(ctx, 10) : fA;
+    float lerp = (duk_get_top(ctx) >= 12 && !duk_is_undefined(ctx, 11)) ? (float)duk_require_number(ctx, 11) : 0.0f;
+    Kryon3D::Kryon3DEngine::getInstance().drawModel(
+        duk_require_int(ctx, 0),
+        (float)duk_require_number(ctx, 1), (float)duk_require_number(ctx, 2), (float)duk_require_number(ctx, 3),
+        (float)duk_require_number(ctx, 4), (float)duk_require_number(ctx, 5), (float)duk_require_number(ctx, 6),
+        (float)duk_require_number(ctx, 7), texId, fA, fB, lerp
+    );
+    return 0;
+}
+duk_ret_t JSBindings::js_3d_freeMesh(duk_context *ctx) {
+    Kryon3D::Kryon3DEngine::getInstance().freeMesh(duk_require_int(ctx, 0));
+    return 0;
+}
+duk_ret_t JSBindings::js_3d_drawSkybox(duk_context *ctx) {
+    Kryon3D::Kryon3DEngine::getInstance().drawSkybox(duk_require_int(ctx, 0));
+    return 0;
+}
+duk_ret_t JSBindings::js_3d_drawSkyGradient(duk_context *ctx) {
+    Kryon3D::Kryon3DEngine::getInstance().drawSkyGradient(
+        (uint16_t)duk_require_uint(ctx, 0), (uint16_t)duk_require_uint(ctx, 1), (uint16_t)duk_require_uint(ctx, 2)
+    );
+    return 0;
+}
+duk_ret_t JSBindings::js_3d_raycastAABB(duk_context *ctx) {
+    float d = Kryon3D::Kryon3DEngine::getInstance().raycastAABB(
+        (float)duk_require_number(ctx, 0), (float)duk_require_number(ctx, 1), (float)duk_require_number(ctx, 2),
+        (float)duk_require_number(ctx, 3), (float)duk_require_number(ctx, 4), (float)duk_require_number(ctx, 5),
+        (float)duk_require_number(ctx, 6), (float)duk_require_number(ctx, 7), (float)duk_require_number(ctx, 8),
+        (float)duk_require_number(ctx, 9), (float)duk_require_number(ctx, 10), (float)duk_require_number(ctx, 11)
+    );
+    duk_push_number(ctx, d);
+    return 1;
 }
 
 duk_ret_t JSBindings::js_3d_drawLine(duk_context *ctx) {
     if (!sprite3D) return 0;
+    if (s_camBasisDirty) {
+        updateCameraBasis(camPosX, camPosY, camPosZ, camTargetX, camTargetY, camTargetZ, camFov, vpW, vpH);
+    }
     float x0 = (float)duk_require_number(ctx, 0);
     float y0 = (float)duk_require_number(ctx, 1);
     float z0 = (float)duk_require_number(ctx, 2);
@@ -4502,17 +5045,31 @@ duk_ret_t JSBindings::js_3d_drawLine(duk_context *ctx) {
     float z1 = (float)duk_require_number(ctx, 5);
     uint16_t color = (uint16_t)duk_require_uint(ctx, 6);
     
-    ScreenPoint3D p0 = project3DToScreen(x0, y0, z0, camPosX, camPosY, camPosZ, camTargetX, camTargetY, camTargetZ, camFov, vpX, vpY, vpW, vpH);
-    ScreenPoint3D p1 = project3DToScreen(x1, y1, z1, camPosX, camPosY, camPosZ, camTargetX, camTargetY, camTargetZ, camFov, vpX, vpY, vpW, vpH);
-    
-    if (p0.valid && p1.valid) {
-        sprite3D->drawLine(p0.x, p0.y, p1.x, p1.y, color);
-    }
+    CamSpaceVert3D c0 = worldToCamera3D(x0, y0, z0, camPosX, camPosY, camPosZ);
+    CamSpaceVert3D c1 = worldToCamera3D(x1, y1, z1, camPosX, camPosY, camPosZ);
+    if (c0.cz < KRYON3D_NEAR_Z && c1.cz < KRYON3D_NEAR_Z) return 0;
+    if (c0.cz < KRYON3D_NEAR_Z) c0 = lerpCamVert(c0, c1);
+    else if (c1.cz < KRYON3D_NEAR_Z) c1 = lerpCamVert(c1, c0);
+
+    int sx0, sy0, sx1, sy1;
+    projectCamVertToScreen(c0, vpX, vpY, sx0, sy0);
+    projectCamVertToScreen(c1, vpX, vpY, sx1, sy1);
+    float avgZ = (c0.cz + c1.cz) * 0.5f;
+
+    s_renderQueue3D.push_back({
+        (int16_t)sx0, (int16_t)sy0,
+        (int16_t)sx1, (int16_t)sy1,
+        0, 0,
+        color, avgZ, PRIM3D_LINE
+    });
     return 0;
 }
 
 duk_ret_t JSBindings::js_3d_drawTriangle(duk_context *ctx) {
     if (!sprite3D) return 0;
+    if (s_camBasisDirty) {
+        updateCameraBasis(camPosX, camPosY, camPosZ, camTargetX, camTargetY, camTargetZ, camFov, vpW, vpH);
+    }
     float x0 = (float)duk_require_number(ctx, 0);
     float y0 = (float)duk_require_number(ctx, 1);
     float z0 = (float)duk_require_number(ctx, 2);
@@ -4524,18 +5081,18 @@ duk_ret_t JSBindings::js_3d_drawTriangle(duk_context *ctx) {
     float z2 = (float)duk_require_number(ctx, 8);
     uint16_t color = (uint16_t)duk_require_uint(ctx, 9);
     
-    ScreenPoint3D p0 = project3DToScreen(x0, y0, z0, camPosX, camPosY, camPosZ, camTargetX, camTargetY, camTargetZ, camFov, vpX, vpY, vpW, vpH);
-    ScreenPoint3D p1 = project3DToScreen(x1, y1, z1, camPosX, camPosY, camPosZ, camTargetX, camTargetY, camTargetZ, camFov, vpX, vpY, vpW, vpH);
-    ScreenPoint3D p2 = project3DToScreen(x2, y2, z2, camPosX, camPosY, camPosZ, camTargetX, camTargetY, camTargetZ, camFov, vpX, vpY, vpW, vpH);
-    
-    if (p0.valid && p1.valid && p2.valid) {
-        sprite3D->drawTriangle(p0.x, p0.y, p1.x, p1.y, p2.x, p2.y, color);
-    }
+    CamSpaceVert3D c0 = worldToCamera3D(x0, y0, z0, camPosX, camPosY, camPosZ);
+    CamSpaceVert3D c1 = worldToCamera3D(x1, y1, z1, camPosX, camPosY, camPosZ);
+    CamSpaceVert3D c2 = worldToCamera3D(x2, y2, z2, camPosX, camPosY, camPosZ);
+    clipAndQueueTriangle3D(c0, c1, c2, vpX, vpY, vpW, vpH, color, PRIM3D_WIRE_TRI);
     return 0;
 }
 
 duk_ret_t JSBindings::js_3d_fillTriangle(duk_context *ctx) {
     if (!sprite3D) return 0;
+    if (s_camBasisDirty) {
+        updateCameraBasis(camPosX, camPosY, camPosZ, camTargetX, camTargetY, camTargetZ, camFov, vpW, vpH);
+    }
     float x0 = (float)duk_require_number(ctx, 0);
     float y0 = (float)duk_require_number(ctx, 1);
     float z0 = (float)duk_require_number(ctx, 2);
@@ -4554,46 +5111,117 @@ duk_ret_t JSBindings::js_3d_fillTriangle(duk_context *ctx) {
     float nx = v01y * v02z - v01z * v02y;
     float ny = v01z * v02x - v01x * v02z;
     float nz = v01x * v02y - v01y * v02x;
-    float nlen = sqrtf(nx * nx + ny * ny + nz * nz);
-    if (nlen < 0.0001f) return 0;
-    nx /= nlen; ny /= nlen; nz /= nlen;
     
-    // Backface culling: view vector from triangle to camera
+    // Backface culling before sqrtf!
     float vdx = camPosX - x0;
     float vdy = camPosY - y0;
     float vdz = camPosZ - z0;
     if (nx * vdx + ny * vdy + nz * vdz <= 0.0f) {
         return 0; // Culled!
     }
+
+    float nlen = sqrtf(nx * nx + ny * ny + nz * nz);
+    if (nlen < 0.0001f) return 0;
+    float invLen = 1.0f / nlen;
+    nx *= invLen; ny *= invLen; nz *= invLen;
     
-    ScreenPoint3D p0 = project3DToScreen(x0, y0, z0, camPosX, camPosY, camPosZ, camTargetX, camTargetY, camTargetZ, camFov, vpX, vpY, vpW, vpH);
-    ScreenPoint3D p1 = project3DToScreen(x1, y1, z1, camPosX, camPosY, camPosZ, camTargetX, camTargetY, camTargetZ, camFov, vpX, vpY, vpW, vpH);
-    ScreenPoint3D p2 = project3DToScreen(x2, y2, z2, camPosX, camPosY, camPosZ, camTargetX, camTargetY, camTargetZ, camFov, vpX, vpY, vpW, vpH);
-    
-    if (p0.valid && p1.valid && p2.valid) {
-        uint16_t finalColor = color;
-        if (enableLighting) {
-            finalColor = shadeColor(color, nx, ny, nz, lightDirX, lightDirY, lightDirZ, lightAmbient, lightDiffuse);
-        }
-        sprite3D->fillTriangle(p0.x, p0.y, p1.x, p1.y, p2.x, p2.y, finalColor);
+    CamSpaceVert3D c0 = worldToCamera3D(x0, y0, z0, camPosX, camPosY, camPosZ);
+    CamSpaceVert3D c1 = worldToCamera3D(x1, y1, z1, camPosX, camPosY, camPosZ);
+    CamSpaceVert3D c2 = worldToCamera3D(x2, y2, z2, camPosX, camPosY, camPosZ);
+    if (c0.cz < KRYON3D_NEAR_Z && c1.cz < KRYON3D_NEAR_Z && c2.cz < KRYON3D_NEAR_Z) return 0;
+
+    float avgZ = (c0.cz + c1.cz + c2.cz) * 0.3333333f;
+    uint16_t finalColor = color;
+    if (enableLighting) {
+        finalColor = shadeColor(color, nx, ny, nz, lightDirX, lightDirY, lightDirZ, lightAmbient, lightDiffuse,
+                                avgZ, fogEnabled, fogColor, fogNear, fogFar);
     }
+    clipAndQueueTriangle3D(c0, c1, c2, vpX, vpY, vpW, vpH, finalColor, PRIM3D_FILL_TRI);
     return 0;
 }
 
-duk_ret_t JSBindings::js_3d_drawCube(duk_context *ctx) {
-    if (!sprite3D) return 0;
-    float cx = (float)duk_require_number(ctx, 0);
-    float cy = (float)duk_require_number(ctx, 1);
-    float cz = (float)duk_require_number(ctx, 2);
-    float sx = (float)duk_require_number(ctx, 3) * 0.5f;
-    float sy = (float)duk_require_number(ctx, 4) * 0.5f;
-    float sz = (float)duk_require_number(ctx, 5) * 0.5f;
-    float rx = (float)duk_require_number(ctx, 6);
-    float ry = (float)duk_require_number(ctx, 7);
-    float rz = (float)duk_require_number(ctx, 8);
-    uint16_t color = (uint16_t)duk_require_uint(ctx, 9);
-    bool enableLighting = (duk_get_top(ctx) >= 11 && !duk_is_undefined(ctx, 10)) ? duk_require_boolean(ctx, 10) : true;
-    
+static void queueCubeInternal(float cx, float cy, float cz,
+                              float sx, float sy, float sz,
+                              float rx, float ry, float rz,
+                              uint16_t color, bool enableLighting, uint8_t faceMask,
+                              float camX, float camY, float camZ,
+                              float lDirX, float lDirY, float lDirZ,
+                              float lAmb, float lDiff,
+                              bool fogEn, uint16_t fogCol, float fNear, float fFar,
+                              int vX, int vY, int vW, int vH) {
+    bool axisAligned = (rx == 0.0f && ry == 0.0f && rz == 0.0f);
+
+    if (axisAligned) {
+        // Fast Axis-Aligned Cube Path: zero sinf/cosf, zero cross-products, instant backface & mask culling!
+        // Bitmask: 1=Front(-Z), 2=Back(+Z), 4=Left(-X), 8=Right(+X), 16=Top(+Y), 32=Bottom(-Y)
+        uint8_t visMask = 0;
+        if ((faceMask & 0x01) && (camZ < cz - sz)) visMask |= 0x01; // Front (-Z)
+        if ((faceMask & 0x02) && (camZ > cz + sz)) visMask |= 0x02; // Back  (+Z)
+        if ((faceMask & 0x04) && (camX < cx - sx)) visMask |= 0x04; // Left  (-X)
+        if ((faceMask & 0x08) && (camX > cx + sx)) visMask |= 0x08; // Right (+X)
+        if ((faceMask & 0x10) && (camY > cy + sy)) visMask |= 0x10; // Top   (+Y)
+        if ((faceMask & 0x20) && (camY < cy - sy)) visMask |= 0x20; // Bottom(-Y)
+
+        if (visMask == 0) return;
+
+        CamSpaceVert3D cv[8];
+        bool cvInit[8] = {false, false, false, false, false, false, false, false};
+        const float vx[8] = { cx - sx, cx + sx, cx + sx, cx - sx, cx - sx, cx + sx, cx + sx, cx - sx };
+        const float vy[8] = { cy - sy, cy - sy, cy + sy, cy + sy, cy - sy, cy - sy, cy + sy, cy + sy };
+        const float vz[8] = { cz - sz, cz - sz, cz - sz, cz - sz, cz + sz, cz + sz, cz + sz, cz + sz };
+
+        auto getCV = [&](int idx) -> const CamSpaceVert3D& {
+            if (!cvInit[idx]) {
+                cv[idx] = worldToCamera3D(vx[idx], vy[idx], vz[idx], camX, camY, camZ);
+                cvInit[idx] = true;
+            }
+            return cv[idx];
+        };
+
+        static const int quadVerts[6][4] = {
+            {0, 1, 2, 3}, // 0: Front (-Z)
+            {5, 4, 7, 6}, // 1: Back  (+Z)
+            {4, 0, 3, 7}, // 2: Left  (-X)
+            {1, 5, 6, 2}, // 3: Right (+X)
+            {3, 2, 6, 7}, // 4: Top   (+Y)
+            {4, 5, 1, 0}  // 5: Bottom(-Y)
+        };
+        static const float faceNormals[6][3] = {
+            { 0.0f,  0.0f, -1.0f},
+            { 0.0f,  0.0f,  1.0f},
+            {-1.0f,  0.0f,  0.0f},
+            { 1.0f,  0.0f,  0.0f},
+            { 0.0f,  1.0f,  0.0f},
+            { 0.0f, -1.0f,  0.0f}
+        };
+
+        for (int s = 0; s < 6; s++) {
+            if (!(visMask & (1 << s))) continue;
+            const CamSpaceVert3D& c0 = getCV(quadVerts[s][0]);
+            const CamSpaceVert3D& c1 = getCV(quadVerts[s][1]);
+            const CamSpaceVert3D& c2 = getCV(quadVerts[s][2]);
+            const CamSpaceVert3D& c3 = getCV(quadVerts[s][3]);
+
+            if (c0.cz < KRYON3D_NEAR_Z && c1.cz < KRYON3D_NEAR_Z &&
+                c2.cz < KRYON3D_NEAR_Z && c3.cz < KRYON3D_NEAR_Z) {
+                continue;
+            }
+
+            float avgZ = (c0.cz + c1.cz + c2.cz + c3.cz) * 0.25f;
+            uint16_t fc = color;
+            if (enableLighting) {
+                fc = shadeColor(color, faceNormals[s][0], faceNormals[s][1], faceNormals[s][2],
+                                lDirX, lDirY, lDirZ, lAmb, lDiff,
+                                avgZ, fogEn, fogCol, fNear, fFar);
+            }
+
+            clipAndQueueTriangle3D(c0, c1, c2, vX, vY, vW, vH, fc, PRIM3D_FILL_TRI);
+            clipAndQueueTriangle3D(c0, c2, c3, vX, vY, vW, vH, fc, PRIM3D_FILL_TRI);
+        }
+        return;
+    }
+
+    // General Rotated Cube Path
     float v[8][3] = {
         {-sx, -sy, -sz}, { sx, -sy, -sz}, { sx,  sy, -sz}, {-sx,  sy, -sz},
         {-sx, -sy,  sz}, { sx, -sy,  sz}, { sx,  sy,  sz}, {-sx,  sy,  sz}
@@ -4604,6 +5232,7 @@ duk_ret_t JSBindings::js_3d_drawCube(duk_context *ctx) {
     float srz = sinf(rz), crz = cosf(rz);
     
     float wv[8][3];
+    CamSpaceVert3D cv[8];
     for (int i = 0; i < 8; i++) {
         float x = v[i][0], y = v[i][1], z = v[i][2];
         float y1 = y * crx - z * srx;
@@ -4616,9 +5245,10 @@ duk_ret_t JSBindings::js_3d_drawCube(duk_context *ctx) {
         wv[i][0] = cx + x3;
         wv[i][1] = cy + y3;
         wv[i][2] = cz + z2;
+        cv[i] = worldToCamera3D(wv[i][0], wv[i][1], wv[i][2], camX, camY, camZ);
     }
     
-    int faces[12][3] = {
+    static const int faces[12][3] = {
         {0,1,2}, {0,2,3}, // Front
         {5,4,7}, {5,7,6}, // Back
         {4,0,3}, {4,3,7}, // Left
@@ -4628,6 +5258,7 @@ duk_ret_t JSBindings::js_3d_drawCube(duk_context *ctx) {
     };
     
     for (int f = 0; f < 12; f++) {
+        if (!(faceMask & (1 << (f >> 1)))) continue;
         int i0 = faces[f][0], i1 = faces[f][1], i2 = faces[f][2];
         float x0 = wv[i0][0], y0 = wv[i0][1], z0 = wv[i0][2];
         float x1 = wv[i1][0], y1 = wv[i1][1], z1 = wv[i1][2];
@@ -4638,32 +5269,91 @@ duk_ret_t JSBindings::js_3d_drawCube(duk_context *ctx) {
         float nx = v01y * v02z - v01z * v02y;
         float ny = v01z * v02x - v01x * v02z;
         float nz = v01x * v02y - v01y * v02x;
+
+        float vdx = camX - x0;
+        float vdy = camY - y0;
+        float vdz = camZ - z0;
+        if (nx * vdx + ny * vdy + nz * vdz <= 0.0f) continue;
+
         float nlen = sqrtf(nx * nx + ny * ny + nz * nz);
         if (nlen < 0.0001f) continue;
-        nx /= nlen; ny /= nlen; nz /= nlen;
+        float invLen = 1.0f / nlen;
+        nx *= invLen; ny *= invLen; nz *= invLen;
         
-        float vdx = camPosX - x0;
-        float vdy = camPosY - y0;
-        float vdz = camPosZ - z0;
-        if (nx * vdx + ny * vdy + nz * vdz <= 0.0f) continue;
-        
-        ScreenPoint3D p0 = project3DToScreen(x0, y0, z0, camPosX, camPosY, camPosZ, camTargetX, camTargetY, camTargetZ, camFov, vpX, vpY, vpW, vpH);
-        ScreenPoint3D p1 = project3DToScreen(x1, y1, z1, camPosX, camPosY, camPosZ, camTargetX, camTargetY, camTargetZ, camFov, vpX, vpY, vpW, vpH);
-        ScreenPoint3D p2 = project3DToScreen(x2, y2, z2, camPosX, camPosY, camPosZ, camTargetX, camTargetY, camTargetZ, camFov, vpX, vpY, vpW, vpH);
-        
-        if (p0.valid && p1.valid && p2.valid) {
-            uint16_t fc = color;
-            if (enableLighting) {
-                fc = shadeColor(color, nx, ny, nz, lightDirX, lightDirY, lightDirZ, lightAmbient, lightDiffuse);
-            }
-            sprite3D->fillTriangle(p0.x, p0.y, p1.x, p1.y, p2.x, p2.y, fc);
+        float avgZ = (cv[i0].cz + cv[i1].cz + cv[i2].cz) * 0.3333333f;
+        uint16_t fc = color;
+        if (enableLighting) {
+            fc = shadeColor(color, nx, ny, nz, lDirX, lDirY, lDirZ, lAmb, lDiff,
+                            avgZ, fogEn, fogCol, fNear, fFar);
         }
+        clipAndQueueTriangle3D(cv[i0], cv[i1], cv[i2], vX, vY, vW, vH, fc, PRIM3D_FILL_TRI);
     }
+}
+
+duk_ret_t JSBindings::js_3d_drawCube(duk_context *ctx) {
+    if (!sprite3D) return 0;
+    if (s_camBasisDirty) {
+        updateCameraBasis(camPosX, camPosY, camPosZ, camTargetX, camTargetY, camTargetZ, camFov, vpW, vpH);
+    }
+    float cx = (float)duk_require_number(ctx, 0);
+    float cy = (float)duk_require_number(ctx, 1);
+    float cz = (float)duk_require_number(ctx, 2);
+    float sx = (float)duk_require_number(ctx, 3) * 0.5f;
+    float sy = (float)duk_require_number(ctx, 4) * 0.5f;
+    float sz = (float)duk_require_number(ctx, 5) * 0.5f;
+    float rx = (float)duk_require_number(ctx, 6);
+    float ry = (float)duk_require_number(ctx, 7);
+    float rz = (float)duk_require_number(ctx, 8);
+    uint16_t color = (uint16_t)duk_require_uint(ctx, 9);
+    bool enableLighting = (duk_get_top(ctx) >= 11 && !duk_is_undefined(ctx, 10)) ? duk_require_boolean(ctx, 10) : true;
+    uint8_t faceMask = (duk_get_top(ctx) >= 12 && !duk_is_undefined(ctx, 11)) ? (uint8_t)duk_require_uint(ctx, 11) : 0x3F;
+
+    queueCubeInternal(cx, cy, cz, sx, sy, sz, rx, ry, rz, color, enableLighting, faceMask,
+                      camPosX, camPosY, camPosZ,
+                      lightDirX, lightDirY, lightDirZ, lightAmbient, lightDiffuse,
+                      fogEnabled, fogColor, fogNear, fogFar,
+                      vpX, vpY, vpW, vpH);
     return 0;
+}
+
+static void queueBillboardInternal(float x, float y, float z, float w, float h, uint16_t color,
+                                   float camX, float camY, float camZ,
+                                   bool fogEn, uint16_t fogCol, float fNear, float fFar,
+                                   int vX, int vY, int vW, int vH) {
+    CamSpaceVert3D cv = worldToCamera3D(x, y, z, camX, camY, camZ);
+    if (cv.cz <= KRYON3D_NEAR_Z) return;
+
+    int sx, sy;
+    projectCamVertToScreen(cv, vX, vY, sx, sy);
+
+    float invZ = s_projScale / cv.cz;
+    int sw = (int)(w * invZ);
+    int sh = (int)(h * invZ);
+    if (sw <= 0 || sh <= 0) return;
+
+    int rx = sx - (sw >> 1);
+    int ry = sy - (sh >> 1);
+    if (rx + sw < vX || rx >= vX + vW || ry + sh < vY || ry >= vY + vH) return;
+
+    uint16_t fc = color;
+    if (fogEn && cv.cz > fNear && fFar > fNear) {
+        fc = shadeColor(color, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
+                        cv.cz, true, fogCol, fNear, fFar);
+    }
+
+    s_renderQueue3D.push_back({
+        (int16_t)rx, (int16_t)ry,
+        (int16_t)sw, (int16_t)sh,
+        0, 0,
+        fc, cv.cz, PRIM3D_RECT
+    });
 }
 
 duk_ret_t JSBindings::js_3d_drawBillboard(duk_context *ctx) {
     if (!sprite3D) return 0;
+    if (s_camBasisDirty) {
+        updateCameraBasis(camPosX, camPosY, camPosZ, camTargetX, camTargetY, camTargetZ, camFov, vpW, vpH);
+    }
     float x = (float)duk_require_number(ctx, 0);
     float y = (float)duk_require_number(ctx, 1);
     float z = (float)duk_require_number(ctx, 2);
@@ -4671,23 +5361,19 @@ duk_ret_t JSBindings::js_3d_drawBillboard(duk_context *ctx) {
     float h = (float)duk_require_number(ctx, 4);
     uint16_t color = (uint16_t)duk_require_uint(ctx, 5);
     
-    ScreenPoint3D p = project3DToScreen(x, y, z, camPosX, camPosY, camPosZ, camTargetX, camTargetY, camTargetZ, camFov, vpX, vpY, vpW, vpH);
-    if (!p.valid || p.z <= 0.05f) return 0;
-    
-    float halfFovRad = camFov * 0.5f * (float)(M_PI / 180.0);
-    float scale = (vpW * 0.5f) / tanf(halfFovRad);
-    
-    int sw = (int)((w / p.z) * scale);
-    int sh = (int)((h / p.z) * scale);
-    if (sw > 0 && sh > 0) {
-        sprite3D->fillRect(p.x - sw / 2, p.y - sh / 2, sw, sh, color);
-    }
+    queueBillboardInternal(x, y, z, w, h, color,
+                           camPosX, camPosY, camPosZ,
+                           fogEnabled, fogColor, fogNear, fogFar,
+                           vpX, vpY, vpW, vpH);
     return 0;
 }
 
 duk_ret_t JSBindings::js_3d_drawMesh(duk_context *ctx) {
     if (!sprite3D || !duk_is_array(ctx, 0) || !duk_is_array(ctx, 1)) {
         return 0;
+    }
+    if (s_camBasisDirty) {
+        updateCameraBasis(camPosX, camPosY, camPosZ, camTargetX, camTargetY, camTargetZ, camFov, vpW, vpH);
     }
     
     duk_uarridx_t vLen = (duk_uarridx_t)duk_get_length(ctx, 0);
@@ -4710,10 +5396,11 @@ duk_ret_t JSBindings::js_3d_drawMesh(duk_context *ctx) {
     uint16_t baseColor = (duk_get_top(ctx) >= 4 && !duk_is_undefined(ctx, 3)) ? (uint16_t)duk_require_uint(ctx, 3) : 0xFFFF;
     bool enableLighting = (duk_get_top(ctx) >= 5 && !duk_is_undefined(ctx, 4)) ? duk_require_boolean(ctx, 4) : true;
     
-    // Read & transform vertices
+    // Read & transform vertices once into both World and Camera space
     int numVertices = vLen / 3;
     if (numVertices > 512) numVertices = 512; // safety cap for embedded stack
     float tVerts[512][3];
+    CamSpaceVert3D cVerts[512];
     
     for (int i = 0; i < numVertices; i++) {
         duk_get_prop_index(ctx, 0, i * 3);
@@ -4726,9 +5413,13 @@ duk_ret_t JSBindings::js_3d_drawMesh(duk_context *ctx) {
         float vz = (float)duk_get_number_default(ctx, -1, 0.0);
         duk_pop(ctx);
         
-        tVerts[i][0] = vx * mat[0] + vy * mat[4] + vz * mat[8] + mat[12];
-        tVerts[i][1] = vx * mat[1] + vy * mat[5] + vz * mat[9] + mat[13];
-        tVerts[i][2] = vx * mat[2] + vy * mat[6] + vz * mat[10] + mat[14];
+        float wx = vx * mat[0] + vy * mat[4] + vz * mat[8] + mat[12];
+        float wy = vx * mat[1] + vy * mat[5] + vz * mat[9] + mat[13];
+        float wz = vx * mat[2] + vy * mat[6] + vz * mat[10] + mat[14];
+        tVerts[i][0] = wx;
+        tVerts[i][1] = wy;
+        tVerts[i][2] = wz;
+        cVerts[i] = worldToCamera3D(wx, wy, wz, camPosX, camPosY, camPosZ);
     }
     
     for (duk_uarridx_t f = 0; f < fLen; f++) {
@@ -4761,27 +5452,279 @@ duk_ret_t JSBindings::js_3d_drawMesh(duk_context *ctx) {
         float nx = v01y * v02z - v01z * v02y;
         float ny = v01z * v02x - v01x * v02z;
         float nz = v01x * v02y - v01y * v02x;
-        float nlen = sqrtf(nx * nx + ny * ny + nz * nz);
-        if (nlen < 0.0001f) continue;
-        nx /= nlen; ny /= nlen; nz /= nlen;
-        
+
         float vdx = camPosX - x0;
         float vdy = camPosY - y0;
         float vdz = camPosZ - z0;
         if (nx * vdx + ny * vdy + nz * vdz <= 0.0f) continue;
+
+        float nlen = sqrtf(nx * nx + ny * ny + nz * nz);
+        if (nlen < 0.0001f) continue;
+        float invLen = 1.0f / nlen;
+        nx *= invLen; ny *= invLen; nz *= invLen;
         
-        ScreenPoint3D p0 = project3DToScreen(x0, y0, z0, camPosX, camPosY, camPosZ, camTargetX, camTargetY, camTargetZ, camFov, vpX, vpY, vpW, vpH);
-        ScreenPoint3D p1 = project3DToScreen(x1, y1, z1, camPosX, camPosY, camPosZ, camTargetX, camTargetY, camTargetZ, camFov, vpX, vpY, vpW, vpH);
-        ScreenPoint3D p2 = project3DToScreen(x2, y2, z2, camPosX, camPosY, camPosZ, camTargetX, camTargetY, camTargetZ, camFov, vpX, vpY, vpW, vpH);
-        
-        if (p0.valid && p1.valid && p2.valid) {
-            uint16_t fc = faceColor;
-            if (enableLighting) {
-                fc = shadeColor(faceColor, nx, ny, nz, lightDirX, lightDirY, lightDirZ, lightAmbient, lightDiffuse);
+        float avgZ = (cVerts[i0].cz + cVerts[i1].cz + cVerts[i2].cz) * 0.3333333f;
+        uint16_t fc = faceColor;
+        if (enableLighting) {
+            fc = shadeColor(faceColor, nx, ny, nz, lightDirX, lightDirY, lightDirZ, lightAmbient, lightDiffuse,
+                            avgZ, fogEnabled, fogColor, fogNear, fogFar);
+        }
+        clipAndQueueTriangle3D(cVerts[i0], cVerts[i1], cVerts[i2], vpX, vpY, vpW, vpH, fc, PRIM3D_FILL_TRI);
+    }
+    return 0;
+}
+
+// High-Performance Single-Call Scene Batcher:
+// Kryon3D.drawScene(wallsFlatOrNestedArray, doorsArray, billboardsArray, [maxDistSq=144])
+// Supports direct typed arrays (Float32Array / Uint32Array / Int32Array) or raw JavaScript arrays.
+duk_ret_t JSBindings::js_3d_drawScene(duk_context *ctx) {
+    if (!sprite3D) return 0;
+    if (s_camBasisDirty) {
+        updateCameraBasis(camPosX, camPosY, camPosZ, camTargetX, camTargetY, camTargetZ, camFov, vpW, vpH);
+    }
+
+    float maxDistSq = (duk_get_top(ctx) >= 4 && duk_is_number(ctx, 3)) ? (float)duk_get_number(ctx, 3) : 144.0f;
+
+    // 1. Static Level Wall Cubes:
+    // Check if walls argument is a TypedArray (Float32Array) for zero-copy C++ reading
+    if (duk_get_top(ctx) >= 1 && !duk_is_null_or_undefined(ctx, 0)) {
+        duk_size_t bufSize = 0;
+        void *rawBuf = duk_get_buffer_data(ctx, 0, &bufSize);
+        if (rawBuf && bufSize >= (5 * sizeof(float))) {
+            const float *fData = (const float*)rawBuf;
+            size_t count = bufSize / (5 * sizeof(float));
+            for (size_t i = 0; i < count; i++) {
+                size_t base = i * 5;
+                float wx = fData[base];
+                float wz = fData[base + 2];
+                float dx = wx - camPosX;
+                float dz = wz - camPosZ;
+                if (dx * dx + dz * dz > maxDistSq) continue;
+                if ((dx * s_camFwdX + dz * s_camFwdZ) < -0.85f) continue;
+
+                float wy = fData[base + 1];
+                uint16_t col = (uint16_t)(uint32_t)fData[base + 3];
+                uint8_t fMask = (uint8_t)(uint32_t)fData[base + 4];
+
+                queueCubeInternal(wx, wy, wz, 0.5f, 0.5f, 0.5f, 0.0f, 0.0f, 0.0f, col, true, fMask,
+                                  camPosX, camPosY, camPosZ,
+                                  lightDirX, lightDirY, lightDirZ, lightAmbient, lightDiffuse,
+                                  fogEnabled, fogColor, fogNear, fogFar,
+                                  vpX, vpY, vpW, vpH);
             }
-            sprite3D->fillTriangle(p0.x, p0.y, p1.x, p1.y, p2.x, p2.y, fc);
+        } else if (duk_is_array(ctx, 0) || duk_is_object(ctx, 0)) {
+            duk_uarridx_t len = (duk_uarridx_t)duk_get_length(ctx, 0);
+            if (len > 0) {
+                duk_get_prop_index(ctx, 0, 0);
+                bool isNested = duk_is_array(ctx, -1);
+                duk_pop(ctx);
+
+                if (isNested) {
+                    for (duk_uarridx_t i = 0; i < len; i++) {
+                        duk_get_prop_index(ctx, 0, i);
+                        if (!duk_is_array(ctx, -1)) { duk_pop(ctx); continue; }
+                        duk_get_prop_index(ctx, -1, 0); float wx = (float)duk_get_number_default(ctx, -1, 0.0); duk_pop(ctx);
+                        duk_get_prop_index(ctx, -1, 1); float wy = (float)duk_get_number_default(ctx, -1, 0.5); duk_pop(ctx);
+                        duk_get_prop_index(ctx, -1, 2); float wz = (float)duk_get_number_default(ctx, -1, 0.0); duk_pop(ctx);
+                        duk_get_prop_index(ctx, -1, 3); uint16_t col = (uint16_t)duk_get_uint_default(ctx, -1, 0xFFFF); duk_pop(ctx);
+                        duk_get_prop_index(ctx, -1, 4); uint8_t fMask = (uint8_t)duk_get_uint_default(ctx, -1, 0x0F); duk_pop(ctx);
+                        duk_pop(ctx);
+
+                        float dx = wx - camPosX;
+                        float dz = wz - camPosZ;
+                        if (dx * dx + dz * dz > maxDistSq) continue;
+                        if ((dx * s_camFwdX + dz * s_camFwdZ) < -0.85f) continue;
+
+                        queueCubeInternal(wx, wy, wz, 0.5f, 0.5f, 0.5f, 0.0f, 0.0f, 0.0f, col, true, fMask,
+                                          camPosX, camPosY, camPosZ,
+                                          lightDirX, lightDirY, lightDirZ, lightAmbient, lightDiffuse,
+                                          fogEnabled, fogColor, fogNear, fogFar,
+                                          vpX, vpY, vpW, vpH);
+                    }
+                } else {
+                    for (duk_uarridx_t i = 0; i + 4 < len; i += 5) {
+                        duk_get_prop_index(ctx, 0, i);     float wx = (float)duk_get_number_default(ctx, -1, 0.0); duk_pop(ctx);
+                        duk_get_prop_index(ctx, 0, i + 2); float wz = (float)duk_get_number_default(ctx, -1, 0.0); duk_pop(ctx);
+
+                        float dx = wx - camPosX;
+                        float dz = wz - camPosZ;
+                        if (dx * dx + dz * dz > maxDistSq) continue;
+                        if ((dx * s_camFwdX + dz * s_camFwdZ) < -0.85f) continue;
+
+                        duk_get_prop_index(ctx, 0, i + 1); float wy = (float)duk_get_number_default(ctx, -1, 0.5); duk_pop(ctx);
+                        duk_get_prop_index(ctx, 0, i + 3); uint16_t col = (uint16_t)duk_get_uint_default(ctx, -1, 0xFFFF); duk_pop(ctx);
+                        duk_get_prop_index(ctx, 0, i + 4); uint8_t fMask = (uint8_t)duk_get_uint_default(ctx, -1, 0x0F); duk_pop(ctx);
+
+                        queueCubeInternal(wx, wy, wz, 0.5f, 0.5f, 0.5f, 0.0f, 0.0f, 0.0f, col, true, fMask,
+                                          camPosX, camPosY, camPosZ,
+                                          lightDirX, lightDirY, lightDirZ, lightAmbient, lightDiffuse,
+                                          fogEnabled, fogColor, fogNear, fogFar,
+                                          vpX, vpY, vpW, vpH);
+                    }
+                }
+            }
         }
     }
+
+    // 2. Dynamic Doors:
+    if (duk_get_top(ctx) >= 2 && !duk_is_null_or_undefined(ctx, 1)) {
+        duk_size_t dBufSize = 0;
+        void *rawDBuf = duk_get_buffer_data(ctx, 1, &dBufSize);
+        if (rawDBuf && dBufSize >= (4 * sizeof(float))) {
+            const float *dData = (const float*)rawDBuf;
+            size_t count = dBufSize / (4 * sizeof(float));
+            for (size_t i = 0; i < count; i++) {
+                size_t base = i * 4;
+                float wx = dData[base];
+                float wz = dData[base + 2];
+                float dx = wx - camPosX;
+                float dz = wz - camPosZ;
+                if (dx * dx + dz * dz > maxDistSq) continue;
+                if ((dx * s_camFwdX + dz * s_camFwdZ) < -0.85f) continue;
+
+                float wy = dData[base + 1];
+                uint16_t col = (uint16_t)(uint32_t)dData[base + 3];
+
+                queueCubeInternal(wx, wy, wz, 0.5f, 0.5f, 0.5f, 0.0f, 0.0f, 0.0f, col, true, 0x2F,
+                                  camPosX, camPosY, camPosZ,
+                                  lightDirX, lightDirY, lightDirZ, lightAmbient, lightDiffuse,
+                                  fogEnabled, fogColor, fogNear, fogFar,
+                                  vpX, vpY, vpW, vpH);
+            }
+        } else if (duk_is_array(ctx, 1) || duk_is_object(ctx, 1)) {
+            duk_uarridx_t dLen = (duk_uarridx_t)duk_get_length(ctx, 1);
+            if (dLen > 0) {
+                duk_get_prop_index(ctx, 1, 0);
+                bool isNested = duk_is_array(ctx, -1);
+                duk_pop(ctx);
+
+                if (isNested) {
+                    for (duk_uarridx_t i = 0; i < dLen; i++) {
+                        duk_get_prop_index(ctx, 1, i);
+                        if (!duk_is_array(ctx, -1)) { duk_pop(ctx); continue; }
+                        duk_get_prop_index(ctx, -1, 0); float wx = (float)duk_get_number_default(ctx, -1, 0.0); duk_pop(ctx);
+                        duk_get_prop_index(ctx, -1, 1); float wy = (float)duk_get_number_default(ctx, -1, 0.5); duk_pop(ctx);
+                        duk_get_prop_index(ctx, -1, 2); float wz = (float)duk_get_number_default(ctx, -1, 0.0); duk_pop(ctx);
+                        duk_get_prop_index(ctx, -1, 3); uint16_t col = (uint16_t)duk_get_uint_default(ctx, -1, 0xFFFF); duk_pop(ctx);
+                        duk_get_prop_index(ctx, -1, 4); uint8_t fMask = (uint8_t)duk_get_uint_default(ctx, -1, 0x2F); duk_pop(ctx);
+                        duk_pop(ctx);
+
+                        float dx = wx - camPosX;
+                        float dz = wz - camPosZ;
+                        if (dx * dx + dz * dz > maxDistSq) continue;
+                        if ((dx * s_camFwdX + dz * s_camFwdZ) < -0.85f) continue;
+
+                        queueCubeInternal(wx, wy, wz, 0.5f, 0.5f, 0.5f, 0.0f, 0.0f, 0.0f, col, true, fMask,
+                                          camPosX, camPosY, camPosZ,
+                                          lightDirX, lightDirY, lightDirZ, lightAmbient, lightDiffuse,
+                                          fogEnabled, fogColor, fogNear, fogFar,
+                                          vpX, vpY, vpW, vpH);
+                    }
+                } else {
+                    for (duk_uarridx_t i = 0; i + 3 < dLen; i += 4) {
+                        duk_get_prop_index(ctx, 1, i);     float wx = (float)duk_get_number_default(ctx, -1, 0.0); duk_pop(ctx);
+                        duk_get_prop_index(ctx, 1, i + 2); float wz = (float)duk_get_number_default(ctx, -1, 0.0); duk_pop(ctx);
+
+                        float dx = wx - camPosX;
+                        float dz = wz - camPosZ;
+                        if (dx * dx + dz * dz > maxDistSq) continue;
+                        if ((dx * s_camFwdX + dz * s_camFwdZ) < -0.85f) continue;
+
+                        duk_get_prop_index(ctx, 1, i + 1); float wy = (float)duk_get_number_default(ctx, -1, 0.5); duk_pop(ctx);
+                        duk_get_prop_index(ctx, 1, i + 3); uint16_t col = (uint16_t)duk_get_uint_default(ctx, -1, 0xFFFF); duk_pop(ctx);
+
+                        queueCubeInternal(wx, wy, wz, 0.5f, 0.5f, 0.5f, 0.0f, 0.0f, 0.0f, col, true, 0x2F,
+                                          camPosX, camPosY, camPosZ,
+                                          lightDirX, lightDirY, lightDirZ, lightAmbient, lightDiffuse,
+                                          fogEnabled, fogColor, fogNear, fogFar,
+                                          vpX, vpY, vpW, vpH);
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Billboards:
+    if (duk_get_top(ctx) >= 3 && !duk_is_null_or_undefined(ctx, 2)) {
+        duk_size_t bBufSize = 0;
+        void *rawBBuf = duk_get_buffer_data(ctx, 2, &bBufSize);
+        if (rawBBuf && bBufSize >= (6 * sizeof(float))) {
+            const float *bData = (const float*)rawBBuf;
+            size_t count = bBufSize / (6 * sizeof(float));
+            for (size_t i = 0; i < count; i++) {
+                size_t base = i * 6;
+                float bx = bData[base];
+                float bz = bData[base + 2];
+                float dx = bx - camPosX;
+                float dz = bz - camPosZ;
+                if (dx * dx + dz * dz > maxDistSq) continue;
+                if ((dx * s_camFwdX + dz * s_camFwdZ) < -0.5f) continue;
+
+                float by = bData[base + 1];
+                float bw = bData[base + 3];
+                float bh = bData[base + 4];
+                uint16_t col = (uint16_t)(uint32_t)bData[base + 5];
+
+                queueBillboardInternal(bx, by, bz, bw, bh, col,
+                                       camPosX, camPosY, camPosZ,
+                                       fogEnabled, fogColor, fogNear, fogFar,
+                                       vpX, vpY, vpW, vpH);
+            }
+        } else if (duk_is_array(ctx, 2) || duk_is_object(ctx, 2)) {
+            duk_uarridx_t bLen = (duk_uarridx_t)duk_get_length(ctx, 2);
+            if (bLen > 0) {
+                duk_get_prop_index(ctx, 2, 0);
+                bool isNested = duk_is_array(ctx, -1);
+                duk_pop(ctx);
+
+                if (isNested) {
+                    for (duk_uarridx_t i = 0; i < bLen; i++) {
+                        duk_get_prop_index(ctx, 2, i);
+                        if (!duk_is_array(ctx, -1)) { duk_pop(ctx); continue; }
+                        duk_get_prop_index(ctx, -1, 0); float bx = (float)duk_get_number_default(ctx, -1, 0.0); duk_pop(ctx);
+                        duk_get_prop_index(ctx, -1, 1); float by = (float)duk_get_number_default(ctx, -1, 0.5); duk_pop(ctx);
+                        duk_get_prop_index(ctx, -1, 2); float bz = (float)duk_get_number_default(ctx, -1, 0.0); duk_pop(ctx);
+                        duk_get_prop_index(ctx, -1, 3); float bw = (float)duk_get_number_default(ctx, -1, 0.5); duk_pop(ctx);
+                        duk_get_prop_index(ctx, -1, 4); float bh = (float)duk_get_number_default(ctx, -1, 0.5); duk_pop(ctx);
+                        duk_get_prop_index(ctx, -1, 5); uint16_t col = (uint16_t)duk_get_uint_default(ctx, -1, 0xFFFF); duk_pop(ctx);
+                        duk_pop(ctx);
+
+                        float dx = bx - camPosX;
+                        float dz = bz - camPosZ;
+                        if (dx * dx + dz * dz > maxDistSq) continue;
+                        if ((dx * s_camFwdX + dz * s_camFwdZ) < -0.5f) continue;
+
+                        queueBillboardInternal(bx, by, bz, bw, bh, col,
+                                               camPosX, camPosY, camPosZ,
+                                               fogEnabled, fogColor, fogNear, fogFar,
+                                               vpX, vpY, vpW, vpH);
+                    }
+                } else {
+                    for (duk_uarridx_t i = 0; i + 5 < bLen; i += 6) {
+                        duk_get_prop_index(ctx, 2, i);     float bx = (float)duk_get_number_default(ctx, -1, 0.0); duk_pop(ctx);
+                        duk_get_prop_index(ctx, 2, i + 2); float bz = (float)duk_get_number_default(ctx, -1, 0.0); duk_pop(ctx);
+
+                        float dx = bx - camPosX;
+                        float dz = bz - camPosZ;
+                        if (dx * dx + dz * dz > maxDistSq) continue;
+                        if ((dx * s_camFwdX + dz * s_camFwdZ) < -0.5f) continue;
+
+                        duk_get_prop_index(ctx, 2, i + 1); float by = (float)duk_get_number_default(ctx, -1, 0.5); duk_pop(ctx);
+                        duk_get_prop_index(ctx, 2, i + 3); float bw = (float)duk_get_number_default(ctx, -1, 0.5); duk_pop(ctx);
+                        duk_get_prop_index(ctx, 2, i + 4); float bh = (float)duk_get_number_default(ctx, -1, 0.5); duk_pop(ctx);
+                        duk_get_prop_index(ctx, 2, i + 5); uint16_t col = (uint16_t)duk_get_uint_default(ctx, -1, 0xFFFF); duk_pop(ctx);
+
+                        queueBillboardInternal(bx, by, bz, bw, bh, col,
+                                               camPosX, camPosY, camPosZ,
+                                               fogEnabled, fogColor, fogNear, fogFar,
+                                               vpX, vpY, vpW, vpH);
+                    }
+                }
+            }
+        }
+    }
+
+    flush3DQueue();
     return 0;
 }
 
@@ -4808,6 +5751,7 @@ duk_ret_t JSBindings::js_3d_directDraw(duk_context *ctx) {
 // =====================================================
 
 void JSBindings::init(duk_context *ctx, TFT_eSPI *tft) {
+    waitDisplayIdle();
     tftInstance = tft;
     s_jsNativeRes = true;
 
@@ -4897,6 +5841,8 @@ void JSBindings::init(duk_context *ctx, TFT_eSPI *tft) {
 
     duk_push_c_function(ctx, js_fillScreen, 1);
     duk_put_prop_string(ctx, -2, "fillScreen");
+    duk_push_c_function(ctx, js_fillScreen, 1);
+    duk_put_prop_string(ctx, -2, "clear");
     duk_push_c_function(ctx, js_fillRect, 5);
     duk_put_prop_string(ctx, -2, "fillRect");
     duk_push_c_function(ctx, js_drawRect, 5);
@@ -4984,6 +5930,8 @@ void JSBindings::init(duk_context *ctx, TFT_eSPI *tft) {
     duk_put_prop_string(ctx, -2, "getInfo");
     duk_push_c_function(ctx, js_restart, 0);
     duk_put_prop_string(ctx, -2, "restart");
+    duk_push_c_function(ctx, js_exit, DUK_VARARGS);
+    duk_put_prop_string(ctx, -2, "exit");
     
     duk_push_c_function(ctx, js_getTime, 0);
     duk_put_prop_string(ctx, -2, "getTime");
@@ -5066,9 +6014,10 @@ void JSBindings::init(duk_context *ctx, TFT_eSPI *tft) {
     // System.graphics3d sub-object
     duk_push_object(ctx);
     duk_push_c_function(ctx, js_3d_begin, 3); duk_put_prop_string(ctx, -2, "begin");
-    duk_push_c_function(ctx, js_3d_clear, 1); duk_put_prop_string(ctx, -2, "clear");
-    duk_push_c_function(ctx, js_3d_render, 2); duk_put_prop_string(ctx, -2, "render");
-    duk_push_c_function(ctx, js_3d_render, 2); duk_put_prop_string(ctx, -2, "flush");
+    duk_push_c_function(ctx, js_3d_clear, 2); duk_put_prop_string(ctx, -2, "clear");
+    duk_push_c_function(ctx, js_3d_render, 3); duk_put_prop_string(ctx, -2, "render");
+    duk_push_c_function(ctx, js_3d_render, 3); duk_put_prop_string(ctx, -2, "flush");
+    duk_push_c_function(ctx, js_3d_flush3D, 0); duk_put_prop_string(ctx, -2, "flush3D");
     duk_push_c_function(ctx, js_3d_end, 0); duk_put_prop_string(ctx, -2, "end");
     duk_push_c_function(ctx, js_3d_setViewport, 4); duk_put_prop_string(ctx, -2, "setViewport");
     duk_push_c_function(ctx, js_3d_setCamera, 7); duk_put_prop_string(ctx, -2, "setCamera");
@@ -5077,12 +6026,29 @@ void JSBindings::init(duk_context *ctx, TFT_eSPI *tft) {
     duk_push_c_function(ctx, js_3d_drawLine, 7); duk_put_prop_string(ctx, -2, "drawLine");
     duk_push_c_function(ctx, js_3d_drawTriangle, 10); duk_put_prop_string(ctx, -2, "drawTriangle");
     duk_push_c_function(ctx, js_3d_fillTriangle, 11); duk_put_prop_string(ctx, -2, "fillTriangle");
-    duk_push_c_function(ctx, js_3d_drawCube, 11); duk_put_prop_string(ctx, -2, "drawCube");
+    duk_push_c_function(ctx, js_3d_drawCube, 12); duk_put_prop_string(ctx, -2, "drawCube");
     duk_push_c_function(ctx, js_3d_drawBillboard, 6); duk_put_prop_string(ctx, -2, "drawBillboard");
     duk_push_c_function(ctx, js_3d_drawMesh, 5); duk_put_prop_string(ctx, -2, "drawMesh");
+    duk_push_c_function(ctx, js_3d_drawScene, 4); duk_put_prop_string(ctx, -2, "drawScene");
     duk_push_c_function(ctx, js_3d_getWidth, 0); duk_put_prop_string(ctx, -2, "getWidth");
     duk_push_c_function(ctx, js_3d_getHeight, 0); duk_put_prop_string(ctx, -2, "getHeight");
     duk_push_c_function(ctx, js_3d_directDraw, 1); duk_put_prop_string(ctx, -2, "directDraw");
+    duk_push_c_function(ctx, js_3d_enableZBuffer, 1); duk_put_prop_string(ctx, -2, "enableZBuffer");
+    duk_push_c_function(ctx, js_3d_setClipPlanes, 2); duk_put_prop_string(ctx, -2, "setClipPlanes");
+    duk_push_c_function(ctx, js_3d_loadTexture, 1); duk_put_prop_string(ctx, -2, "loadTexture");
+    duk_push_c_function(ctx, js_3d_createTexture, 3); duk_put_prop_string(ctx, -2, "createTexture");
+    duk_push_c_function(ctx, js_3d_freeTexture, 1); duk_put_prop_string(ctx, -2, "freeTexture");
+    duk_push_c_function(ctx, js_3d_bindTexture, 2); duk_put_prop_string(ctx, -2, "bindTexture");
+    duk_push_c_function(ctx, js_3d_fillTexturedTriangle, 15); duk_put_prop_string(ctx, -2, "fillTexturedTriangle");
+    duk_push_c_function(ctx, js_3d_drawTexturedCube, 11); duk_put_prop_string(ctx, -2, "drawTexturedCube");
+    duk_push_c_function(ctx, js_3d_setShadingMode, 1); duk_put_prop_string(ctx, -2, "setShadingMode");
+    duk_push_c_function(ctx, js_3d_setPointLight, 7); duk_put_prop_string(ctx, -2, "setPointLight");
+    duk_push_c_function(ctx, js_3d_createMesh, 4); duk_put_prop_string(ctx, -2, "createMesh");
+    duk_push_c_function(ctx, js_3d_drawModel, 12); duk_put_prop_string(ctx, -2, "drawModel");
+    duk_push_c_function(ctx, js_3d_freeMesh, 1); duk_put_prop_string(ctx, -2, "freeMesh");
+    duk_push_c_function(ctx, js_3d_drawSkybox, 1); duk_put_prop_string(ctx, -2, "drawSkybox");
+    duk_push_c_function(ctx, js_3d_drawSkyGradient, 3); duk_put_prop_string(ctx, -2, "drawSkyGradient");
+    duk_push_c_function(ctx, js_3d_raycastAABB, 12); duk_put_prop_string(ctx, -2, "raycastAABB");
     duk_put_prop_string(ctx, -2, "graphics3d");
 
     // System.crypto sub-object
@@ -5237,9 +6203,10 @@ void JSBindings::init(duk_context *ctx, TFT_eSPI *tft) {
     // --- Kryon3D Hardware-Accelerated 3D Engine Object on Global Scope ---
     duk_push_object(ctx); // Kryon3D
     duk_push_c_function(ctx, js_3d_begin, 3); duk_put_prop_string(ctx, -2, "begin");
-    duk_push_c_function(ctx, js_3d_clear, 1); duk_put_prop_string(ctx, -2, "clear");
-    duk_push_c_function(ctx, js_3d_render, 2); duk_put_prop_string(ctx, -2, "render");
-    duk_push_c_function(ctx, js_3d_render, 2); duk_put_prop_string(ctx, -2, "flush");
+    duk_push_c_function(ctx, js_3d_clear, 2); duk_put_prop_string(ctx, -2, "clear");
+    duk_push_c_function(ctx, js_3d_render, 3); duk_put_prop_string(ctx, -2, "render");
+    duk_push_c_function(ctx, js_3d_render, 3); duk_put_prop_string(ctx, -2, "flush");
+    duk_push_c_function(ctx, js_3d_flush3D, 0); duk_put_prop_string(ctx, -2, "flush3D");
     duk_push_c_function(ctx, js_3d_end, 0); duk_put_prop_string(ctx, -2, "end");
     duk_push_c_function(ctx, js_3d_setViewport, 4); duk_put_prop_string(ctx, -2, "setViewport");
     duk_push_c_function(ctx, js_3d_setCamera, 7); duk_put_prop_string(ctx, -2, "setCamera");
@@ -5248,12 +6215,29 @@ void JSBindings::init(duk_context *ctx, TFT_eSPI *tft) {
     duk_push_c_function(ctx, js_3d_drawLine, 7); duk_put_prop_string(ctx, -2, "drawLine");
     duk_push_c_function(ctx, js_3d_drawTriangle, 10); duk_put_prop_string(ctx, -2, "drawTriangle");
     duk_push_c_function(ctx, js_3d_fillTriangle, 11); duk_put_prop_string(ctx, -2, "fillTriangle");
-    duk_push_c_function(ctx, js_3d_drawCube, 11); duk_put_prop_string(ctx, -2, "drawCube");
+    duk_push_c_function(ctx, js_3d_drawCube, 12); duk_put_prop_string(ctx, -2, "drawCube");
     duk_push_c_function(ctx, js_3d_drawBillboard, 6); duk_put_prop_string(ctx, -2, "drawBillboard");
     duk_push_c_function(ctx, js_3d_drawMesh, 5); duk_put_prop_string(ctx, -2, "drawMesh");
+    duk_push_c_function(ctx, js_3d_drawScene, 4); duk_put_prop_string(ctx, -2, "drawScene");
     duk_push_c_function(ctx, js_3d_getWidth, 0); duk_put_prop_string(ctx, -2, "getWidth");
     duk_push_c_function(ctx, js_3d_getHeight, 0); duk_put_prop_string(ctx, -2, "getHeight");
     duk_push_c_function(ctx, js_3d_directDraw, 1); duk_put_prop_string(ctx, -2, "directDraw");
+    duk_push_c_function(ctx, js_3d_enableZBuffer, 1); duk_put_prop_string(ctx, -2, "enableZBuffer");
+    duk_push_c_function(ctx, js_3d_setClipPlanes, 2); duk_put_prop_string(ctx, -2, "setClipPlanes");
+    duk_push_c_function(ctx, js_3d_loadTexture, 1); duk_put_prop_string(ctx, -2, "loadTexture");
+    duk_push_c_function(ctx, js_3d_createTexture, 3); duk_put_prop_string(ctx, -2, "createTexture");
+    duk_push_c_function(ctx, js_3d_freeTexture, 1); duk_put_prop_string(ctx, -2, "freeTexture");
+    duk_push_c_function(ctx, js_3d_bindTexture, 2); duk_put_prop_string(ctx, -2, "bindTexture");
+    duk_push_c_function(ctx, js_3d_fillTexturedTriangle, 15); duk_put_prop_string(ctx, -2, "fillTexturedTriangle");
+    duk_push_c_function(ctx, js_3d_drawTexturedCube, 11); duk_put_prop_string(ctx, -2, "drawTexturedCube");
+    duk_push_c_function(ctx, js_3d_setShadingMode, 1); duk_put_prop_string(ctx, -2, "setShadingMode");
+    duk_push_c_function(ctx, js_3d_setPointLight, 7); duk_put_prop_string(ctx, -2, "setPointLight");
+    duk_push_c_function(ctx, js_3d_createMesh, 4); duk_put_prop_string(ctx, -2, "createMesh");
+    duk_push_c_function(ctx, js_3d_drawModel, 12); duk_put_prop_string(ctx, -2, "drawModel");
+    duk_push_c_function(ctx, js_3d_freeMesh, 1); duk_put_prop_string(ctx, -2, "freeMesh");
+    duk_push_c_function(ctx, js_3d_drawSkybox, 1); duk_put_prop_string(ctx, -2, "drawSkybox");
+    duk_push_c_function(ctx, js_3d_drawSkyGradient, 3); duk_put_prop_string(ctx, -2, "drawSkyGradient");
+    duk_push_c_function(ctx, js_3d_raycastAABB, 12); duk_put_prop_string(ctx, -2, "raycastAABB");
     duk_put_prop_string(ctx, -2, "Kryon3D");
 
     // --- FS Object ---
@@ -5572,6 +6556,7 @@ void JSBindings::init(duk_context *ctx, TFT_eSPI *tft) {
     // Global 'Display' and 'Screen' Objects
     duk_push_object(ctx); // Display
     duk_push_c_function(ctx, js_fillScreen, 1); duk_put_prop_string(ctx, -2, "fillScreen");
+    duk_push_c_function(ctx, js_fillScreen, 1); duk_put_prop_string(ctx, -2, "clear");
     duk_push_c_function(ctx, js_fillRect, 5); duk_put_prop_string(ctx, -2, "fillRect");
     duk_push_c_function(ctx, js_drawRect, 5); duk_put_prop_string(ctx, -2, "drawRect");
     duk_push_c_function(ctx, js_drawLine, 5); duk_put_prop_string(ctx, -2, "drawLine");
@@ -5626,6 +6611,10 @@ void JSBindings::init(duk_context *ctx, TFT_eSPI *tft) {
 
     // --- Native Local AI Bindings (System.ai / System.localAI / LocalAI) ---
     LocalAI::AIBindings::registerBindings(ctx);
+
+    // --- Native Retro Console Emulator Engine (KryonEmu / System.emu) ---
+    KryonEmu::KryonEmuEngine::getInstance().init(tftInstance);
+    KryonEmu::KryonEmuBindings::registerBindings(ctx);
 
     duk_pop(ctx); // pop global object
 }

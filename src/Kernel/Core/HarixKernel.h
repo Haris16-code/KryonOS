@@ -13,8 +13,12 @@ public:
     static void executeJS(const char* jsCode);
     static String checkSyntax(const char* jsCode);
     static void checkJSError(duk_context *ctx, duk_int_t result);
+    static void setExplicitExit(bool v) { s_explicitExit = v; }
+    static bool consumeExplicitExit() { bool v = s_explicitExit; s_explicitExit = false; return v; }
     static duk_context *ctx;
     static TFT_eSPI *tftInstance;
+private:
+    static bool s_explicitExit;
 };
 
 #endif // HARIX_KERNEL_H

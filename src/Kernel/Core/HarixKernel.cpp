@@ -1,5 +1,6 @@
 #include "HarixKernel.h"
 #include "../../Runtime/JSBindings.h"
+#include "../../Runtime/wamr/WAMRRuntime.h"
 #include "../../FileSystem/FileSystem.h"
 #include "../../Settings/TouchDriver.h"
 #include "../../Hal/Audio/Microphone.h"
@@ -8,16 +9,41 @@
 
 duk_context *HarixKernel::ctx = nullptr;
 TFT_eSPI *HarixKernel::tftInstance = nullptr;
+bool HarixKernel::s_explicitExit = false;
 
 #include <esp_heap_caps.h>
 
+// Hybrid Tiered Memory Allocator:
+// Keeps hot Duktape VM stacks, bytecode dispatchers, and small objects (<= 4096 bytes)
+// in ultra-fast Internal SRAM (zero SPI/OPI cache thrashing), while preserving a 64 KB
+// contiguous internal DRAM reserve for WiFi/mbedTLS/DMA and routing large buffers to 8MB Octal PSRAM.
+static constexpr size_t KRYON_HOT_SRAM_MAX_SIZE = 4096;
+static constexpr size_t KRYON_INTERNAL_SRAM_RESERVE = 65536;
+
+static uint32_t s_lastSramCheckMs = 0;
+static size_t   s_cachedFreeInternal = 100000;
+
 static void *my_alloc(void *udata, duk_size_t size) {
+    (void)udata;
     if (size == 0) return nullptr;
     
     void *p = nullptr;
+    if (size <= KRYON_HOT_SRAM_MAX_SIZE) {
+        uint32_t now = millis();
+        if (now - s_lastSramCheckMs > 500) {
+            s_cachedFreeInternal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+            s_lastSramCheckMs = now;
+        }
+        if (s_cachedFreeInternal > (size + KRYON_INTERNAL_SRAM_RESERVE)) {
+            p = heap_caps_malloc(size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+            if (p && s_cachedFreeInternal >= size) {
+                s_cachedFreeInternal -= size;
+            }
+        }
+    }
 #if defined(BOARD_HAS_PSRAM)
-    if (psramFound()) {
-        // Allocate directly from the 8MB Octal PSRAM pool
+    if (!p && psramFound()) {
+        // Allocate large buffers or overflow from the 8MB Octal PSRAM pool
         p = heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     }
 #endif
@@ -44,17 +70,18 @@ static void *my_realloc(void *udata, void *ptr, duk_size_t size) {
         return my_alloc(udata, size);
     }
     
-    void *p = nullptr;
+    // In ESP-IDF, realloc(ptr, size) already preserves the heap capability (SPIRAM vs Internal DRAM)
+    // of the original allocation without scanning heap block lists.
+    void *p = realloc(ptr, size);
+    if (!p) {
 #if defined(BOARD_HAS_PSRAM)
-    if (psramFound()) {
-        p = heap_caps_realloc(ptr, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    }
+        if (psramFound()) {
+            p = heap_caps_realloc(ptr, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        }
 #endif
-    if (!p) {
-        p = heap_caps_realloc(ptr, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    }
-    if (!p) {
-        p = realloc(ptr, size);
+        if (!p) {
+            p = heap_caps_realloc(ptr, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        }
     }
     if (!p) {
         Serial.printf("[HarixKernel] Out of memory reallocating %u bytes! (Free PSRAM: %u, Free Heap: %u)\n", 
@@ -375,6 +402,19 @@ String HarixKernel::checkSyntax(const char* jsCode) {
 }
 
 void HarixKernel::runFile(const char* filePath) {
+    s_explicitExit = false;
+    if (filePath) {
+        String lowerPath = String(filePath);
+        lowerPath.toLowerCase();
+        if (lowerPath.endsWith(".wasm") || lowerPath.endsWith(".aot")) {
+            WAMRRuntime::runFile(filePath, tftInstance);
+            if (WAMRRuntime::wasProgrammaticExit()) {
+                s_explicitExit = true;
+            }
+            return;
+        }
+    }
+
     if (ctx) {
         duk_destroy_heap(ctx);
         ctx = nullptr;

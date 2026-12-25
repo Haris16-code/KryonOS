@@ -1,4 +1,4 @@
 {
   "title": "What is KryonOS?",
-  "content": "KryonOS is a fast, lightweight gui embedded operating system created specifically for ESP32 microcontrollers.\n\nKey Highlights:\n- Modern GUI rendering with touch controls.\n- JavaScript runtime powered by Duktape.\n- Native C++ system services for maximum speed.\n- Onboard App Store for direct package downloads.\n- Integrated Web Server and remote File Manager.\n- Hardware-grade AES-256 encrypted security."
+  "content": "KryonOS v4.0.0 is a lightweight, high-speed operating system for ESP32-S3 handhelds (including LilyGO T-Deck Plus) and touchscreen boards.\n\nKey Highlights:\n- AndroidGrid Home: Smooth page-swiping launcher with 64x64 icons.\n- Dual App Runtime: Runs both JavaScript (.js) and WebAssembly (.wasm / .aot via WAMR) apps.\n- Built-in System Apps: App Store, App Installer, KryonCloud, Web Browser, Help, WebServer, and Settings.\n- Engines: Hardware-accelerated Kryon3D graphics and KryonEMU (Game Boy & J2ME)."
 }

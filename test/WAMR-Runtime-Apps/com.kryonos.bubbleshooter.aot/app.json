@@ -1,0 +1,11 @@
+{
+    "name": "Bubble Shooter (AOT)",
+    "packageName": "com.kryonos.bubbleshooter.aot",
+    "version": "1.0.0",
+    "author": "KryonOS Team",
+    "description": "Responsive hex-grid Bubble Shooter with 3D glass spheres, wall-bounce aim guide, sliced double buffering, and Touch/Trackball/Keyboard support compiled to WAMR Xtensa AOT.",
+    "type": "Game",
+    "category": "Games",
+    "api_level": 4,
+    "main": "main.aot"
+}

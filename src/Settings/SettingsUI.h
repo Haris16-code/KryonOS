@@ -31,6 +31,15 @@ public:
     static void drawApps();
     static void handleAppsTouch(uint16_t x, uint16_t y);
 
+    static void drawManageApps();
+    static void handleManageAppsTouch(uint16_t x, uint16_t y);
+    static void handleManageAppsTouchMove(uint16_t x, uint16_t y);
+    static void handleManageAppsTouchRelease();
+    static void handleManageAppsKey(uint8_t bk);
+
+    static void drawDefaultHome();
+    static void handleDefaultHomeTouch(uint16_t x, uint16_t y);
+
     static void drawPermissions();
     static void handlePermissionsTouch(uint16_t x, uint16_t y);
 

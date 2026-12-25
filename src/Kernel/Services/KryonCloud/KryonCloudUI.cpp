@@ -1,12 +1,16 @@
 #include "KryonCloudUI.h"
-#include "../../../FileSystem/FileSystem.h"
-#include "../../Core/HarixKernel.h"
 #include "../../../Keyboard/MyKeyboard.h"
+#include "../../../Hal/Boards/Board.h"
+#include "../../../FileSystem/Dialogs/FilePickerDialog.h"
+#include <WiFi.h>
+#include <esp_task_wdt.h>
+#include <math.h>
 
 extern int currentState;
+extern int lastState;
 
 TFT_eSPI *KryonCloudUI::tftInstance = nullptr;
-CloudUISubState KryonCloudUI::currentSubState = CLOUD_STATE_OVERVIEW;
+CloudUISubState KryonCloudUI::currentSubState = CLOUD_STATE_PAIRING;
 int KryonCloudUI::selectedIndex = 0;
 int KryonCloudUI::scrollOffset = 0;
 unsigned long KryonCloudUI::lastWaitPollTime = 0;
@@ -18,99 +22,203 @@ int KryonCloudUI::pairingExpiresIn = 1200;
 bool KryonCloudUI::isWaitingForClaim = false;
 unsigned long KryonCloudUI::pairingStartTime = 0;
 
-std::vector<CloudFileItem> KryonCloudUI::cachedSharedFiles;
-std::vector<CloudFileItem> KryonCloudUI::cachedDeviceFiles;
-bool KryonCloudUI::manifestLoaded = false;
-bool KryonCloudUI::storageScopeDevice = false;
-String KryonCloudUI::storageStatusToast = "";
-unsigned long KryonCloudUI::storageStatusToastTime = 0;
-
 std::vector<BeamMessage> KryonCloudUI::cachedBeamMessages;
 std::vector<BeamMessage> KryonCloudUI::cachedPublicMessages;
+std::vector<SentBeamItem> KryonCloudUI::sentBeamHistory;
 bool KryonCloudUI::beamInboxLoaded = false;
 bool KryonCloudUI::beamPublicLoaded = false;
 bool KryonCloudUI::beamPublicScope = false;
-int KryonCloudUI::beamViewingIndex = -1;
-bool KryonCloudUI::beamComposing = false;
 String KryonCloudUI::beamTargetHandle = "";
 int KryonCloudUI::beamMsgTypeIndex = 0;
-String KryonCloudUI::beamContent = "Hello from KryonOS Node!";
-int KryonCloudUI::beamPublicPage = 1;
+String KryonCloudUI::beamContent = "";
 String KryonCloudUI::beamStatusToast = "";
 unsigned long KryonCloudUI::beamStatusToastTime = 0;
 
-String KryonCloudUI::aiConsolePrompt = "Explain ESP32 dual-core FreeRTOS";
-String KryonCloudUI::aiConsoleResponse = "Ready. Tap 'Ask Stream' or tap the prompt to edit.";
+std::vector<CloudFileItem> KryonCloudUI::cachedSharedFiles;
+std::vector<CloudFileItem> KryonCloudUI::cachedDeviceFiles;
+bool KryonCloudUI::manifestLoaded = false;
+bool KryonCloudUI::storageScopeDevice = true;
+String KryonCloudUI::storageStatusToast = "";
+unsigned long KryonCloudUI::storageStatusToastTime = 0;
+
+std::vector<AIChatTurn> KryonCloudUI::aiChatHistory;
+String KryonCloudUI::aiConsolePrompt = "";
+String KryonCloudUI::aiConsoleResponse = "";
 bool KryonCloudUI::aiStreamingActive = false;
 int KryonCloudUI::aiRemainingTokens = 100;
-int KryonCloudUI::aiScrollOffset = 0;
+
 CloudBanStatus KryonCloudUI::cachedBanStatus;
 
-// ============================================================================
-// HIGH-CONTRAST VIBRANT PALETTE (ZERO DULL / MUDDY COLORS, ZERO CYAN)
-// ============================================================================
-#define CLOUD_BG          0x0000        // Pure deep obsidian black
-#define CLOUD_NAV_BG      0x10A2        // Sleek elevated dark navy bar
-#define CLOUD_CARD_BG     0x18E4        // Sleek modern elevated card background
-#define CLOUD_CARD_BORDER 0x39E8        // Crisp visible border
-#define CLOUD_ACCENT_BLUE 0x229F        // Vibrant Electric Royal Blue
-#define CLOUD_PILL_INACT  0x2125        // Clean dark pill
-#define CLOUD_TRACK_BG    0x2104        // Clean dark progress track background
-#define CLOUD_BAR_AI      0xFDA0        // Vivid Amber / Gold for AI tokens
-#define CLOUD_BAR_STR     0x07E0        // Vivid Neon Green for Storage (TFT_GREEN)
-#define CLOUD_TEXT_MUTED  0xC618        // Clean readable silver
+// Palette
+static constexpr uint16_t C_BG       = 0x0821;
+static constexpr uint16_t C_PANEL    = 0x10A2;
+static constexpr uint16_t C_CARD     = 0x18E4;
+static constexpr uint16_t C_BORDER   = 0x2965;
+static constexpr uint16_t C_MUTED    = 0x94B2;
+static constexpr uint16_t C_CYAN     = 0x07FF;
+static constexpr uint16_t C_BLUE     = 0x1B3F;
+static constexpr uint16_t C_EMERALD  = 0x0326;
+static constexpr uint16_t C_GREEN    = 0x07E0;
+static constexpr uint16_t C_AMBER    = 0xFD20;
+static constexpr uint16_t C_RED      = 0xF800;
 
-// ============================================================================
-// LOADING SCREEN WITH ANIMATED PROGRESS BAR
-// ============================================================================
+// Offscreen PSRAM Sprite + Smooth Scroll State
+static TFT_eSprite* s_cloudSprite = nullptr;
+static int s_cloudSprW = 0;
+static int s_cloudSprH = 0;
+
+static float s_scrollY = 0.0f;
+static float s_scrollTargetY = 0.0f;
+static float s_maxScrollY = 0.0f;
+static bool  s_scrollAnimating = false;
+static int   s_touchStartX = -1;
+static int   s_touchStartY = -1;
+static int   s_lastDragY = -1;
+static float s_touchStartScrollY = 0.0f;
+static bool  s_isDragging = false;
+
+struct HitZone {
+    int16_t x, y, w, h;
+    int action; // meaning depends on screen
+};
+static std::vector<HitZone> s_hitZones;
+
+// Normalize @handle: prepend '@' only if not already starting with '@' or '#'
+static String formatHandle(const String& raw) {
+    String h = raw;
+    h.trim();
+    if (h.length() == 0) return "";
+    if (h.startsWith("@") || h.startsWith("#")) return h;
+    return "@" + h;
+}
+
+static void wrapTextLines(const String& text, int maxChars, std::vector<String>& outLines) {
+    outLines.clear();
+    if (maxChars < 4) maxChars = 4;
+    int len = text.length();
+    int i = 0;
+    while (i < len) {
+        if (text[i] == '\n') {
+            outLines.push_back("");
+            i++;
+            continue;
+        }
+        int lineEnd = i;
+        int lastSpace = -1;
+        while (lineEnd < len && text[lineEnd] != '\n' && (lineEnd - i) < maxChars) {
+            if (text[lineEnd] == ' ' || text[lineEnd] == '-' || text[lineEnd] == '/') {
+                lastSpace = lineEnd;
+            }
+            lineEnd++;
+        }
+        if (lineEnd < len && text[lineEnd] != '\n' && lastSpace > i) {
+            lineEnd = (text[lastSpace] == ' ') ? lastSpace : (lastSpace + 1);
+        }
+        String line = text.substring(i, lineEnd);
+        line.trim();
+        outLines.push_back(line);
+        i = lineEnd;
+        while (i < len && text[i] == ' ') i++;
+        if (i < len && text[i] == '\n') i++;
+    }
+    if (outLines.empty()) outLines.push_back("");
+}
+
+static String stripMarkdownForDisplay(const String& raw) {
+    String out;
+    out.reserve(raw.length());
+    int len = raw.length();
+    for (int i = 0; i < len; i++) {
+        char c = raw[i];
+        // Strip ``` code fences
+        if (c == '`' && i + 2 < len && raw[i + 1] == '`' && raw[i + 2] == '`') {
+            i += 2;
+            while (i + 1 < len && raw[i + 1] != '\n') i++;
+            continue;
+        }
+        // Strip inline backticks and bold/italic markers (**)
+        if (c == '`') continue;
+        if (c == '*' && i + 1 < len && raw[i + 1] == '*') { i++; continue; }
+        if (c == '_' && i + 1 < len && raw[i + 1] == '_') { i++; continue; }
+        // Strip leading markdown heading '#' characters at line start
+        if (c == '#' && (i == 0 || raw[i - 1] == '\n')) {
+            while (i < len && raw[i] == '#') i++;
+            while (i < len && raw[i] == ' ') i++;
+            i--;
+            continue;
+        }
+        out += c;
+    }
+    return out;
+}
+
+static TFT_eSprite* ensureCloudSprite(TFT_eSPI* tft, int w, int h) {
+    if (!tft || w <= 0 || h <= 0) return nullptr;
+    if (s_cloudSprite && (s_cloudSprW != w || s_cloudSprH != h)) {
+        s_cloudSprite->deleteSprite();
+        delete s_cloudSprite;
+        s_cloudSprite = nullptr;
+    }
+    if (!s_cloudSprite) {
+        s_cloudSprite = new TFT_eSprite(tft);
+        if (s_cloudSprite) {
+            s_cloudSprite->setColorDepth(16);
+            if (!s_cloudSprite->createSprite(w, h)) {
+                delete s_cloudSprite;
+                s_cloudSprite = nullptr;
+            } else {
+                s_cloudSprW = w;
+                s_cloudSprH = h;
+            }
+        }
+    }
+    return s_cloudSprite;
+}
+
+static void drawScrollbar(TFT_eSprite* spr, int w, int h, float scrollY, float maxScroll) {
+    if (!spr || maxScroll <= 1.0f) return;
+    int trackX = w - 4;
+    int trackH = h - 8;
+    int thumbH = max(16, (int)((float)trackH * ((float)h / ((float)h + maxScroll))));
+    int thumbY = 4 + (int)((scrollY / maxScroll) * (float)(trackH - thumbH));
+    spr->fillRoundRect(trackX, 4, 3, trackH, 1, C_PANEL);
+    spr->fillRoundRect(trackX, thumbY, 3, thumbH, 1, C_CYAN);
+}
+
+void KryonCloudUI::freeRenderCache() {
+    if (s_cloudSprite) {
+        s_cloudSprite->deleteSprite();
+        delete s_cloudSprite;
+        s_cloudSprite = nullptr;
+    }
+    s_cloudSprW = 0;
+    s_cloudSprH = 0;
+    s_hitZones.clear();
+}
+
+bool KryonCloudUI::isAnimatingOrDragging() {
+    return s_scrollAnimating || s_isDragging;
+}
+
 void KryonCloudUI::showLoadingScreen(const String& status, int progressPct) {
     if (!tftInstance) return;
-    int screenW = tftInstance->width();
-    int screenH = tftInstance->height();
-    bool isLandscape = (screenH < 260);
+    int sw = tftInstance->width();
+    int sh = tftInstance->height();
+    tftInstance->fillScreen(C_BG);
 
-    if (progressPct <= 20) {
-        tftInstance->fillScreen(CLOUD_BG);
-
-        // Title
-        tftInstance->setTextColor(TFT_WHITE, CLOUD_BG);
-        tftInstance->setTextDatum(MC_DATUM);
-        int titleY = isLandscape ? 48 : 85;
-        tftInstance->drawString("KryonCloud", screenW / 2, titleY, 4);
-
-        tftInstance->setTextColor(CLOUD_TEXT_MUTED, CLOUD_BG);
-        int subY = isLandscape ? 76 : 115;
-        tftInstance->drawString("Connecting to Platform...", screenW / 2, subY, 2);
-    }
-
-    // Status Message Area
-    int statusY = isLandscape ? 116 : 150;
-    tftInstance->fillRect(10, statusY - 8, screenW - 20, 24, CLOUD_BG);
-    tftInstance->setTextColor(TFT_YELLOW, CLOUD_BG);
     tftInstance->setTextDatum(MC_DATUM);
-    tftInstance->drawString(status.c_str(), screenW / 2, statusY + 4, 2);
+    tftInstance->setTextColor(C_CYAN, C_BG);
+    tftInstance->drawString("KryonCloud", sw / 2, sh / 2 - 28, 4);
 
-    // Progress Bar Track
-    int trackW = min(260, screenW - 40);
-    int trackX = (screenW - trackW) / 2;
-    int trackY = isLandscape ? 146 : 184;
-    tftInstance->drawRoundRect(trackX, trackY, trackW, 16, 4, CLOUD_CARD_BORDER);
-    tftInstance->fillRect(trackX + 2, trackY + 2, trackW - 4, 12, CLOUD_TRACK_BG);
+    int barW = min(220, sw - 48);
+    int barX = (sw - barW) / 2;
+    int barY = sh / 2 + 4;
+    tftInstance->drawRoundRect(barX, barY, barW, 12, 4, C_BORDER);
+    int fillW = (constrain(progressPct, 0, 100) * (barW - 4)) / 100;
+    if (fillW > 0) tftInstance->fillRoundRect(barX + 2, barY + 2, fillW, 8, 2, C_CYAN);
 
-    int maxFill = trackW - 4;
-    int barW = (maxFill * progressPct) / 100;
-    if (barW < 0) barW = 0;
-    if (barW > maxFill) barW = maxFill;
-
-    if (barW > 0) {
-        tftInstance->fillRoundRect(trackX + 2, trackY + 2, barW, 12, 3, CLOUD_ACCENT_BLUE);
-    }
-
-    // Percentage
-    int pctY = isLandscape ? 176 : 218;
-    tftInstance->fillRect(screenW / 2 - 35, pctY - 10, 70, 20, CLOUD_BG);
-    tftInstance->setTextColor(TFT_WHITE, CLOUD_BG);
-    tftInstance->drawString((String(progressPct) + "%").c_str(), screenW / 2, pctY, 2);
+    tftInstance->setTextColor(C_MUTED, C_BG);
+    tftInstance->drawString(status, sw / 2, sh / 2 + 30, 1);
 }
 
 void KryonCloudUI::init(TFT_eSPI *tft) {
@@ -120,1747 +228,1262 @@ void KryonCloudUI::init(TFT_eSPI *tft) {
 void KryonCloudUI::resetToHome() {
     selectedIndex = 0;
     scrollOffset = 0;
+    s_scrollY = 0.0f;
+    s_scrollTargetY = 0.0f;
+    s_maxScrollY = 0.0f;
+    s_scrollAnimating = false;
     manifestLoaded = false;
+    storageScopeDevice = true;
     beamInboxLoaded = false;
-    beamViewingIndex = -1;
-    beamComposing = false;
+    beamPublicLoaded = false;
     aiStreamingActive = false;
 
-    // Show immediate loading animation before blocking network sync
-    showLoadingScreen("Connecting to KryonCloud...", 15);
-
+    showLoadingScreen("Connecting to KryonCloud...", 20);
     if (KryonCloudManager::isPaired()) {
         currentSubState = CLOUD_STATE_OVERVIEW;
-        showLoadingScreen("Checking Account Status...", 25);
+        showLoadingScreen("Checking Status...", 45);
         KryonCloudManager::checkBanStatus(cachedBanStatus);
         if (cachedBanStatus.isBanned) {
             currentSubState = CLOUD_STATE_BAN_STATUS;
-            showLoadingScreen("Device Suspended", 100);
-            delay(200);
             draw();
             return;
         }
-
-        showLoadingScreen("Syncing Profile...", 50);
+        showLoadingScreen("Syncing Profile & Quotas...", 75);
         KryonCloudManager::syncHeartbeat();
-        if (cachedBanStatus.isBanned) {
-            currentSubState = CLOUD_STATE_BAN_STATUS;
-            showLoadingScreen("Device Suspended", 100);
-            delay(200);
-            draw();
-            return;
-        }
-
-        showLoadingScreen("Fetching Limits...", 80);
         KryonCloudManager::fetchAccountLimits();
-        if (cachedBanStatus.isBanned) {
-            currentSubState = CLOUD_STATE_BAN_STATUS;
-            showLoadingScreen("Device Suspended", 100);
-            delay(200);
-            draw();
-            return;
-        }
-
+        aiRemainingTokens = KryonCloudManager::getLimits().dailyAiRemaining;
         showLoadingScreen("Ready!", 100);
     } else {
         currentSubState = CLOUD_STATE_PAIRING;
         activePairingCode = "";
         isWaitingForClaim = false;
-        showLoadingScreen("Opening Pairing Wizard...", 85);
-        showLoadingScreen("Ready!", 100);
+        showLoadingScreen("Pairing Wizard Ready", 100);
+    }
+}
+
+// ============================================================================
+// Top Navigation Bar (y = 0..50)
+// ============================================================================
+void KryonCloudUI::drawTopNav() {
+    int sw = tftInstance->width();
+    tftInstance->resetViewport();
+    tftInstance->setSwapBytes(false);
+
+    // Header row (y = 0..24)
+    tftInstance->fillRect(0, 0, sw, 25, C_PANEL);
+    tftInstance->fillCircle(12, 12, 4, WiFi.status() == WL_CONNECTED ? C_GREEN : C_RED);
+    tftInstance->setTextDatum(ML_DATUM);
+    tftInstance->setTextColor(TFT_WHITE, C_PANEL);
+    tftInstance->drawString("KryonCloud", 22, 12, 2);
+
+    String h = formatHandle(KryonCloudManager::getBeamHandle());
+    if (h.length() > 0 && sw >= 280) {
+        tftInstance->setTextDatum(MR_DATUM);
+        tftInstance->setTextColor(C_CYAN, C_PANEL);
+        tftInstance->drawString(h, sw - 40, 12, 1);
+    }
+
+    // Exit [X] button
+    tftInstance->fillRoundRect(sw - 34, 3, 28, 19, 4, 0xB800);
+    tftInstance->setTextDatum(MC_DATUM);
+    tftInstance->setTextColor(TFT_WHITE, 0xB800);
+    tftInstance->drawString("X", sw - 20, 12, 1);
+
+    // Tab strip (y = 25..50)
+    tftInstance->fillRect(0, 25, sw, 25, C_BG);
+    tftInstance->drawFastHLine(0, 50, sw, C_BORDER);
+
+    const char* tabs[5] = { "Home", "AI", "Beam", "Drive", "Limits" };
+    CloudUISubState states[5] = {
+        CLOUD_STATE_OVERVIEW, CLOUD_STATE_KRYON_AI, CLOUD_STATE_KRYON_BEAM,
+        CLOUD_STATE_STORAGE, CLOUD_STATE_LIMITS
+    };
+    int tabW = sw / 5;
+    for (int i = 0; i < 5; i++) {
+        bool active = (currentSubState == states[i]);
+        int tx = i * tabW;
+        tftInstance->fillRoundRect(tx + 2, 27, tabW - 4, 21, 4, active ? C_CARD : C_BG);
+        if (active) {
+            tftInstance->drawFastHLine(tx + 6, 48, tabW - 12, C_CYAN);
+        }
+        tftInstance->setTextColor(active ? C_CYAN : C_MUTED, active ? C_CARD : C_BG);
+        tftInstance->drawString(tabs[i], tx + tabW / 2, 37, 1);
+    }
+    tftInstance->setTextDatum(TL_DATUM);
+}
+
+void KryonCloudUI::handleTopNavTouch(uint16_t x, uint16_t y) {
+    int sw = tftInstance->width();
+    if (y <= 25 && (int)x >= sw - 40) {
+        freeRenderCache();
+        currentState = 0; // STATE_LAUNCHER
+        lastState = -1;
+        return;
+    }
+    if (y >= 24 && y <= 52) {
+        int tabW = sw / 5;
+        int idx = constrain((int)x / tabW, 0, 4);
+        CloudUISubState states[5] = {
+            CLOUD_STATE_OVERVIEW, CLOUD_STATE_KRYON_AI, CLOUD_STATE_KRYON_BEAM,
+            CLOUD_STATE_STORAGE, CLOUD_STATE_LIMITS
+        };
+        if (currentSubState != states[idx]) {
+            currentSubState = states[idx];
+            s_scrollY = 0.0f;
+            s_scrollTargetY = 0.0f;
+            s_maxScrollY = 0.0f;
+            s_scrollAnimating = false;
+            draw();
+        }
     }
 }
 
 void KryonCloudUI::draw() {
     if (!tftInstance) return;
-
-    if (cachedBanStatus.isBanned) {
-        currentSubState = CLOUD_STATE_BAN_STATUS;
-        drawBanStatusScreen();
-        return;
-    }
-
     if (!KryonCloudManager::isPaired() && currentSubState != CLOUD_STATE_PAIRING) {
         currentSubState = CLOUD_STATE_PAIRING;
     }
-
     if (currentSubState == CLOUD_STATE_PAIRING) {
         drawPairingScreen();
         return;
     }
-
-    // Top Navigation & Header for Paired Views
     drawTopNav();
-
     switch (currentSubState) {
-        case CLOUD_STATE_OVERVIEW:
-            drawOverviewScreen();
-            break;
-        case CLOUD_STATE_KRYON_AI:
-            drawKryonAIScreen();
-            break;
-        case CLOUD_STATE_KRYON_BEAM:
-            drawBeamScreen();
-            break;
-        case CLOUD_STATE_STORAGE:
-            drawStorageScreen();
-            break;
-        case CLOUD_STATE_LIMITS:
-            drawLimitsScreen();
-            break;
-        case CLOUD_STATE_BAN_STATUS:
-            drawBanStatusScreen();
-            break;
-        default:
-            break;
+        case CLOUD_STATE_OVERVIEW:   drawOverviewScreen(); break;
+        case CLOUD_STATE_KRYON_AI:   drawKryonAIScreen();  break;
+        case CLOUD_STATE_KRYON_BEAM: drawBeamScreen();     break;
+        case CLOUD_STATE_STORAGE:    drawStorageScreen();  break;
+        case CLOUD_STATE_LIMITS:     drawLimitsScreen();   break;
+        case CLOUD_STATE_BAN_STATUS: drawBanStatusScreen();break;
+        default:                     drawOverviewScreen(); break;
     }
 }
 
 // ============================================================================
-// TOP NAVIGATION BAR (Dynamic title + 5 Subscreen Tabs)
-// 1. Home (KryonCloud) 2. AI (KryonAI) 3. Beam (KryonBeam) 4. Drive (KryonDrive) 5. Limits (Usage Limits)
-// ============================================================================
-void KryonCloudUI::drawTopNav() {
-    int screenW = tftInstance->width();
-
-    // Header Bar
-    tftInstance->fillRect(0, 0, screenW, 56, CLOUD_NAV_BG);
-    tftInstance->drawFastHLine(0, 56, screenW, CLOUD_CARD_BORDER);
-
-    // Title & Status Dot
-    bool online = KryonCloudManager::isConnected();
-    tftInstance->fillCircle(12, 14, 4, online ? TFT_GREEN : TFT_RED);
-    tftInstance->setTextColor(TFT_WHITE, CLOUD_NAV_BG);
-    tftInstance->setTextDatum(ML_DATUM);
-
-    // Dynamic Title per Subscreen
-    const char* subTitles[] = {
-        "KryonCloud",     // CLOUD_STATE_PAIRING
-        "KryonCloud",     // CLOUD_STATE_OVERVIEW
-        "KryonAI",        // CLOUD_STATE_KRYON_AI
-        "KryonBeam",      // CLOUD_STATE_KRYON_BEAM
-        "KryonDrive",     // CLOUD_STATE_STORAGE
-        "Usage Limits",   // CLOUD_STATE_LIMITS
-        "Account Status"  // CLOUD_STATE_BAN_STATUS
-    };
-    const char* activeTitle = subTitles[currentSubState];
-    tftInstance->drawString(activeTitle, 22, 14, 2);
-
-    // Top-Right Exit Button [X]
-    tftInstance->fillRoundRect(screenW - 32, 4, 26, 20, 4, 0x8800);
-    tftInstance->setTextColor(TFT_WHITE, 0x8800);
-    tftInstance->setTextDatum(MC_DATUM);
-    tftInstance->drawString("X", screenW - 19, 14, 2);
-
-    // 5 Tab Buttons
-    const char* tabNames[] = { "Home", "AI", "Beam", "Drive", "Limits" };
-    CloudUISubState tabStates[] = {
-        CLOUD_STATE_OVERVIEW,
-        CLOUD_STATE_KRYON_AI,
-        CLOUD_STATE_KRYON_BEAM,
-        CLOUD_STATE_STORAGE,
-        CLOUD_STATE_LIMITS
-    };
-
-    int tabW = (screenW - 6) / 5;
-    for (int i = 0; i < 5; i++) {
-        int tx = 3 + i * tabW;
-        bool active = (currentSubState == tabStates[i]);
-
-        if (active) {
-            tftInstance->fillRoundRect(tx, 30, tabW - 2, 22, 4, CLOUD_ACCENT_BLUE);
-            tftInstance->setTextColor(TFT_WHITE, CLOUD_ACCENT_BLUE);
-        } else {
-            tftInstance->fillRoundRect(tx, 30, tabW - 2, 22, 4, CLOUD_PILL_INACT);
-            tftInstance->drawRoundRect(tx, 30, tabW - 2, 22, 4, 0x31A7);
-            tftInstance->setTextColor(CLOUD_TEXT_MUTED, CLOUD_PILL_INACT);
-        }
-        tftInstance->setTextDatum(MC_DATUM);
-        tftInstance->drawString(tabNames[i], tx + (tabW - 2) / 2, 41, 2);
-    }
-}
-
-void KryonCloudUI::handleTopNavTouch(uint16_t x, uint16_t y) {
-    if (!tftInstance) return;
-    int screenW = tftInstance->width();
-
-    // Close button
-    if (x >= screenW - 40 && y <= 26) {
-        currentState = 0; // STATE_LAUNCHER
-        return;
-    }
-
-    // Tab switching
-    if (y >= 28 && y <= 54) {
-        int tabW = (screenW - 6) / 5;
-        int tabIdx = (x - 3) / tabW;
-        if (tabIdx >= 0 && tabIdx < 5) {
-            CloudUISubState tabStates[] = {
-                CLOUD_STATE_OVERVIEW,
-                CLOUD_STATE_KRYON_AI,
-                CLOUD_STATE_KRYON_BEAM,
-                CLOUD_STATE_STORAGE,
-                CLOUD_STATE_LIMITS
-            };
-            if (currentSubState != tabStates[tabIdx]) {
-                currentSubState = tabStates[tabIdx];
-                beamViewingIndex = -1;
-                beamComposing = false;
-                draw();
-            }
-        }
-    }
-}
-
-// ============================================================================
-// 1. PAIRING WIZARD SCREEN
+// 1. PAIRING WIZARD
 // ============================================================================
 void KryonCloudUI::startPairingInit() {
-    if (activePairingCode.length() > 0) return;
-    int screenW = tftInstance->width();
-    int screenH = tftInstance->height();
-
-    tftInstance->fillRect(10, 80, screenW - 20, screenH - 90, CLOUD_BG);
-    tftInstance->setTextColor(TFT_YELLOW, CLOUD_BG);
-    tftInstance->setTextDatum(MC_DATUM);
-    tftInstance->drawString("Contacting Cloud Hub...", screenW / 2, screenH / 2, 2);
-
-    bool ok = KryonCloudManager::initPairingSession(activePairingCode, activePairingId, 
-                                                    activeChallenge, pairingExpiresIn);
-    if (ok) {
+    showLoadingScreen("Requesting Pairing Code...", 40);
+    if (KryonCloudManager::initPairingSession(activePairingCode, activePairingId, activeChallenge, pairingExpiresIn)) {
         isWaitingForClaim = true;
         pairingStartTime = millis();
-        drawPairingScreen();
+        lastWaitPollTime = millis();
     } else {
-        tftInstance->fillRect(10, 80, screenW - 20, screenH - 90, CLOUD_BG);
-        tftInstance->setTextColor(TFT_RED, CLOUD_BG);
-        tftInstance->drawString("Pairing Init Failed", screenW / 2, screenH / 2 - 15, 2);
-        tftInstance->drawString("Check WiFi Connection", screenW / 2, screenH / 2 + 15, 2);
+        activePairingCode = "";
+        isWaitingForClaim = false;
     }
+    draw();
 }
 
 void KryonCloudUI::drawPairingScreen() {
-    int screenW = tftInstance->width();
-    int screenH = tftInstance->height();
+    int sw = tftInstance->width();
+    int sh = tftInstance->height();
+    tftInstance->fillScreen(C_BG);
 
-    tftInstance->fillScreen(CLOUD_BG);
+    tftInstance->fillRect(0, 0, sw, 28, C_PANEL);
+    tftInstance->drawFastHLine(0, 28, sw, C_CYAN);
+    tftInstance->setTextDatum(ML_DATUM);
+    tftInstance->setTextColor(TFT_WHITE, C_PANEL);
+    tftInstance->drawString("KryonCloud Pairing", 10, 14, 2);
 
-    // Header Frame
-    tftInstance->drawRoundRect(3, 3, screenW - 6, screenH - 6, 5, CLOUD_CARD_BORDER);
-    tftInstance->fillRoundRect(6, 6, screenW - 12, 30, 5, CLOUD_NAV_BG);
-    tftInstance->drawRoundRect(6, 6, screenW - 12, 30, 5, CLOUD_ACCENT_BLUE);
-    tftInstance->setTextColor(TFT_WHITE, CLOUD_NAV_BG);
+    tftInstance->fillRoundRect(sw - 34, 4, 28, 20, 4, 0xB800);
     tftInstance->setTextDatum(MC_DATUM);
-    tftInstance->drawString("KryonCloud Link", screenW / 2, 21, 2);
+    tftInstance->setTextColor(TFT_WHITE, 0xB800);
+    tftInstance->drawString("X", sw - 20, 14, 1);
 
-    if (activePairingCode.length() == 0) {
-        startPairingInit();
-        return;
+    int cardW = sw - 24;
+    tftInstance->fillRoundRect(12, 40, cardW, sh - 92, 8, C_CARD);
+    tftInstance->drawRoundRect(12, 40, cardW, sh - 92, 8, C_BORDER);
+
+    if (activePairingCode.length() > 0 && isWaitingForClaim) {
+        tftInstance->setTextColor(C_MUTED, C_CARD);
+        tftInstance->drawString("Enter code in KryonCloud Web:", sw / 2, 64, 2);
+        tftInstance->setTextColor(C_CYAN, C_CARD);
+        tftInstance->drawString(activePairingCode, sw / 2, 102, 4);
+        tftInstance->setTextColor(C_AMBER, C_CARD);
+        tftInstance->drawString("Waiting for device claim...", sw / 2, 140, 1);
+    } else {
+        tftInstance->setTextColor(TFT_WHITE, C_CARD);
+        tftInstance->drawString("Link this device to KryonCloud", sw / 2, 76, 2);
+        tftInstance->setTextColor(C_MUTED, C_CARD);
+        tftInstance->drawString("Unlocks KryonAI, Beam & Drive", sw / 2, 100, 1);
     }
 
-    tftInstance->setTextColor(CLOUD_TEXT_MUTED, CLOUD_BG);
-    tftInstance->setTextDatum(TC_DATUM);
-    tftInstance->drawString("Open your browser & visit:", screenW / 2, 44, 2);
-    
-    tftInstance->setTextColor(TFT_YELLOW, CLOUD_BG);
-    tftInstance->drawString("kryonos.harislab.tech", screenW / 2, 62, 2);
-
-    tftInstance->setTextColor(CLOUD_TEXT_MUTED, CLOUD_BG);
-    int labelY = (screenH < 260) ? 82 : 95;
-    tftInstance->drawString("Enter this Pairing Code:", screenW / 2, labelY, 2);
-
-    // Large Code Box
-    int boxY = (screenH < 260) ? 102 : 120;
-    int boxH = (screenH < 260) ? 44 : 55;
-    int boxW = min(260, screenW - 30);
-    int boxX = (screenW - boxW) / 2;
-    tftInstance->fillRoundRect(boxX, boxY, boxW, boxH, 8, CLOUD_CARD_BG);
-    tftInstance->drawRoundRect(boxX, boxY, boxW, boxH, 8, CLOUD_ACCENT_BLUE);
-    tftInstance->setTextColor(TFT_YELLOW, CLOUD_CARD_BG);
-    tftInstance->setTextDatum(MC_DATUM);
-    tftInstance->drawString(activePairingCode.c_str(), screenW / 2, boxY + boxH / 2, 4);
-
-    tftInstance->setTextColor(TFT_GREEN, CLOUD_BG);
-    int waitY = (screenH < 260) ? 158 : 195;
-    tftInstance->drawString("Waiting for user claim...", screenW / 2, waitY, 2);
-
-    // Action Buttons
-    int btnY = (screenH < 260) ? (screenH - 46) : 240;
-    int btnW = (screenW - 40) / 2;
-    tftInstance->fillRoundRect(15, btnY, btnW, 35, 5, CLOUD_PILL_INACT);
-    tftInstance->drawRoundRect(15, btnY, btnW, 35, 5, CLOUD_CARD_BORDER);
-    tftInstance->setTextColor(TFT_WHITE, CLOUD_PILL_INACT);
-    tftInstance->drawString("NEW CODE", 15 + btnW / 2, btnY + 17, 2);
-
-    tftInstance->fillRoundRect(25 + btnW, btnY, btnW, 35, 5, 0x9000);
-    tftInstance->setTextColor(TFT_WHITE, 0x9000);
-    tftInstance->drawString("CANCEL", 25 + btnW + btnW / 2, btnY + 17, 2);
+    int btnY = sh - 42;
+    tftInstance->fillRoundRect(12, btnY, cardW, 32, 6, C_BLUE);
+    tftInstance->setTextColor(TFT_WHITE, C_BLUE);
+    tftInstance->drawString(isWaitingForClaim ? "Regenerate Code" : "Generate Pairing Code", sw / 2, btnY + 16, 2);
 }
 
 void KryonCloudUI::handlePairingTouch(uint16_t x, uint16_t y) {
-    if (!tftInstance) return;
-    int screenW = tftInstance->width();
-    int screenH = tftInstance->height();
-    int btnY = (screenH < 260) ? (screenH - 46) : 240;
-    int btnW = (screenW - 40) / 2;
-
-    if (y >= btnY - 5 && y <= btnY + 40) {
-        if (x >= 15 && x <= (15 + btnW)) {
-            activePairingCode = "";
-            startPairingInit();
-        } else if (x >= (25 + btnW) && x <= (25 + 2 * btnW)) {
-            currentState = 0; // STATE_LAUNCHER
-        }
+    int sw = tftInstance->width();
+    int sh = tftInstance->height();
+    if (y <= 32 && (int)x >= sw - 40) {
+        freeRenderCache();
+        currentState = 0;
+        lastState = -1;
+        return;
+    }
+    if ((int)y >= sh - 48) {
+        startPairingInit();
     }
 }
 
 // ============================================================================
-// 2. OVERVIEW SCREEN (HOME)
+// 2. OVERVIEW (HOME)
 // ============================================================================
 void KryonCloudUI::drawOverviewScreen() {
-    int screenW = tftInstance->width();
-    int screenH = tftInstance->height();
-    bool isLandscape = (screenH < 260);
-
-    tftInstance->fillRect(0, 57, screenW, screenH - 57, CLOUD_BG);
+    int sw = tftInstance->width();
+    int sh = tftInstance->height();
+    tftInstance->fillRect(0, 51, sw, sh - 51, C_BG);
 
     const CloudLimits& lim = KryonCloudManager::getLimits();
+    String handle = formatHandle(KryonCloudManager::getBeamHandle());
+    String uname  = KryonCloudManager::getUserName();
+    String dev    = KryonCloudManager::getDeviceName();
 
-    if (isLandscape) {
-        // Landscape Mode (e.g. T-Deck 320x240): High-density dual-column layout
-        int colW = (screenW - 24) / 2;
-        int c1X = 8;
-        int c2X = c1X + colW + 8;
+    // Account Card
+    int cardW = sw - 16;
+    tftInstance->fillRoundRect(8, 58, cardW, 56, 6, C_CARD);
+    tftInstance->drawRoundRect(8, 58, cardW, 56, 6, C_BORDER);
+    tftInstance->setTextDatum(TL_DATUM);
+    tftInstance->setTextColor(TFT_WHITE, C_CARD);
+    tftInstance->drawString(uname.length() ? uname : "Kryon User", 16, 64, 2);
+    tftInstance->setTextColor(C_CYAN, C_CARD);
+    tftInstance->drawString(handle.length() ? handle : "@device", 16, 84, 1);
+    tftInstance->setTextColor(C_MUTED, C_CARD);
+    tftInstance->drawString(dev, 16, 98, 1);
 
-        // --- Column 1: Account Profile Card ---
-        tftInstance->fillRoundRect(c1X, 62, colW, 110, 6, CLOUD_CARD_BG);
-        tftInstance->drawRoundRect(c1X, 62, colW, 110, 6, CLOUD_CARD_BORDER);
+    tftInstance->setTextDatum(TR_DATUM);
+    tftInstance->setTextColor(C_AMBER, C_CARD);
+    tftInstance->drawString("AI: " + String(lim.dailyAiRemaining) + " left", sw - 16, 66, 1);
+    tftInstance->setTextColor(C_GREEN, C_CARD);
+    tftInstance->drawString("Drive: " + String(lim.storageRemainingBytes / 1024) + " KB", sw - 16, 82, 1);
 
-        tftInstance->setTextColor(TFT_WHITE, CLOUD_CARD_BG);
+    // 4 Quick Tiles (2x2)
+    int tileW = (cardW - 8) / 2;
+    int tileH = (sh < 260) ? 36 : 52;
+    int gridY = 122;
+    const char* titles[4] = { "KryonAI", "KryonBeam", "KryonDrive", "Usage Limits" };
+    const char* subs[4]   = { "Chat Assistant", "Chat With Others", "Cloud Files", "Quotas & Disk" };
+    uint16_t cols[4]      = { C_AMBER, C_GREEN, C_CYAN, C_BLUE };
+
+    for (int i = 0; i < 4; i++) {
+        int col = i % 2, row = i / 2;
+        int tx = 8 + col * (tileW + 8);
+        int ty = gridY + row * (tileH + 6);
+        tftInstance->fillRoundRect(tx, ty, tileW, tileH, 6, C_PANEL);
+        tftInstance->drawRoundRect(tx, ty, tileW, tileH, 6, cols[i]);
         tftInstance->setTextDatum(TL_DATUM);
-        String uName = KryonCloudManager::getUserName();
-        if (uName.length() > 16) uName = uName.substring(0, 14) + "..";
-        tftInstance->drawString(uName.c_str(), c1X + 8, 68, 2);
-
-        tftInstance->setTextColor(CLOUD_TEXT_MUTED, CLOUD_CARD_BG);
-        String email = KryonCloudManager::getAccountEmail();
-        if (email.length() > 18) email = email.substring(0, 16) + "..";
-        tftInstance->drawString(email.c_str(), c1X + 8, 88, 1);
-
-        tftInstance->setTextColor(TFT_YELLOW, CLOUD_CARD_BG);
-        tftInstance->drawString(("@" + KryonCloudManager::getBeamHandle()).c_str(), c1X + 8, 106, 2);
-
-        tftInstance->setTextColor(TFT_GREEN, CLOUD_CARD_BG);
-        tftInstance->drawString("Status: Verified Node", c1X + 8, 132, 1);
-
-        // --- Column 1: Action Buttons below Profile Card ---
-        int btnY = 180;
-        int btnH = 34;
-        int b1W = (colW - 6) / 2;
-
-        tftInstance->fillRoundRect(c1X, btnY, b1W, btnH, 5, CLOUD_ACCENT_BLUE);
-        tftInstance->setTextColor(TFT_WHITE, CLOUD_ACCENT_BLUE);
-        tftInstance->setTextDatum(MC_DATUM);
-        tftInstance->drawString("Sync", c1X + b1W / 2, btnY + btnH / 2, 2);
-
-        tftInstance->fillRoundRect(c1X + b1W + 6, btnY, b1W, btnH, 5, 0x9000);
-        tftInstance->setTextColor(TFT_WHITE, 0x9000);
-        tftInstance->drawString("Unpair", c1X + b1W + 6 + b1W / 2, btnY + btnH / 2, 2);
-
-        // --- Column 2: Live Quotas Summary Card ---
-        tftInstance->fillRoundRect(c2X, 62, colW, 152, 6, CLOUD_CARD_BG);
-        tftInstance->drawRoundRect(c2X, 62, colW, 152, 6, CLOUD_CARD_BORDER);
-
-        tftInstance->setTextColor(TFT_WHITE, CLOUD_CARD_BG);
-        tftInstance->setTextDatum(TL_DATUM);
-        tftInstance->drawString("Daily AI Quota:", c2X + 8, 68, 2);
-
-        tftInstance->setTextColor(TFT_YELLOW, CLOUD_CARD_BG);
-        tftInstance->setTextDatum(TR_DATUM);
-        tftInstance->drawString((String(lim.dailyAiRemaining) + " left").c_str(), c2X + colW - 8, 68, 2);
-
-        int barTrackW = colW - 16;
-        tftInstance->drawRoundRect(c2X + 8, 88, barTrackW, 8, 3, CLOUD_CARD_BORDER);
-        tftInstance->fillRect(c2X + 9, 89, barTrackW - 2, 6, CLOUD_TRACK_BG);
-        int aiW = (lim.dailyAiLimit > 0) ? (lim.dailyAiUsed * (barTrackW - 2)) / lim.dailyAiLimit : 0;
-        if (aiW > barTrackW - 2) aiW = barTrackW - 2;
-        if (aiW > 0) {
-            uint16_t aiBarColor = (aiW > (barTrackW * 85) / 100) ? TFT_RED : ((aiW > (barTrackW * 70) / 100) ? TFT_ORANGE : 0x07E0);
-            tftInstance->fillRoundRect(c2X + 9, 89, aiW, 6, 2, aiBarColor);
+        tftInstance->setTextColor(cols[i], C_PANEL);
+        tftInstance->drawString(titles[i], tx + 10, ty + 6, 2);
+        if (tileH >= 36) {
+            tftInstance->setTextColor(C_MUTED, C_PANEL);
+            tftInstance->drawString(subs[i], tx + 10, ty + 23, 1);
         }
-
-        tftInstance->setTextColor(TFT_WHITE, CLOUD_CARD_BG);
-        tftInstance->setTextDatum(TL_DATUM);
-        tftInstance->drawString("Cloud Storage:", c2X + 8, 106, 2);
-
-        tftInstance->setTextColor(TFT_GREEN, CLOUD_CARD_BG);
-        tftInstance->setTextDatum(TR_DATUM);
-        tftInstance->drawString((String(lim.storageRemainingBytes / 1024) + "K free").c_str(), c2X + colW - 8, 106, 2);
-
-        tftInstance->drawRoundRect(c2X + 8, 126, barTrackW, 8, 3, CLOUD_CARD_BORDER);
-        tftInstance->fillRect(c2X + 9, 127, barTrackW - 2, 6, CLOUD_TRACK_BG);
-        int strW = (lim.storageQuotaBytes > 0) ? (lim.storageUsedBytes * (barTrackW - 2)) / lim.storageQuotaBytes : 0;
-        if (strW > barTrackW - 2) strW = barTrackW - 2;
-        if (strW > 0) {
-            uint16_t strBarColor = (strW > (barTrackW * 85) / 100) ? TFT_RED : ((strW > (barTrackW * 70) / 100) ? TFT_ORANGE : 0x07E0);
-            tftInstance->fillRoundRect(c2X + 9, 127, strW, 6, 2, strBarColor);
-        }
-
-        tftInstance->setTextColor(CLOUD_TEXT_MUTED, CLOUD_CARD_BG);
-        tftInstance->setTextDatum(TL_DATUM);
-        tftInstance->drawString(("Total: " + String(lim.storageQuotaMb) + " MB Cloud Disk").c_str(), c2X + 8, 142, 1);
-
-    } else {
-        // Portrait Mode (e.g. 240x320)
-        int cardW = screenW - 16;
-        tftInstance->fillRoundRect(8, 62, cardW, 72, 6, CLOUD_CARD_BG);
-        tftInstance->drawRoundRect(8, 62, cardW, 72, 6, CLOUD_CARD_BORDER);
-        
-        tftInstance->setTextColor(TFT_WHITE, CLOUD_CARD_BG);
-        tftInstance->setTextDatum(TL_DATUM);
-        tftInstance->drawString(KryonCloudManager::getUserName().c_str(), 16, 68, 2);
-        
-        tftInstance->setTextColor(CLOUD_TEXT_MUTED, CLOUD_CARD_BG);
-        tftInstance->drawString(KryonCloudManager::getAccountEmail().c_str(), 16, 88, 2);
-
-        tftInstance->setTextColor(TFT_YELLOW, CLOUD_CARD_BG);
-        tftInstance->drawString(("Handle: " + KryonCloudManager::getBeamHandle()).c_str(), 16, 108, 2);
-
-        tftInstance->fillRoundRect(8, 140, cardW, 96, 6, CLOUD_CARD_BG);
-        tftInstance->drawRoundRect(8, 140, cardW, 96, 6, CLOUD_CARD_BORDER);
-
-        tftInstance->setTextColor(TFT_WHITE, CLOUD_CARD_BG);
-        tftInstance->setTextDatum(TL_DATUM);
-        tftInstance->drawString("Daily AI Quota:", 16, 146, 2);
-        tftInstance->setTextColor(TFT_YELLOW, CLOUD_CARD_BG);
-        tftInstance->drawString((String(lim.dailyAiRemaining) + " left").c_str(), cardW - 70, 146, 2);
-
-        int barTrackW = cardW - 16;
-        tftInstance->drawRoundRect(16, 166, barTrackW, 8, 3, CLOUD_CARD_BORDER);
-        tftInstance->fillRect(17, 167, barTrackW - 2, 6, CLOUD_TRACK_BG);
-        int aiW = (lim.dailyAiLimit > 0) ? (lim.dailyAiUsed * (barTrackW - 2)) / lim.dailyAiLimit : 0;
-        if (aiW > barTrackW - 2) aiW = barTrackW - 2;
-        if (aiW > 0) {
-            uint16_t aiBarColor = (aiW > (barTrackW * 85) / 100) ? TFT_RED : ((aiW > (barTrackW * 70) / 100) ? TFT_ORANGE : 0x07E0);
-            tftInstance->fillRoundRect(17, 167, aiW, 6, 2, aiBarColor);
-        }
-
-        tftInstance->setTextColor(TFT_WHITE, CLOUD_CARD_BG);
-        tftInstance->drawString("Cloud Storage:", 16, 182, 2);
-        tftInstance->setTextColor(TFT_GREEN, CLOUD_CARD_BG);
-        tftInstance->drawString((String(lim.storageRemainingBytes / 1024) + " KB free").c_str(), cardW - 90, 182, 2);
-
-        tftInstance->drawRoundRect(16, 202, barTrackW, 8, 3, CLOUD_CARD_BORDER);
-        tftInstance->fillRect(17, 203, barTrackW - 2, 6, CLOUD_TRACK_BG);
-        int strW = (lim.storageQuotaBytes > 0) ? (lim.storageUsedBytes * (barTrackW - 2)) / lim.storageQuotaBytes : 0;
-        if (strW > barTrackW - 2) strW = barTrackW - 2;
-        if (strW > 0) {
-            uint16_t strBarColor = (strW > (barTrackW * 85) / 100) ? TFT_RED : ((strW > (barTrackW * 70) / 100) ? TFT_ORANGE : 0x07E0);
-            tftInstance->fillRoundRect(17, 203, strW, 6, 2, strBarColor);
-        }
-
-        tftInstance->setTextColor(CLOUD_TEXT_MUTED, CLOUD_CARD_BG);
-        tftInstance->drawString("Node Status: Online & Verified", 16, 218, 1);
-
-        int btnW = (cardW - 8) / 2;
-        tftInstance->fillRoundRect(8, 244, btnW, 34, 5, CLOUD_ACCENT_BLUE);
-        tftInstance->setTextColor(TFT_WHITE, CLOUD_ACCENT_BLUE);
-        tftInstance->setTextDatum(MC_DATUM);
-        tftInstance->drawString("Sync Fresh", 8 + btnW / 2, 261, 2);
-
-        tftInstance->fillRoundRect(8 + btnW + 8, 244, btnW, 34, 5, 0x9000);
-        tftInstance->setTextColor(TFT_WHITE, 0x9000);
-        tftInstance->drawString("Unpair Board", 8 + btnW + 8 + btnW / 2, 261, 2);
     }
+
+    // Bottom Sync / Unpair buttons
+    int btnY = sh - 34;
+    tftInstance->fillRoundRect(8, btnY, tileW, 26, 5, C_BLUE);
+    tftInstance->setTextDatum(MC_DATUM);
+    tftInstance->setTextColor(TFT_WHITE, C_BLUE);
+    tftInstance->drawString("Sync Fresh", 8 + tileW / 2, btnY + 13, 1);
+
+    tftInstance->fillRoundRect(8 + tileW + 8, btnY, tileW, 26, 5, 0x9000);
+    tftInstance->setTextColor(TFT_WHITE, 0x9000);
+    tftInstance->drawString("Unpair", 8 + tileW + 8 + tileW / 2, btnY + 13, 1);
+    tftInstance->setTextDatum(TL_DATUM);
 }
 
 void KryonCloudUI::handleOverviewTouch(uint16_t x, uint16_t y) {
-    if (y < 56) {
-        handleTopNavTouch(x, y);
-        return;
-    }
+    if (y <= 50) { handleTopNavTouch(x, y); return; }
+    int sw = tftInstance->width();
+    int sh = tftInstance->height();
+    int cardW = sw - 16;
+    int tileW = (cardW - 8) / 2;
+    int tileH = (sh < 260) ? 36 : 52;
+    int gridY = 122;
 
-    int screenW = tftInstance->width();
-    int screenH = tftInstance->height();
-    bool isLandscape = (screenH < 260);
-
-    if (isLandscape) {
-        int colW = (screenW - 24) / 2;
-        int c1X = 8;
-        int btnY = 180;
-        int btnH = 34;
-        int b1W = (colW - 6) / 2;
-
-        if (y >= btnY && y <= btnY + btnH) {
-            if (x >= c1X && x <= c1X + b1W) {
-                // Sync
-                tftInstance->fillRect(c1X, btnY, b1W, btnH, 0x0215);
-                tftInstance->setTextColor(TFT_YELLOW, 0x0215);
-                tftInstance->setTextDatum(MC_DATUM);
-                tftInstance->drawString("Syncing...", c1X + b1W / 2, btnY + btnH / 2, 2);
-                KryonCloudManager::syncAllFreshData();
-                drawOverviewScreen();
-            } else if (x >= c1X + b1W + 6 && x <= c1X + 2 * b1W + 6) {
-                // Unpair
-                KryonCloudManager::unpair();
-                resetToHome();
-                draw();
-            }
-        }
-    } else {
-        int cardW = screenW - 16;
-        int btnW = (cardW - 8) / 2;
-        if (y >= 244 && y <= 278) {
-            if (x >= 8 && x <= 8 + btnW) {
-                // Sync Fresh Data
-                tftInstance->fillRect(8, 244, btnW, 34, 0x0215);
-                tftInstance->setTextColor(TFT_YELLOW, 0x0215);
-                tftInstance->setTextDatum(MC_DATUM);
-                tftInstance->drawString("Syncing...", 8 + btnW / 2, 261, 2);
-                KryonCloudManager::syncAllFreshData();
-                drawOverviewScreen();
-            } else if (x >= 8 + btnW + 8 && x <= 8 + 2 * btnW + 8) {
-                // Unpair Device
-                KryonCloudManager::unpair();
-                resetToHome();
-                draw();
-            }
-        }
-    }
-}
-
-// ============================================================================
-// ============================================================================
-// 3. KRYONAI SCREEN (Interactive Studio with Keyboard & Smooth Scrolling)
-// ============================================================================
-void KryonCloudUI::drawKryonAIScreen() {
-    int screenW = tftInstance->width();
-    int screenH = tftInstance->height();
-    bool isLandscape = (screenH < 260);
-
-    tftInstance->fillRect(0, 57, screenW, screenH - 57, CLOUD_BG);
-
-    int cardW = screenW - 16;
-    int promptH = isLandscape ? 32 : 40;
-
-    // Prompt Card (Tap to edit)
-    tftInstance->fillRoundRect(8, 60, cardW, promptH, 5, CLOUD_CARD_BG);
-    tftInstance->drawRoundRect(8, 60, cardW, promptH, 5, CLOUD_ACCENT_BLUE);
-    
-    tftInstance->setTextColor(TFT_YELLOW, CLOUD_CARD_BG);
-    tftInstance->setTextDatum(TL_DATUM);
-    tftInstance->drawString("Prompt (Tap to type):", 14, 62, 1);
-    
-    tftInstance->setTextColor(TFT_WHITE, CLOUD_CARD_BG);
-    String dispPrompt = aiConsolePrompt;
-    int maxPromptLen = isLandscape ? 38 : 28;
-    if ((int)dispPrompt.length() > maxPromptLen) dispPrompt = dispPrompt.substring(0, maxPromptLen - 3) + "...";
-    tftInstance->drawString(dispPrompt.c_str(), 14, isLandscape ? 74 : 78, 2);
-
-    // Action Buttons: "Ask AI" + "Clear" + "UP" + "DN"
-    int btnY = isLandscape ? 96 : 106;
-    int btnH = isLandscape ? 24 : 26;
-
-    tftInstance->fillRoundRect(8, btnY, 76, btnH, 4, CLOUD_ACCENT_BLUE);
-    tftInstance->setTextColor(TFT_WHITE, CLOUD_ACCENT_BLUE);
-    tftInstance->setTextDatum(MC_DATUM);
-    tftInstance->drawString("Ask AI", 46, btnY + btnH / 2, 2);
-
-    tftInstance->fillRoundRect(88, btnY, 46, btnH, 4, 0x6000);
-    tftInstance->setTextColor(TFT_WHITE, 0x6000);
-    tftInstance->drawString("Clear", 111, btnY + btnH / 2, 2);
-
-    tftInstance->fillRoundRect(138, btnY, 36, btnH, 4, CLOUD_PILL_INACT);
-    tftInstance->drawRoundRect(138, btnY, 36, btnH, 4, CLOUD_CARD_BORDER);
-    tftInstance->setTextColor(TFT_WHITE, CLOUD_PILL_INACT);
-    tftInstance->drawString("UP", 156, btnY + btnH / 2, 2);
-
-    tftInstance->fillRoundRect(178, btnY, 36, btnH, 4, CLOUD_PILL_INACT);
-    tftInstance->drawRoundRect(178, btnY, 36, btnH, 4, CLOUD_CARD_BORDER);
-    tftInstance->setTextColor(TFT_WHITE, CLOUD_PILL_INACT);
-    tftInstance->drawString("DN", 196, btnY + btnH / 2, 2);
-
-    const CloudLimits& lim = KryonCloudManager::getLimits();
-    tftInstance->setTextColor(CLOUD_TEXT_MUTED, CLOUD_BG);
-    tftInstance->setTextDatum(TR_DATUM);
-    tftInstance->drawString(("Daily AI: " + String(lim.dailyAiRemaining)).c_str(), screenW - 8, btnY + 4, 2);
-
-    // Response Window (Strictly bounded)
-    int respY = isLandscape ? 124 : 136;
-    int respH = isLandscape ? (screenH - respY - 6) : 146;
-
-    tftInstance->fillRoundRect(8, respY, cardW, respH, 5, CLOUD_CARD_BG);
-    tftInstance->drawRoundRect(8, respY, cardW, respH, 5, CLOUD_CARD_BORDER);
-
-    tftInstance->setTextColor(TFT_YELLOW, CLOUD_CARD_BG);
-    tftInstance->setTextDatum(TL_DATUM);
-    tftInstance->drawString("AI Response:", 14, respY + 2, 1);
-
-    // Render bounded text with scrolling
-    int wrapW = cardW - 14;
-    int wrapH = respH - 16;
-    drawWrappedText(aiConsoleResponse, 14, respY + 14, wrapW, wrapH, TFT_WHITE, 2, aiScrollOffset);
-
-    // Footer info for portrait mode
-    if (!isLandscape) {
-        tftInstance->setTextColor(CLOUD_TEXT_MUTED, CLOUD_BG);
-        tftInstance->setTextDatum(MC_DATUM);
-        tftInstance->drawString(("Daily AI Remaining: " + String(lim.dailyAiRemaining) + " / " + String(lim.dailyAiLimit)).c_str(), screenW / 2, screenH - 22, 1);
-    }
-}
-
-void KryonCloudUI::handleKryonAITouch(uint16_t x, uint16_t y) {
-    if (y < 56) {
-        handleTopNavTouch(x, y);
-        return;
-    }
-
-    int screenW = tftInstance->width();
-    int screenH = tftInstance->height();
-    bool isLandscape = (screenH < 260);
-
-    int cardW = screenW - 16;
-    int promptH = isLandscape ? 32 : 40;
-    int btnY = isLandscape ? 96 : 106;
-    int btnH = isLandscape ? 24 : 26;
-    int respY = isLandscape ? 124 : 136;
-    int respH = isLandscape ? (screenH - respY - 6) : 146;
-    int wrapW = cardW - 14;
-    int wrapH = respH - 16;
-    int maxLines = isLandscape ? 5 : 7;
-
-    // Tap prompt box -> Open Keyboard
-    if (y >= 60 && y <= 60 + promptH) {
-        String input = MyKeyboard::getString(aiConsolePrompt, "KryonAI Prompt:", 160);
-        if (input.length() > 0) {
-            aiConsolePrompt = input;
-        }
-        draw();
-        return;
-    }
-
-    // Action Buttons
-    if (y >= btnY && y <= btnY + btnH) {
-        if (x >= 8 && x <= 84) {
-            // Ask AI Button
-            if (!KryonCloudManager::isConnected()) {
-                aiConsoleResponse = "WiFi not connected! Connect in Settings.";
-                drawKryonAIScreen();
-                return;
-            }
-            if (!KryonCloudManager::isPaired()) {
-                aiConsoleResponse = "Device not paired! Pair in Overview tab first.";
-                drawKryonAIScreen();
-                return;
-            }
-
-            aiConsoleResponse = "";
-            aiScrollOffset = 0;
-            tftInstance->fillRect(10, respY + 14, wrapW, wrapH, CLOUD_CARD_BG);
-            tftInstance->setTextColor(TFT_YELLOW, CLOUD_CARD_BG);
-            tftInstance->setTextDatum(TL_DATUM);
-            tftInstance->drawString("Connecting & Streaming...", 14, respY + 14, 2);
-
-            aiStreamingActive = true;
-            KryonCloudAI::stream(
-                aiConsolePrompt,
-                [wrapW, wrapH, respY, maxLines](const String& token) {
-                    if (tftInstance) {
-                        aiConsoleResponse += token;
-                        int totalL = getTextLineCount(aiConsoleResponse, wrapW, 2);
-                        aiScrollOffset = (totalL > maxLines) ? (totalL - maxLines) : 0;
-                        tftInstance->fillRect(10, respY + 14, wrapW, wrapH, CLOUD_CARD_BG);
-                        drawWrappedText(aiConsoleResponse, 14, respY + 14, wrapW, wrapH, TFT_WHITE, 2, aiScrollOffset);
-                    }
-                },
-                [wrapW, wrapH, respY, maxLines](const String& fullText, const AiUsageStats& usage) {
-                    aiConsoleResponse = fullText;
-                    aiStreamingActive = false;
-                    int totalL = getTextLineCount(aiConsoleResponse, wrapW, 2);
-                    aiScrollOffset = (totalL > maxLines) ? (totalL - maxLines) : 0;
-                    if (tftInstance) {
-                        tftInstance->fillRect(10, respY + 14, wrapW, wrapH, CLOUD_CARD_BG);
-                        drawWrappedText(aiConsoleResponse, 14, respY + 14, wrapW, wrapH, TFT_WHITE, 2, aiScrollOffset);
-                    }
-                },
-                [wrapW, wrapH, respY](const String& err) {
-                    aiConsoleResponse = "Error: " + err;
-                    aiStreamingActive = false;
-                    if (tftInstance) {
-                        tftInstance->fillRect(10, respY + 14, wrapW, wrapH, CLOUD_CARD_BG);
-                        drawWrappedText(aiConsoleResponse, 14, respY + 14, wrapW, wrapH, TFT_WHITE, 2, 0);
-                    }
-                }
-            );
-            drawKryonAIScreen();
-            return;
-        } else if (x >= 88 && x <= 134) {
-            // Clear
-            aiConsoleResponse = "Ready. Tap 'Ask AI' or tap the prompt to edit.";
-            aiScrollOffset = 0;
-            drawKryonAIScreen();
-            return;
-        } else if (x >= 138 && x <= 174) {
-            // UP button
-            if (aiScrollOffset > 0) {
-                aiScrollOffset = max(0, aiScrollOffset - 2);
-                tftInstance->fillRect(10, respY + 14, wrapW, wrapH, CLOUD_CARD_BG);
-                drawWrappedText(aiConsoleResponse, 14, respY + 14, wrapW, wrapH, TFT_WHITE, 2, aiScrollOffset);
-            }
-            return;
-        } else if (x >= 178 && x <= 214) {
-            // DN button
-            int totalL = getTextLineCount(aiConsoleResponse, wrapW, 2);
-            if (aiScrollOffset < totalL - maxLines) {
-                aiScrollOffset = min(totalL - maxLines, aiScrollOffset + 2);
-                tftInstance->fillRect(10, respY + 14, wrapW, wrapH, CLOUD_CARD_BG);
-                drawWrappedText(aiConsoleResponse, 14, respY + 14, wrapW, wrapH, TFT_WHITE, 2, aiScrollOffset);
-            }
+    for (int i = 0; i < 4; i++) {
+        int col = i % 2, row = i / 2;
+        int tx = 8 + col * (tileW + 8);
+        int ty = gridY + row * (tileH + 6);
+        if ((int)x >= tx && (int)x <= tx + tileW && (int)y >= ty && (int)y <= ty + tileH) {
+            CloudUISubState targets[4] = {
+                CLOUD_STATE_KRYON_AI, CLOUD_STATE_KRYON_BEAM, CLOUD_STATE_STORAGE, CLOUD_STATE_LIMITS
+            };
+            currentSubState = targets[i];
+            s_scrollY = 0.0f; s_scrollTargetY = 0.0f;
+            draw();
             return;
         }
     }
 
-    // Tap in Response Window area to scroll smoothly
-    if (y >= respY && y <= respY + respH) {
-        int totalL = getTextLineCount(aiConsoleResponse, wrapW, 2);
-        if (y < respY + respH / 2) {
-            // Tap top half -> Scroll UP
-            if (aiScrollOffset > 0) {
-                aiScrollOffset = max(0, aiScrollOffset - 2);
-                tftInstance->fillRect(10, respY + 14, wrapW, wrapH, CLOUD_CARD_BG);
-                drawWrappedText(aiConsoleResponse, 14, respY + 14, wrapW, wrapH, TFT_WHITE, 2, aiScrollOffset);
-            }
+    int btnY = sh - 34;
+    if ((int)y >= btnY && (int)y <= btnY + 28) {
+        if ((int)x <= 8 + tileW) {
+            showLoadingScreen("Syncing Account...", 50);
+            KryonCloudManager::syncAllFreshData();
+            KryonCloudManager::fetchAccountLimits();
+            draw();
         } else {
-            // Tap bottom half -> Scroll DOWN
-            if (aiScrollOffset < totalL - maxLines) {
-                aiScrollOffset = min(totalL - maxLines, aiScrollOffset + 2);
-                tftInstance->fillRect(10, respY + 14, wrapW, wrapH, CLOUD_CARD_BG);
-                drawWrappedText(aiConsoleResponse, 14, respY + 14, wrapW, wrapH, TFT_WHITE, 2, aiScrollOffset);
-            }
-        }
-    }
-}
-
-// ============================================================================
-// 4. KRYONBEAM MESSENGER SCREEN (Direct Mailbox + Paginated #public Stream)
-// ============================================================================
-void KryonCloudUI::drawBeamScreen() {
-    int screenW = tftInstance->width();
-    int screenH = tftInstance->height();
-    bool isLandscape = (screenH < 260);
-
-    tftInstance->fillRect(0, 57, screenW, screenH - 57, CLOUD_BG);
-
-    if (beamViewingIndex >= 0) {
-        drawBeamDetailModal();
-        return;
-    }
-
-    if (beamComposing) {
-        drawBeamComposeModal();
-        return;
-    }
-
-    // Check toast expiration
-    if (beamStatusToast.length() > 0 && millis() - beamStatusToastTime > 3500) {
-        beamStatusToast = "";
-    }
-
-    // Row 1: Scope Switcher (Mailbox vs #public Stream)
-    int pillW = (screenW - 24) / 2;
-    tftInstance->fillRoundRect(8, 60, pillW, 24, 4, (!beamPublicScope) ? CLOUD_ACCENT_BLUE : CLOUD_PILL_INACT);
-    if (beamPublicScope) tftInstance->drawRoundRect(8, 60, pillW, 24, 4, CLOUD_CARD_BORDER);
-    tftInstance->setTextColor(TFT_WHITE, (!beamPublicScope) ? CLOUD_ACCENT_BLUE : CLOUD_PILL_INACT);
-    tftInstance->setTextDatum(MC_DATUM);
-    tftInstance->drawString("Direct Mailbox", 8 + pillW / 2, 72, 2);
-
-    tftInstance->fillRoundRect(8 + pillW + 8, 60, pillW, 24, 4, beamPublicScope ? CLOUD_ACCENT_BLUE : CLOUD_PILL_INACT);
-    if (!beamPublicScope) tftInstance->drawRoundRect(8 + pillW + 8, 60, pillW, 24, 4, CLOUD_CARD_BORDER);
-    tftInstance->setTextColor(TFT_WHITE, beamPublicScope ? CLOUD_ACCENT_BLUE : CLOUD_PILL_INACT);
-    tftInstance->drawString("#public Stream", 8 + pillW + 8 + pillW / 2, 72, 2);
-
-    // Row 2: Action Buttons
-    int bW = (screenW - 32) / 3;
-    tftInstance->fillRoundRect(8, 88, bW, 22, 4, CLOUD_ACCENT_BLUE);
-    tftInstance->setTextColor(TFT_WHITE, CLOUD_ACCENT_BLUE);
-    tftInstance->drawString("Compose", 8 + bW / 2, 99, 2);
-
-    tftInstance->fillRoundRect(8 + bW + 8, 88, bW, 22, 4, CLOUD_PILL_INACT);
-    tftInstance->drawRoundRect(8 + bW + 8, 88, bW, 22, 4, CLOUD_CARD_BORDER);
-    tftInstance->setTextColor(TFT_WHITE, CLOUD_PILL_INACT);
-    tftInstance->drawString("Refresh", 8 + bW + 8 + bW / 2, 99, 2);
-
-    int b3X = 8 + 2 * (bW + 8);
-    if (!beamPublicScope) {
-        tftInstance->fillRoundRect(b3X, 88, bW, 22, 4, 0x6000);
-        tftInstance->setTextColor(TFT_WHITE, 0x6000);
-        tftInstance->drawString("Clear All", b3X + bW / 2, 99, 2);
-    } else {
-        tftInstance->fillRoundRect(b3X, 88, bW, 22, 4, 0x03E0);
-        tftInstance->setTextColor(TFT_WHITE, 0x03E0);
-        tftInstance->drawString("Broadcast", b3X + bW / 2, 99, 2);
-    }
-
-    // Status Toast Banner (e.g. "Message Sent Successfully!")
-    int listY = 114;
-    if (beamStatusToast.length() > 0) {
-        bool isErr = beamStatusToast.indexOf("Failed") >= 0;
-        uint16_t toastBg = isErr ? TFT_RED : 0x03E0;
-        tftInstance->fillRoundRect(8, 112, screenW - 16, 20, 4, toastBg);
-        tftInstance->setTextColor(TFT_WHITE, toastBg);
-        tftInstance->setTextDatum(MC_DATUM);
-        tftInstance->drawString(beamStatusToast.c_str(), screenW / 2, 122, 2);
-        listY = 136;
-    }
-
-    int cardW = screenW - 16;
-    int cardH = isLandscape ? 34 : 40;
-    int cardGap = isLandscape ? 38 : 44;
-    int maxMsgs = isLandscape ? 2 : 3;
-
-    // Messages Area
-    if (!beamPublicScope) {
-        // Direct Mailbox
-        if (!beamInboxLoaded) {
-            tftInstance->setTextColor(TFT_YELLOW, CLOUD_BG);
-            tftInstance->setTextDatum(MC_DATUM);
-            tftInstance->drawString("Checking Mailbox...", screenW / 2, 160, 2);
-            beamInboxLoaded = KryonCloudManager::pollBeamInbox(cachedBeamMessages, 2);
-            tftInstance->fillRect(0, listY, screenW, screenH - listY, CLOUD_BG);
-        }
-
-        if (cachedBeamMessages.empty()) {
-            tftInstance->setTextColor(CLOUD_TEXT_MUTED, CLOUD_BG);
-            tftInstance->setTextDatum(MC_DATUM);
-            tftInstance->drawString("No Direct Messages", screenW / 2, 165, 2);
-            tftInstance->drawString("Tap 'Compose' to send @handle", screenW / 2, 188, 2);
-        } else {
-            int y = listY;
-            for (size_t i = 0; i < (size_t)maxMsgs && i < cachedBeamMessages.size(); i++) {
-                tftInstance->fillRoundRect(8, y, cardW, cardH, 4, CLOUD_CARD_BG);
-                tftInstance->drawRoundRect(8, y, cardW, cardH, 4, CLOUD_CARD_BORDER);
-
-                tftInstance->setTextColor(TFT_YELLOW, CLOUD_CARD_BG);
-                tftInstance->setTextDatum(TL_DATUM);
-                tftInstance->drawString(cachedBeamMessages[i].senderHandle.c_str(), 14, y + 4, 2);
-
-                uint16_t badgeColor = TFT_WHITE;
-                if (cachedBeamMessages[i].msgType == "ALERT") badgeColor = TFT_RED;
-                else if (cachedBeamMessages[i].msgType == "TELEMETRY") badgeColor = TFT_GREEN;
-                else if (cachedBeamMessages[i].msgType == "COMMAND") badgeColor = TFT_ORANGE;
-
-                tftInstance->setTextColor(badgeColor, CLOUD_CARD_BG);
-                tftInstance->setTextDatum(TR_DATUM);
-                tftInstance->drawString(("[" + cachedBeamMessages[i].msgType + "]").c_str(), cardW, y + 4, 2);
-
-                tftInstance->setTextColor(TFT_WHITE, CLOUD_CARD_BG);
-                tftInstance->setTextDatum(TL_DATUM);
-                String snippet = cachedBeamMessages[i].content;
-                int maxSnip = isLandscape ? 36 : 25;
-                if ((int)snippet.length() > maxSnip) snippet = snippet.substring(0, maxSnip - 3) + "...";
-                tftInstance->drawString(snippet.c_str(), 14, y + (isLandscape ? 17 : 21), 2);
-
-                y += cardGap;
-            }
-        }
-    } else {
-        // #public Stream (Paginated in safe 3-message chunks)
-        if (!beamPublicLoaded) {
-            tftInstance->setTextColor(TFT_YELLOW, CLOUD_BG);
-            tftInstance->setTextDatum(MC_DATUM);
-            tftInstance->drawString("Loading #public channel...", screenW / 2, 160, 2);
-            beamPublicLoaded = KryonCloudManager::pollPublicBeamMessages(cachedPublicMessages, "public", 3, beamPublicPage);
-            tftInstance->fillRect(0, listY, screenW, screenH - listY, CLOUD_BG);
-        }
-
-        if (cachedPublicMessages.empty()) {
-            tftInstance->setTextColor(CLOUD_TEXT_MUTED, CLOUD_BG);
-            tftInstance->setTextDatum(MC_DATUM);
-            tftInstance->drawString("No Messages on this page", screenW / 2, 165, 2);
-            tftInstance->drawString("Tap 'Broadcast' to post", screenW / 2, 188, 2);
-        } else {
-            int y = listY;
-            for (size_t i = 0; i < (size_t)maxMsgs && i < cachedPublicMessages.size(); i++) {
-                tftInstance->fillRoundRect(8, y, cardW, cardH, 4, CLOUD_CARD_BG);
-                tftInstance->drawRoundRect(8, y, cardW, cardH, 4, CLOUD_CARD_BORDER);
-
-                tftInstance->setTextColor(TFT_YELLOW, CLOUD_CARD_BG);
-                tftInstance->setTextDatum(TL_DATUM);
-                tftInstance->drawString(cachedPublicMessages[i].senderHandle.c_str(), 14, y + 4, 2);
-
-                tftInstance->setTextColor(CLOUD_BAR_STR, CLOUD_CARD_BG);
-                tftInstance->setTextDatum(TR_DATUM);
-                tftInstance->drawString("#public", cardW, y + 4, 2);
-
-                tftInstance->setTextColor(TFT_WHITE, CLOUD_CARD_BG);
-                tftInstance->setTextDatum(TL_DATUM);
-                String snippet = cachedPublicMessages[i].content;
-                int maxSnip = isLandscape ? 36 : 25;
-                if ((int)snippet.length() > maxSnip) snippet = snippet.substring(0, maxSnip - 3) + "...";
-                tftInstance->drawString(snippet.c_str(), 14, y + (isLandscape ? 17 : 21), 2);
-
-                y += cardGap;
-            }
-        }
-
-        // Pagination Bar
-        bool hasPrev = (beamPublicPage > 1);
-        bool hasNext = (cachedPublicMessages.size() == 3);
-        int pagY = isLandscape ? 190 : 252;
-        int pagH = 22;
-
-        tftInstance->fillRoundRect(8, pagY, 64, pagH, 3, hasPrev ? CLOUD_ACCENT_BLUE : CLOUD_PILL_INACT);
-        if (!hasPrev) tftInstance->drawRoundRect(8, pagY, 64, pagH, 3, CLOUD_CARD_BORDER);
-        tftInstance->setTextColor(hasPrev ? TFT_WHITE : CLOUD_TEXT_MUTED, hasPrev ? CLOUD_ACCENT_BLUE : CLOUD_PILL_INACT);
-        tftInstance->setTextDatum(MC_DATUM);
-        tftInstance->drawString("< Prev", 40, pagY + pagH / 2, 2);
-
-        tftInstance->setTextColor(TFT_YELLOW, CLOUD_BG);
-        tftInstance->drawString(("Page " + String(beamPublicPage)).c_str(), screenW / 2, pagY + pagH / 2, 2);
-
-        tftInstance->fillRoundRect(screenW - 72, pagY, 64, pagH, 3, hasNext ? CLOUD_ACCENT_BLUE : CLOUD_PILL_INACT);
-        if (!hasNext) tftInstance->drawRoundRect(screenW - 72, pagY, 64, pagH, 3, CLOUD_CARD_BORDER);
-        tftInstance->setTextColor(hasNext ? TFT_WHITE : CLOUD_TEXT_MUTED, hasNext ? CLOUD_ACCENT_BLUE : CLOUD_PILL_INACT);
-        tftInstance->drawString("Next >", screenW - 40, pagY + pagH / 2, 2);
-    }
-
-    tftInstance->setTextColor(CLOUD_TEXT_MUTED, CLOUD_BG);
-    tftInstance->setTextDatum(MC_DATUM);
-    tftInstance->drawString(("Node: " + KryonCloudManager::getBeamHandle() + (beamPublicScope ? " | #public" : " | Mailbox")).c_str(), screenW / 2, screenH - 12, 1);
-}
-
-void KryonCloudUI::drawBeamDetailModal() {
-    int screenW = tftInstance->width();
-    int screenH = tftInstance->height();
-    const auto& msgList = beamPublicScope ? cachedPublicMessages : cachedBeamMessages;
-    if (beamViewingIndex < 0 || (size_t)beamViewingIndex >= msgList.size()) return;
-    const auto& msg = msgList[beamViewingIndex];
-
-    int modalW = screenW - 20;
-    int modalH = screenH - 66;
-    int modalX = 10;
-    int modalY = 60;
-
-    tftInstance->fillRoundRect(modalX, modalY, modalW, modalH, 6, CLOUD_CARD_BG);
-    tftInstance->drawRoundRect(modalX, modalY, modalW, modalH, 6, CLOUD_ACCENT_BLUE);
-
-    tftInstance->setTextColor(TFT_YELLOW, CLOUD_CARD_BG);
-    tftInstance->setTextDatum(TL_DATUM);
-    tftInstance->drawString(("From: " + msg.senderHandle).c_str(), modalX + 8, modalY + 6, 2);
-
-    tftInstance->setTextColor(TFT_WHITE, CLOUD_CARD_BG);
-    tftInstance->drawString(beamPublicScope ? "Channel: #public" : ("Type: [" + msg.msgType + "]").c_str(), modalX + 8, modalY + 24, 2);
-
-    // Message Body (Safely bounded)
-    int bodyY = modalY + 44;
-    int bodyH = modalH - 78;
-    tftInstance->fillRoundRect(modalX + 6, bodyY, modalW - 12, bodyH, 4, CLOUD_BG);
-    tftInstance->drawRoundRect(modalX + 6, bodyY, modalW - 12, bodyH, 4, CLOUD_CARD_BORDER);
-    drawWrappedText(msg.content, modalX + 10, bodyY + 4, modalW - 20, bodyH - 8, TFT_WHITE, 2);
-
-    // Close Button
-    int btnY = modalY + modalH - 30;
-    tftInstance->fillRoundRect(modalX + 6, btnY, modalW - 12, 26, 4, CLOUD_ACCENT_BLUE);
-    tftInstance->setTextColor(TFT_WHITE, CLOUD_ACCENT_BLUE);
-    tftInstance->setTextDatum(MC_DATUM);
-    tftInstance->drawString("CLOSE MESSAGE", screenW / 2, btnY + 13, 2);
-}
-
-void KryonCloudUI::drawBeamComposeModal() {
-    int screenW = tftInstance->width();
-    int screenH = tftInstance->height();
-    int modalW = screenW - 20;
-    int modalH = screenH - 66;
-    int modalX = 10;
-    int modalY = 60;
-
-    tftInstance->fillRoundRect(modalX, modalY, modalW, modalH, 6, CLOUD_CARD_BG);
-    tftInstance->drawRoundRect(modalX, modalY, modalW, modalH, 6, CLOUD_ACCENT_BLUE);
-
-    tftInstance->setTextColor(TFT_WHITE, CLOUD_CARD_BG);
-    tftInstance->setTextDatum(TC_DATUM);
-    tftInstance->drawString(beamPublicScope ? "Public Broadcast" : "Direct Message", screenW / 2, modalY + 6, 2);
-
-    // Recipient Box
-    tftInstance->setTextColor(CLOUD_TEXT_MUTED, CLOUD_CARD_BG);
-    tftInstance->setTextDatum(TL_DATUM);
-    tftInstance->drawString(beamPublicScope ? "Channel:" : "Recipient (@handle):", modalX + 8, modalY + 24, 1);
-    
-    int targetBoxY = modalY + 38;
-    tftInstance->fillRoundRect(modalX + 6, targetBoxY, modalW - 12, 24, 3, CLOUD_BG);
-    tftInstance->drawRoundRect(modalX + 6, targetBoxY, modalW - 12, 24, 3, CLOUD_CARD_BORDER);
-    tftInstance->setTextColor(TFT_YELLOW, CLOUD_BG);
-    if (beamPublicScope) {
-        tftInstance->drawString("#public (Global Channel)", modalX + 12, targetBoxY + 4, 2);
-    } else {
-        String dispTarget = (beamTargetHandle.length() > 0) ? beamTargetHandle : "Tap to enter @handle";
-        tftInstance->drawString(dispTarget.c_str(), modalX + 12, targetBoxY + 4, 2);
-    }
-
-    // Content Box
-    int bodyLabelY = targetBoxY + 28;
-    tftInstance->setTextColor(CLOUD_TEXT_MUTED, CLOUD_CARD_BG);
-    tftInstance->drawString("Message Body (Tap to type):", modalX + 8, bodyLabelY, 1);
-
-    int bodyY = bodyLabelY + 14;
-    int bodyH = modalH - (bodyY - modalY) - 34;
-    tftInstance->fillRoundRect(modalX + 6, bodyY, modalW - 12, bodyH, 3, CLOUD_BG);
-    tftInstance->drawRoundRect(modalX + 6, bodyY, modalW - 12, bodyH, 3, CLOUD_CARD_BORDER);
-    tftInstance->setTextColor(TFT_WHITE, CLOUD_BG);
-    String dispBody = (beamContent.length() > 0) ? beamContent : "Tap to type message...";
-    drawWrappedText(dispBody, modalX + 10, bodyY + 4, modalW - 20, bodyH - 8, TFT_WHITE, 2);
-
-    // Send & Cancel
-    int btnY = modalY + modalH - 28;
-    int btnW = (modalW - 18) / 2;
-    tftInstance->fillRoundRect(modalX + 6, btnY, btnW, 24, 4, CLOUD_ACCENT_BLUE);
-    tftInstance->setTextColor(TFT_WHITE, CLOUD_ACCENT_BLUE);
-    tftInstance->setTextDatum(MC_DATUM);
-    tftInstance->drawString("SEND", modalX + 6 + btnW / 2, btnY + 12, 2);
-
-    tftInstance->fillRoundRect(modalX + 6 + btnW + 6, btnY, btnW, 24, 4, 0x6000);
-    tftInstance->setTextColor(TFT_WHITE, 0x6000);
-    tftInstance->drawString("CANCEL", modalX + 6 + btnW + 6 + btnW / 2, btnY + 12, 2);
-}
-
-void KryonCloudUI::handleBeamTouch(uint16_t x, uint16_t y) {
-    if (y < 56) {
-        handleTopNavTouch(x, y);
-        return;
-    }
-
-    int screenW = tftInstance->width();
-    int screenH = tftInstance->height();
-    bool isLandscape = (screenH < 260);
-
-    int modalW = screenW - 20;
-    int modalH = screenH - 66;
-    int modalX = 10;
-    int modalY = 60;
-
-    if (beamViewingIndex >= 0) {
-        int btnY = modalY + modalH - 32;
-        if (y >= btnY - 4 && y <= btnY + 30) {
-            beamViewingIndex = -1;
-            drawBeamScreen();
-        }
-        return;
-    }
-
-    if (beamComposing) {
-        int targetBoxY = modalY + 38;
-        // Target handle tap (Direct messaging only)
-        if (y >= targetBoxY && y <= targetBoxY + 26 && !beamPublicScope) {
-            String res = MyKeyboard::getString(beamTargetHandle, "Recipient (@handle):", 32);
-            drawTopNav();
-            tftInstance->fillRect(0, 57, screenW, screenH - 57, CLOUD_BG);
-            if (res.length() > 0) beamTargetHandle = res;
-            drawBeamComposeModal();
-            return;
-        }
-
-        // Body tap
-        int bodyLabelY = targetBoxY + 28;
-        int bodyY = bodyLabelY + 14;
-        int bodyH = modalH - (bodyY - modalY) - 34;
-        if (y >= bodyY && y <= bodyY + bodyH) {
-            String res = MyKeyboard::getString(beamContent, "Message Body:", 120);
-            drawTopNav();
-            tftInstance->fillRect(0, 57, screenW, screenH - 57, CLOUD_BG);
-            if (res.length() > 0) beamContent = res;
-            drawBeamComposeModal();
-            return;
-        }
-
-        // Action Buttons (Send / Cancel)
-        int btnY = modalY + modalH - 30;
-        int btnW = (modalW - 18) / 2;
-        if (y >= btnY && y <= btnY + 28) {
-            if (x >= modalX + 6 && x <= modalX + 6 + btnW) {
-                // Send Message
-                bool ok = false;
-                if (beamPublicScope || beamTargetHandle == "#public" || beamTargetHandle.equalsIgnoreCase("public")) {
-                    ok = KryonCloudManager::broadcastPublicBeam(beamContent, "public");
-                    beamStatusToast = ok ? "Broadcast Posted to #public!" : "Broadcast Failed!";
-                } else {
-                    String target = (beamTargetHandle.length() > 0) ? beamTargetHandle : "@node";
-                    ok = KryonCloudManager::sendBeamMessage(target, beamContent, "TEXT");
-                    beamStatusToast = ok ? "Message Sent to " + target + "!" : "Message Send Failed!";
-                }
-                beamStatusToastTime = millis();
-                beamComposing = false;
-                beamInboxLoaded = false;
-                beamPublicLoaded = false;
-                drawBeamScreen();
-            } else if (x >= modalX + 6 + btnW + 6 && x <= modalX + 6 + 2 * btnW + 6) {
-                beamComposing = false;
-                drawBeamScreen();
-            }
-        }
-        return;
-    }
-
-    // Row 1: Scope Switcher touches (y: 58 - 84)
-    int pillW = (screenW - 24) / 2;
-    if (y >= 58 && y <= 84) {
-        if (x >= 8 && x <= 8 + pillW) {
-            if (beamPublicScope) {
-                beamPublicScope = false;
-                beamInboxLoaded = false;
-                drawBeamScreen();
-            }
-        } else if (x >= 8 + pillW + 8 && x <= 8 + 2 * pillW + 8) {
-            if (!beamPublicScope) {
-                beamPublicScope = true;
-                beamPublicLoaded = false;
-                beamPublicPage = 1;
-                drawBeamScreen();
-            }
-        }
-        return;
-    }
-
-    // Row 2: Action Buttons (y: 86 - 110)
-    int bW = (screenW - 32) / 3;
-    if (y >= 86 && y <= 110) {
-        if (x >= 8 && x <= 8 + bW) {
-            // Compose
-            beamComposing = true;
-            if (beamPublicScope) {
-                beamTargetHandle = "#public";
-            } else if (beamTargetHandle == "#public" || beamTargetHandle == "*") {
-                beamTargetHandle = "";
-            }
-            drawBeamComposeModal();
-        } else if (x >= 8 + bW + 8 && x <= 8 + 2 * bW + 8) {
-            // Refresh
-            if (beamPublicScope) beamPublicLoaded = false;
-            else beamInboxLoaded = false;
-            drawBeamScreen();
-        } else if (x >= 8 + 2 * (bW + 8) && x <= 8 + 3 * bW + 16) {
-            if (!beamPublicScope) {
-                // Clear All / Ack
-                std::vector<String> ackIds;
-                for (const auto& m : cachedBeamMessages) ackIds.push_back(m.id);
-                if (!ackIds.empty()) {
-                    KryonCloudManager::acknowledgeBeamMessages(ackIds);
-                    cachedBeamMessages.clear();
-                }
-                drawBeamScreen();
-            } else {
-                // Broadcast directly to #public
-                beamTargetHandle = "#public";
-                beamComposing = true;
-                drawBeamComposeModal();
-            }
-        }
-        return;
-    }
-
-    // Pagination Row touches for #public Stream
-    int pagY = isLandscape ? 190 : 252;
-    if (beamPublicScope && y >= pagY - 4 && y <= pagY + 26) {
-        if (x >= 8 && x <= 74) {
-            if (beamPublicPage > 1) {
-                beamPublicPage--;
-                beamPublicLoaded = false;
-                drawBeamScreen();
-            }
-            return;
-        } else if (x >= screenW - 74 && x <= screenW - 8) {
-            if (cachedPublicMessages.size() == 3) {
-                beamPublicPage++;
-                beamPublicLoaded = false;
-                drawBeamScreen();
-            }
-            return;
-        }
-    }
-
-    // Tap on a message card
-    int startY = (beamStatusToast.length() > 0) ? 136 : 114;
-    int cardGap = isLandscape ? 38 : 44;
-    int maxMsgs = isLandscape ? 2 : 3;
-    if (y >= startY && y <= startY + maxMsgs * cardGap) {
-        int idx = (y - startY) / cardGap;
-        const auto& list = beamPublicScope ? cachedPublicMessages : cachedBeamMessages;
-        if (idx >= 0 && (size_t)idx < list.size() && idx < maxMsgs) {
-            beamViewingIndex = idx;
-            drawBeamDetailModal();
-        }
-    }
-}
-
-// ============================================================================
-// 5. CLOUD STORAGE EXPLORER SCREEN (With Device Config Backup & Restore)
-// ============================================================================
-void KryonCloudUI::drawStorageScreen() {
-    int screenW = tftInstance->width();
-    int screenH = tftInstance->height();
-    bool isLandscape = (screenH < 260);
-
-    tftInstance->fillRect(0, 57, screenW, screenH - 57, CLOUD_BG);
-
-    // Check toast expiration
-    if (storageStatusToast.length() > 0 && millis() - storageStatusToastTime > 3500) {
-        storageStatusToast = "";
-    }
-
-    // Row 1: Scope Switcher (Shared vs Device)
-    int pillW = (screenW - 24) / 2;
-    tftInstance->fillRoundRect(8, 60, pillW, 22, 4, storageScopeDevice ? CLOUD_PILL_INACT : CLOUD_ACCENT_BLUE);
-    if (storageScopeDevice) tftInstance->drawRoundRect(8, 60, pillW, 22, 4, CLOUD_CARD_BORDER);
-    tftInstance->setTextColor(TFT_WHITE, storageScopeDevice ? CLOUD_PILL_INACT : CLOUD_ACCENT_BLUE);
-    tftInstance->setTextDatum(MC_DATUM);
-    tftInstance->drawString("Shared (/cloud)", 8 + pillW / 2, 71, 2);
-
-    tftInstance->fillRoundRect(8 + pillW + 8, 60, pillW, 22, 4, storageScopeDevice ? CLOUD_ACCENT_BLUE : CLOUD_PILL_INACT);
-    if (!storageScopeDevice) tftInstance->drawRoundRect(8 + pillW + 8, 60, pillW, 22, 4, CLOUD_CARD_BORDER);
-    tftInstance->setTextColor(TFT_WHITE, storageScopeDevice ? CLOUD_ACCENT_BLUE : CLOUD_PILL_INACT);
-    tftInstance->drawString("Device (/device)", 8 + pillW + 8 + pillW / 2, 71, 2);
-
-    // Row 2: Backup & Restore Action Buttons
-    tftInstance->fillRoundRect(8, 86, pillW, 22, 4, CLOUD_ACCENT_BLUE);
-    tftInstance->setTextColor(TFT_WHITE, CLOUD_ACCENT_BLUE);
-    tftInstance->drawString("Create Backup", 8 + pillW / 2, 97, 2);
-
-    tftInstance->fillRoundRect(8 + pillW + 8, 86, pillW, 22, 4, 0x03E0);
-    tftInstance->setTextColor(TFT_WHITE, 0x03E0);
-    tftInstance->drawString("Restore Backup", 8 + pillW + 8 + pillW / 2, 97, 2);
-
-    // Status Toast Banner
-    int listY = 112;
-    if (storageStatusToast.length() > 0) {
-        bool isErr = (storageStatusToast.indexOf("Failed") >= 0 || storageStatusToast.indexOf("No ") >= 0);
-        uint16_t toastBg = isErr ? TFT_RED : 0x03E0;
-        tftInstance->fillRoundRect(8, 110, screenW - 16, 20, 4, toastBg);
-        tftInstance->setTextColor(TFT_WHITE, toastBg);
-        tftInstance->drawString(storageStatusToast.c_str(), screenW / 2, 120, 2);
-        listY = 134;
-    }
-
-    if (!manifestLoaded) {
-        tftInstance->setTextColor(TFT_YELLOW, CLOUD_BG);
-        tftInstance->setTextDatum(MC_DATUM);
-        tftInstance->drawString("Fetching Manifest...", screenW / 2, 160, 2);
-        manifestLoaded = KryonCloudManager::fetchStorageManifest(cachedSharedFiles, cachedDeviceFiles);
-        tftInstance->fillRect(0, listY, screenW, screenH - listY, CLOUD_BG);
-    }
-
-    const auto& list = storageScopeDevice ? cachedDeviceFiles : cachedSharedFiles;
-    int cardW = screenW - 16;
-    int cardH = isLandscape ? 26 : 34;
-    int cardGap = isLandscape ? 30 : 38;
-    int maxFiles = isLandscape ? 3 : 4;
-
-    if (list.empty()) {
-        tftInstance->setTextColor(CLOUD_TEXT_MUTED, CLOUD_BG);
-        tftInstance->setTextDatum(MC_DATUM);
-        tftInstance->drawString("No Files in this scope", screenW / 2, 165, 2);
-        tftInstance->drawString(storageScopeDevice ? "Tap 'Create Backup' to sync" : "Upload via Web Server", screenW / 2, 188, 2);
-    } else {
-        int y = listY;
-        for (size_t i = 0; i < (size_t)maxFiles && i < list.size(); i++) {
-            tftInstance->fillRoundRect(8, y, cardW, cardH, 4, CLOUD_CARD_BG);
-            tftInstance->drawRoundRect(8, y, cardW, cardH, 4, CLOUD_CARD_BORDER);
-
-            tftInstance->setTextColor(TFT_WHITE, CLOUD_CARD_BG);
-            tftInstance->setTextDatum(TL_DATUM);
-            String fn = list[i].filename;
-            int maxFn = isLandscape ? 30 : 20;
-            if ((int)fn.length() > maxFn) fn = fn.substring(0, maxFn - 3) + "...";
-            tftInstance->drawString(fn.c_str(), 14, y + (isLandscape ? 5 : 8), 2);
-
-            tftInstance->setTextColor(TFT_GREEN, CLOUD_CARD_BG);
-            tftInstance->setTextDatum(TR_DATUM);
-            tftInstance->drawString((String(list[i].fileSize / 1024) + " KB").c_str(), cardW, y + (isLandscape ? 5 : 8), 2);
-
-            y += cardGap;
-        }
-    }
-
-    // Storage status footer
-    const CloudLimits& lim = KryonCloudManager::getLimits();
-    tftInstance->setTextColor(CLOUD_TEXT_MUTED, CLOUD_BG);
-    tftInstance->setTextDatum(MC_DATUM);
-    tftInstance->drawString(("Storage: " + String(lim.storageUsedBytes / 1024) + " KB / " + String(lim.storageQuotaMb) + " MB").c_str(), screenW / 2, screenH - 12, 1);
-}
-
-void KryonCloudUI::handleStorageTouch(uint16_t x, uint16_t y) {
-    if (y < 56) {
-        handleTopNavTouch(x, y);
-        return;
-    }
-
-    int screenW = tftInstance->width();
-    int screenH = tftInstance->height();
-    bool isLandscape = (screenH < 260);
-    int pillW = (screenW - 24) / 2;
-
-    // Scope Switcher (y: 58 - 82)
-    if (y >= 58 && y <= 82) {
-        if (x <= 8 + pillW && storageScopeDevice) {
-            storageScopeDevice = false;
-            drawStorageScreen();
-        } else if (x > 8 + pillW && !storageScopeDevice) {
-            storageScopeDevice = true;
-            drawStorageScreen();
-        }
-        return;
-    }
-
-    // Action Buttons (Create Backup & Restore Backup, y: 84 - 108)
-    if (y >= 84 && y <= 108) {
-        int modalW = min(260, screenW - 20);
-        int modalX = (screenW - modalW) / 2;
-        if (x >= 8 && x <= 8 + pillW) {
-            // Create Backup
-            tftInstance->fillRoundRect(modalX, 130, modalW, 65, 5, CLOUD_CARD_BG);
-            tftInstance->drawRoundRect(modalX, 130, modalW, 65, 5, CLOUD_ACCENT_BLUE);
-            tftInstance->setTextColor(TFT_YELLOW, CLOUD_CARD_BG);
-            tftInstance->setTextDatum(MC_DATUM);
-            tftInstance->drawString("Backing Up Configs...", screenW / 2, 162, 2);
-
-            bool ok = KryonCloudManager::createDeviceBackup();
-            storageStatusToast = ok ? "Backup Saved to Cloud!" : "Backup Failed / No Files";
-            storageStatusToastTime = millis();
-            manifestLoaded = false;
-            drawStorageScreen();
-            return;
-        } else if (x >= 8 + pillW + 8 && x <= 8 + 2 * pillW + 8) {
-            // Restore Backup
-            tftInstance->fillRoundRect(modalX, 130, modalW, 65, 5, CLOUD_CARD_BG);
-            tftInstance->drawRoundRect(modalX, 130, modalW, 65, 5, CLOUD_ACCENT_BLUE);
-            tftInstance->setTextColor(TFT_YELLOW, CLOUD_CARD_BG);
-            tftInstance->setTextDatum(MC_DATUM);
-            tftInstance->drawString("Restoring Backup...", screenW / 2, 162, 2);
-
-            bool ok = KryonCloudManager::restoreDeviceBackup();
-            storageStatusToast = ok ? "Backup Restored to Disk!" : "No Backup Found / Error";
-            storageStatusToastTime = millis();
-            drawStorageScreen();
-            return;
-        }
-    }
-
-    // File item click -> Download
-    int startY = (storageStatusToast.length() > 0) ? 134 : 112;
-    int cardGap = isLandscape ? 30 : 38;
-    int cardH = isLandscape ? 26 : 34;
-    int maxFiles = isLandscape ? 3 : 4;
-    if (y >= startY && y <= startY + maxFiles * cardGap) {
-        int idx = (y - startY) / cardGap;
-        const auto& list = storageScopeDevice ? cachedDeviceFiles : cachedSharedFiles;
-        if (idx >= 0 && idx < (int)list.size() && idx < maxFiles) {
-            tftInstance->fillRect(8, startY + idx * cardGap, screenW - 16, cardH, CLOUD_ACCENT_BLUE);
-            tftInstance->setTextColor(TFT_WHITE, CLOUD_ACCENT_BLUE);
-            tftInstance->setTextDatum(MC_DATUM);
-            tftInstance->drawString("Downloading...", screenW / 2, startY + idx * cardGap + cardH / 2, 2);
-
-            String localDest = "/local/cloud_" + list[idx].filename;
-            KryonCloudManager::downloadCloudFile(list[idx].path, localDest, list[idx].scope);
-            drawStorageScreen();
-        }
-    }
-}
-
-// ============================================================================
-// 6. USAGE & QUOTAS SCREEN
-// ============================================================================
-void KryonCloudUI::drawLimitsScreen() {
-    int screenW = tftInstance->width();
-    int screenH = tftInstance->height();
-    bool isLandscape = (screenH < 260);
-
-    tftInstance->fillRect(0, 57, screenW, screenH - 57, CLOUD_BG);
-
-    const CloudLimits& lim = KryonCloudManager::getLimits();
-
-    if (isLandscape) {
-        // High density dual-column layout for landscape
-        int colW = (screenW - 24) / 2;
-        int c1X = 8;
-        int c2X = c1X + colW + 8;
-        int cardH = 110;
-
-        // Card 1: AI Quota
-        tftInstance->fillRoundRect(c1X, 62, colW, cardH, 5, CLOUD_CARD_BG);
-        tftInstance->drawRoundRect(c1X, 62, colW, cardH, 5, CLOUD_CARD_BORDER);
-
-        tftInstance->setTextColor(TFT_WHITE, CLOUD_CARD_BG);
-        tftInstance->setTextDatum(TL_DATUM);
-        tftInstance->drawString("Daily AI Limit", c1X + 8, 68, 2);
-
-        tftInstance->setTextColor(TFT_YELLOW, CLOUD_CARD_BG);
-        tftInstance->setTextDatum(TR_DATUM);
-        tftInstance->drawString((String(lim.dailyAiUsed) + "/" + String(lim.dailyAiLimit)).c_str(), c1X + colW - 8, 68, 2);
-
-        int barTrackW = colW - 16;
-        int aiPct = (lim.dailyAiLimit > 0) ? (lim.dailyAiUsed * barTrackW) / lim.dailyAiLimit : 0;
-        if (aiPct > barTrackW) aiPct = barTrackW;
-        uint16_t aiBarColor = (aiPct > (barTrackW * 85) / 100) ? TFT_RED : ((aiPct > (barTrackW * 70) / 100) ? TFT_ORANGE : 0x07E0);
-
-        tftInstance->drawRoundRect(c1X + 8, 92, barTrackW, 8, 3, CLOUD_CARD_BORDER);
-        tftInstance->fillRect(c1X + 9, 93, barTrackW - 2, 6, CLOUD_TRACK_BG);
-        if (aiPct > 0) {
-            tftInstance->fillRoundRect(c1X + 9, 93, aiPct - 2, 6, 2, aiBarColor);
-        }
-
-        tftInstance->setTextColor(CLOUD_TEXT_MUTED, CLOUD_CARD_BG);
-        tftInstance->setTextDatum(TL_DATUM);
-        tftInstance->drawString(("Left: " + String(lim.dailyAiRemaining)).c_str(), c1X + 8, 108, 1);
-
-        // Card 2: Storage Quota
-        tftInstance->fillRoundRect(c2X, 62, colW, cardH, 5, CLOUD_CARD_BG);
-        tftInstance->drawRoundRect(c2X, 62, colW, cardH, 5, CLOUD_CARD_BORDER);
-
-        tftInstance->setTextColor(TFT_WHITE, CLOUD_CARD_BG);
-        tftInstance->drawString("Cloud Storage", c2X + 8, 68, 2);
-
-        tftInstance->setTextColor(TFT_GREEN, CLOUD_CARD_BG);
-        tftInstance->setTextDatum(TR_DATUM);
-        tftInstance->drawString((String(lim.storageQuotaMb) + " MB").c_str(), c2X + colW - 8, 68, 2);
-
-        int strPct = (lim.storageQuotaBytes > 0) ? (lim.storageUsedBytes * barTrackW) / lim.storageQuotaBytes : 0;
-        if (strPct > barTrackW) strPct = barTrackW;
-        uint16_t strBarColor = (strPct > (barTrackW * 85) / 100) ? TFT_RED : ((strPct > (barTrackW * 70) / 100) ? TFT_ORANGE : 0x07E0);
-
-        tftInstance->drawRoundRect(c2X + 8, 92, barTrackW, 8, 3, CLOUD_CARD_BORDER);
-        tftInstance->fillRect(c2X + 9, 93, barTrackW - 2, 6, CLOUD_TRACK_BG);
-        if (strPct > 0) {
-            tftInstance->fillRoundRect(c2X + 9, 93, strPct - 2, 6, 2, strBarColor);
-        }
-
-        tftInstance->setTextColor(CLOUD_TEXT_MUTED, CLOUD_CARD_BG);
-        tftInstance->setTextDatum(TL_DATUM);
-        tftInstance->drawString(("Free: " + String(lim.storageRemainingBytes / 1024) + " KB").c_str(), c2X + 8, 108, 1);
-
-        // Refresh Button
-        int btnY = 180;
-        tftInstance->fillRoundRect(8, btnY, screenW - 16, 32, 5, CLOUD_ACCENT_BLUE);
-        tftInstance->setTextColor(TFT_WHITE, CLOUD_ACCENT_BLUE);
-        tftInstance->setTextDatum(MC_DATUM);
-        tftInstance->drawString("REFRESH QUOTAS", screenW / 2, btnY + 16, 2);
-
-        tftInstance->setTextColor(CLOUD_TEXT_MUTED, CLOUD_BG);
-        tftInstance->drawString("KryonCloud Account Gateway", screenW / 2, screenH - 12, 1);
-
-    } else {
-        int cardW = screenW - 16;
-        tftInstance->fillRoundRect(8, 62, cardW, 68, 5, CLOUD_CARD_BG);
-        tftInstance->drawRoundRect(8, 62, cardW, 68, 5, CLOUD_CARD_BORDER);
-
-        tftInstance->setTextColor(TFT_WHITE, CLOUD_CARD_BG);
-        tftInstance->setTextDatum(TL_DATUM);
-        tftInstance->drawString("Daily AI Limit", 16, 68, 2);
-
-        tftInstance->setTextColor(TFT_YELLOW, CLOUD_CARD_BG);
-        tftInstance->drawString((String(lim.dailyAiUsed) + " / " + String(lim.dailyAiLimit) + " used").c_str(), cardW - 90, 68, 2);
-
-        int barTrackW = cardW - 16;
-        int aiPct = (lim.dailyAiLimit > 0) ? (lim.dailyAiUsed * barTrackW) / lim.dailyAiLimit : 0;
-        if (aiPct > barTrackW) aiPct = barTrackW;
-        uint16_t aiBarColor = (aiPct > (barTrackW * 85) / 100) ? TFT_RED : ((aiPct > (barTrackW * 70) / 100) ? TFT_ORANGE : 0x07E0);
-
-        tftInstance->drawRoundRect(16, 92, barTrackW, 10, 3, CLOUD_CARD_BORDER);
-        tftInstance->fillRect(17, 93, barTrackW - 2, 8, CLOUD_TRACK_BG);
-        if (aiPct > 0) {
-            tftInstance->fillRoundRect(17, 93, aiPct - 2, 8, 2, aiBarColor);
-        }
-
-        tftInstance->setTextColor(CLOUD_TEXT_MUTED, CLOUD_CARD_BG);
-        tftInstance->drawString(("Remaining Today: " + String(lim.dailyAiRemaining) + " requests").c_str(), 16, 110, 1);
-
-        // Storage Quota Card
-        tftInstance->fillRoundRect(8, 136, cardW, 68, 5, CLOUD_CARD_BG);
-        tftInstance->drawRoundRect(8, 136, cardW, 68, 5, CLOUD_CARD_BORDER);
-
-        tftInstance->setTextColor(TFT_WHITE, CLOUD_CARD_BG);
-        tftInstance->drawString("Cloud Storage", 16, 142, 2);
-
-        tftInstance->setTextColor(TFT_GREEN, CLOUD_CARD_BG);
-        tftInstance->drawString((String(lim.storageUsedBytes / 1024) + " KB / " + String(lim.storageQuotaMb) + " MB").c_str(), cardW - 110, 142, 2);
-
-        int strPct = (lim.storageQuotaBytes > 0) ? (lim.storageUsedBytes * barTrackW) / lim.storageQuotaBytes : 0;
-        if (strPct > barTrackW) strPct = barTrackW;
-        uint16_t strBarColor = (strPct > (barTrackW * 85) / 100) ? TFT_RED : ((strPct > (barTrackW * 70) / 100) ? TFT_ORANGE : 0x07E0);
-
-        tftInstance->drawRoundRect(16, 166, barTrackW, 10, 3, CLOUD_CARD_BORDER);
-        tftInstance->fillRect(17, 167, barTrackW - 2, 8, CLOUD_TRACK_BG);
-        if (strPct > 0) {
-            tftInstance->fillRoundRect(17, 167, strPct - 2, 8, 2, strBarColor);
-        }
-
-        tftInstance->setTextColor(CLOUD_TEXT_MUTED, CLOUD_CARD_BG);
-        tftInstance->drawString(("Free Space: " + String(lim.storageRemainingBytes / 1024) + " KB remaining").c_str(), 16, 184, 1);
-
-        // Reset Schedule & Health Card
-        tftInstance->fillRoundRect(8, 210, cardW, 44, 5, CLOUD_CARD_BG);
-        tftInstance->drawRoundRect(8, 210, cardW, 44, 5, CLOUD_CARD_BORDER);
-
-        tftInstance->setTextColor(TFT_YELLOW, CLOUD_CARD_BG);
-        tftInstance->drawString("Quota Reset:", 16, 216, 1);
-        tftInstance->setTextColor(TFT_WHITE, CLOUD_CARD_BG);
-        tftInstance->drawString("Daily at 00:00 UTC", 90, 216, 1);
-
-        tftInstance->setTextColor(TFT_YELLOW, CLOUD_CARD_BG);
-        tftInstance->drawString("Account Tier:", 16, 234, 1);
-        tftInstance->setTextColor(TFT_GREEN, CLOUD_CARD_BG);
-        tftInstance->drawString("Verified Hardware Node", 90, 234, 1);
-
-        // Refresh Quota Button
-        tftInstance->fillRoundRect(8, 260, cardW, 32, 5, CLOUD_ACCENT_BLUE);
-        tftInstance->setTextColor(TFT_WHITE, CLOUD_ACCENT_BLUE);
-        tftInstance->setTextDatum(MC_DATUM);
-        tftInstance->drawString("REFRESH QUOTAS", screenW / 2, 276, 2);
-
-        tftInstance->setTextColor(CLOUD_TEXT_MUTED, CLOUD_BG);
-        tftInstance->drawString("KryonCloud Account Gateway", screenW / 2, 304, 1);
-    }
-}
-
-void KryonCloudUI::handleLimitsTouch(uint16_t x, uint16_t y) {
-    if (y < 56) {
-        handleTopNavTouch(x, y);
-        return;
-    }
-
-    int screenH = tftInstance->height();
-    bool isLandscape = (screenH < 260);
-    int btnY = isLandscape ? 180 : 260;
-
-    if (y >= btnY && y <= btnY + 34) {
-        KryonCloudManager::fetchAccountLimits();
-        drawLimitsScreen();
-    }
-}
-
-// ============================================================================
-// 7. BAN / APPEAL STATUS SCREEN
-// ============================================================================
-void KryonCloudUI::drawBanStatusScreen() {
-    int screenW = tftInstance->width();
-    int screenH = tftInstance->height();
-    bool isLandscape = (screenH < 260);
-
-    tftInstance->fillScreen(CLOUD_BG);
-
-    // Frame & Header
-    tftInstance->drawRoundRect(3, 3, screenW - 6, screenH - 6, 5, CLOUD_CARD_BORDER);
-    tftInstance->fillRoundRect(6, 6, screenW - 12, 30, 5, CLOUD_NAV_BG);
-    tftInstance->drawRoundRect(6, 6, screenW - 12, 30, 5, cachedBanStatus.isBanned ? TFT_RED : CLOUD_ACCENT_BLUE);
-    tftInstance->setTextColor(cachedBanStatus.isBanned ? TFT_RED : TFT_WHITE, CLOUD_NAV_BG);
-    tftInstance->setTextDatum(MC_DATUM);
-    tftInstance->drawString(cachedBanStatus.isBanned ? "Account / Device Ban Notice" : "Security & Ban Status", screenW / 2, 21, 2);
-
-    if (cachedBanStatus.isBanned) {
-        bool isDeviceBan = cachedBanStatus.deviceBanned && !cachedBanStatus.accountBanned;
-        int cardH = isLandscape ? (screenH - 85) : 226;
-
-        // Card container
-        tftInstance->fillRoundRect(10, 42, screenW - 20, cardH, 6, CLOUD_CARD_BG);
-        tftInstance->drawRoundRect(10, 42, screenW - 20, cardH, 6, TFT_RED);
-
-        tftInstance->setTextColor(TFT_RED, CLOUD_CARD_BG);
-        tftInstance->setTextDatum(TC_DATUM);
-        tftInstance->drawString(isDeviceBan ? "DEVICE SUSPENDED" : "ACCOUNT SUSPENDED", screenW / 2, 48, 2);
-
-        // Ban Reason
-        tftInstance->setTextColor(TFT_YELLOW, CLOUD_CARD_BG);
-        tftInstance->setTextDatum(TL_DATUM);
-        tftInstance->drawString("Reason:", 16, 70, 1);
-        String reasonStr = (cachedBanStatus.banReason.length() > 0) ? cachedBanStatus.banReason : "Terms of Service Violation";
-        drawWrappedText(reasonStr, 16, 82, screenW - 32, 28, TFT_WHITE, 1);
-
-        // Instruction Box
-        int instBoxY = isLandscape ? 112 : 122;
-        int instBoxH = isLandscape ? (cardH - (instBoxY - 42) - 8) : 140;
-        tftInstance->fillRoundRect(14, instBoxY, screenW - 28, instBoxH, 4, CLOUD_BG);
-        tftInstance->drawRoundRect(14, instBoxY, screenW - 28, instBoxH, 4, CLOUD_CARD_BORDER);
-
-        tftInstance->setTextColor(TFT_YELLOW, CLOUD_BG);
-        tftInstance->setTextDatum(TL_DATUM);
-        tftInstance->drawString("To submit an appeal:", 18, instBoxY + 6, 1);
-
-        tftInstance->setTextColor(TFT_WHITE, CLOUD_BG);
-        tftInstance->drawString("Login to Kryon Account: kryonos.harislab.tech", 18, instBoxY + 20, 1);
-
-        tftInstance->setTextColor(CLOUD_TEXT_MUTED, CLOUD_BG);
-        tftInstance->drawString(("Appeal: " + (cachedBanStatus.appealStatus.length() > 0 ? cachedBanStatus.appealStatus : "NONE")).c_str(), 18, instBoxY + 36, 1);
-
-        // Exit button
-        int exitBtnY = screenH - 38;
-        tftInstance->fillRoundRect(10, exitBtnY, screenW - 20, 32, 5, CLOUD_ACCENT_BLUE);
-        tftInstance->setTextColor(TFT_WHITE, CLOUD_ACCENT_BLUE);
-        tftInstance->setTextDatum(MC_DATUM);
-        tftInstance->drawString("EXIT TO LAUNCHER", screenW / 2, exitBtnY + 16, 2);
-    } else {
-        tftInstance->setTextColor(TFT_GREEN, CLOUD_BG);
-        tftInstance->setTextDatum(MC_DATUM);
-        tftInstance->drawString("STATUS: ACTIVE / GOOD", screenW / 2, 90, 2);
-        tftInstance->setTextColor(CLOUD_TEXT_MUTED, CLOUD_BG);
-        tftInstance->drawString("No suspensions or bans.", screenW / 2, 115, 1);
-
-        int backBtnW = min(220, screenW - 40);
-        int backBtnX = (screenW - backBtnW) / 2;
-        int backBtnY = screenH - 50;
-        tftInstance->fillRoundRect(backBtnX, backBtnY, backBtnW, 36, 5, CLOUD_ACCENT_BLUE);
-        tftInstance->setTextColor(TFT_WHITE, CLOUD_ACCENT_BLUE);
-        tftInstance->setTextDatum(MC_DATUM);
-        tftInstance->drawString("< BACK TO OVERVIEW", screenW / 2, backBtnY + 18, 2);
-    }
-}
-
-void KryonCloudUI::handleBanStatusTouch(uint16_t x, uint16_t y) {
-    int screenH = tftInstance->height();
-    if (cachedBanStatus.isBanned) {
-        if (y >= screenH - 44 && y <= screenH - 4) {
-            currentState = 0; // STATE_LAUNCHER
-        }
-    } else {
-        if (y >= screenH - 56 && y <= screenH - 10) {
-            currentSubState = CLOUD_STATE_OVERVIEW;
+            KryonCloudManager::unpair();
+            currentSubState = CLOUD_STATE_PAIRING;
             draw();
         }
     }
 }
 
 // ============================================================================
-// TEXT WRAPPING, SCROLLING & SCREEN BOUNDS PROTECTION HELPERS
+// 3. KRYON AI (Smooth Chat Conversation UI)
 // ============================================================================
-int KryonCloudUI::getTextLineCount(const String& text, int maxW, uint8_t font) {
-    if (text.length() == 0) return 0;
-    int charWidth = (font == 1) ? 6 : 8;
-    int maxCharsPerLine = maxW / charWidth;
-    int count = 0;
-    int currentLineLen = 0;
-    String word = "";
+void KryonCloudUI::drawKryonAIScreen() {
+    int sw = tftInstance->width();
+    int sh = tftInstance->height();
 
-    for (size_t i = 0; i <= text.length(); i++) {
-        char c = (i < text.length()) ? text[i] : ' ';
+    // Sub-bar (y = 51..75)
+    tftInstance->fillRect(0, 51, sw, 25, C_PANEL);
+    tftInstance->drawFastHLine(0, 75, sw, C_BORDER);
+    tftInstance->setTextDatum(ML_DATUM);
+    tftInstance->setTextColor(C_AMBER, C_PANEL);
+    tftInstance->drawString("KryonAI Chat", 10, 63, 2);
 
-        if (c == '\n' || c == ' ' || i == text.length()) {
-            if (currentLineLen + word.length() > maxCharsPerLine) {
-                count++;
-                currentLineLen = 0;
+    aiRemainingTokens = KryonCloudManager::getLimits().dailyAiRemaining;
+    tftInstance->fillRoundRect(sw - 116, 54, 62, 18, 4, C_CARD);
+    tftInstance->setTextDatum(MC_DATUM);
+    tftInstance->setTextColor(C_GREEN, C_CARD);
+    tftInstance->drawString(String(aiRemainingTokens) + " left", sw - 85, 63, 1);
+
+    tftInstance->fillRoundRect(sw - 48, 54, 42, 18, 4, 0x39E7);
+    tftInstance->setTextColor(TFT_WHITE, 0x39E7);
+    tftInstance->drawString("Clear", sw - 27, 63, 1);
+
+    // Chat viewport (y = 76 .. sh - 34)
+    int chatTop = 76;
+    int barH = 32;
+    int chatH = sh - chatTop - barH;
+    TFT_eSprite* spr = ensureCloudSprite(tftInstance, sw, chatH);
+    s_hitZones.clear();
+
+    if (spr) {
+        spr->fillSprite(C_BG);
+        int maxBubW = sw - 46;
+        int maxChars = max(12, (maxBubW - 14) / 6);
+
+        if (aiChatHistory.empty()) {
+            spr->setTextDatum(MC_DATUM);
+            spr->setTextColor(C_MUTED, C_BG);
+            spr->drawString("Tap a quick prompt or ask below:", sw / 2, 22, 1);
+
+            const char* chips[3] = {
+                "Explain ESP32 PSRAM simply",
+                "Give me 3 FreeRTOS tips",
+                "Write a C++ blink helper"
+            };
+            for (int i = 0; i < 3; i++) {
+                int cy = 40 + i * 32;
+                if (cy + 26 > chatH) break;
+                spr->fillRoundRect(16, cy, sw - 32, 26, 6, C_CARD);
+                spr->drawRoundRect(16, cy, sw - 32, 26, 6, C_CYAN);
+                spr->setTextColor(C_CYAN, C_CARD);
+                spr->drawString(chips[i], sw / 2, cy + 13, 1);
+                s_hitZones.push_back({ (int16_t)16, (int16_t)(chatTop + cy), (int16_t)(sw - 32), 26, i });
             }
-            if (currentLineLen > 0) currentLineLen++;
-            currentLineLen += word.length();
-            word = "";
-
-            if (c == '\n') {
-                count++;
-                currentLineLen = 0;
-            }
+            s_maxScrollY = 0.0f;
+            s_scrollY = 0.0f;
         } else {
-            word += c;
+            int yCursor = 8 - (int)s_scrollY;
+            int totalContentH = 8;
+            std::vector<String> lines;
+
+            for (size_t i = 0; i < aiChatHistory.size(); i++) {
+                const AIChatTurn& t = aiChatHistory[i];
+
+                // User Prompt Bubble (Right-aligned)
+                wrapTextLines(t.prompt, maxChars, lines);
+                int uH = 10 + (int)lines.size() * 11;
+                int uW = min(maxBubW, max(72, (int)t.prompt.length() * 6 + 18));
+                int uX = sw - 10 - uW;
+                if (yCursor + uH >= 0 && yCursor < chatH) {
+                    spr->fillRoundRect(uX, yCursor, uW, uH, 7, C_BLUE);
+                    spr->setTextDatum(TL_DATUM);
+                    spr->setTextColor(TFT_WHITE, C_BLUE);
+                    for (size_t li = 0; li < lines.size(); li++) {
+                        spr->drawString(lines[li], uX + 8, yCursor + 5 + (int)li * 11, 1);
+                    }
+                }
+                yCursor += uH + 6;
+                totalContentH += uH + 6;
+
+                // AI Response Bubble (Left-aligned)
+                String resp = t.isStreaming
+                    ? (t.response.length() ? stripMarkdownForDisplay(t.response) + "..." : "Thinking...")
+                    : stripMarkdownForDisplay(t.response);
+                wrapTextLines(resp, maxChars, lines);
+                int aH = 10 + (int)lines.size() * 11;
+                int aW = maxBubW;
+                int aX = 8;
+                if (yCursor + aH >= 0 && yCursor < chatH) {
+                    spr->fillRoundRect(aX, yCursor, aW, aH, 7, C_CARD);
+                    spr->drawRoundRect(aX, yCursor, aW, aH, 7, t.isStreaming ? C_AMBER : C_BORDER);
+                    spr->setTextDatum(TL_DATUM);
+                    spr->setTextColor(t.isStreaming ? C_AMBER : TFT_WHITE, C_CARD);
+                    for (size_t li = 0; li < lines.size(); li++) {
+                        spr->drawString(lines[li], aX + 8, yCursor + 5 + (int)li * 11, 1);
+                    }
+                }
+                yCursor += aH + 10;
+                totalContentH += aH + 10;
+            }
+
+            s_maxScrollY = max(0.0f, (float)(totalContentH - chatH));
+            if (s_scrollY > s_maxScrollY) s_scrollY = s_maxScrollY;
+            drawScrollbar(spr, sw, chatH, s_scrollY, s_maxScrollY);
         }
+        tftInstance->resetViewport();
+        tftInstance->setSwapBytes(false);
+        spr->pushSprite(0, chatTop);
     }
-    if (currentLineLen > 0) count++;
-    return count;
-}
 
-void KryonCloudUI::drawWrappedText(const String& text, int x, int y, int maxW, int maxH, uint16_t color, uint8_t font, int scrollLine) {
-    if (!tftInstance || text.length() == 0) return;
+    // Persistent Bottom Input Bar (y = sh - 32 .. sh)
+    int barY = sh - barH;
+    tftInstance->fillRect(0, barY, sw, barH, C_PANEL);
+    tftInstance->drawFastHLine(0, barY, sw, C_BORDER);
 
-    tftInstance->setTextColor(color);
+    int askW = 56;
+    int boxW = sw - 16 - askW - 6;
+    tftInstance->fillRoundRect(8, barY + 4, boxW, 24, 5, C_CARD);
+    tftInstance->drawRoundRect(8, barY + 4, boxW, 24, 5, C_BORDER);
+    tftInstance->setTextDatum(ML_DATUM);
+    tftInstance->setTextColor(aiConsolePrompt.length() ? TFT_WHITE : C_MUTED, C_CARD);
+    String pShow = aiConsolePrompt.length() ? aiConsolePrompt : "Ask KryonAI...";
+    if ((int)pShow.length() > (boxW - 12) / 6) pShow = pShow.substring(0, (boxW - 12) / 6 - 2) + "..";
+    tftInstance->drawString(pShow, 14, barY + 16, 1);
+
+    tftInstance->fillRoundRect(sw - 8 - askW, barY + 4, askW, 24, 5, C_AMBER);
+    tftInstance->setTextDatum(MC_DATUM);
+    tftInstance->setTextColor(TFT_BLACK, C_AMBER);
+    tftInstance->drawString("Ask", sw - 8 - askW / 2, barY + 16, 2);
     tftInstance->setTextDatum(TL_DATUM);
+}
 
-    int lineHeight = (font == 1) ? 10 : 16;
-    int charWidth = (font == 1) ? 6 : 8;
-    int maxCharsPerLine = maxW / charWidth;
-    int maxVisibleLines = maxH / lineHeight;
+static void submitAIPrompt(const String& prompt, TFT_eSPI* tft) {
+    if (prompt.length() == 0) return;
+    AIChatTurn turn;
+    turn.prompt = prompt;
+    turn.response = "";
+    turn.isStreaming = true;
+    KryonCloudUI::draw();
 
-    std::vector<String> lines;
-    String currentLine = "";
-    String word = "";
+    // Push turn and stream live
+    extern void kryonCloudRunAIStream(const String& prompt);
+    kryonCloudRunAIStream(prompt);
+    (void)tft;
+}
 
-    for (size_t i = 0; i <= text.length(); i++) {
-        char c = (i < text.length()) ? text[i] : ' ';
+void kryonCloudRunAIStream(const String& prompt) {
+    AIChatTurn turn;
+    turn.prompt = prompt;
+    turn.response = "";
+    turn.isStreaming = true;
+    // Note: accessed via friend-like static helper? Let's keep inside KryonCloudUI method instead!
+    (void)turn;
+}
 
-        if (c == '\n' || c == ' ' || i == text.length()) {
-            if (currentLine.length() + word.length() > maxCharsPerLine) {
-                lines.push_back(currentLine);
-                currentLine = "";
+void KryonCloudUI::handleKryonAITouch(uint16_t x, uint16_t y) {
+    int sw = tftInstance->width();
+    int sh = tftInstance->height();
+    if (y <= 50) { handleTopNavTouch(x, y); return; }
+
+    // Clear button
+    if (y >= 51 && y <= 75 && (int)x >= sw - 52) {
+        aiChatHistory.clear();
+        aiConsolePrompt = "";
+        s_scrollY = 0.0f; s_scrollTargetY = 0.0f; s_maxScrollY = 0.0f;
+        drawKryonAIScreen();
+        return;
+    }
+
+    // Bottom bar
+    int barY = sh - 32;
+    if ((int)y >= barY) {
+        int askW = 56;
+        if ((int)x >= sw - 8 - askW) {
+            if (aiConsolePrompt.length() == 0) {
+                aiConsolePrompt = MyKeyboard::getString("", "Ask KryonAI:", 140);
+                drawTopNav();
             }
-            if (currentLine.length() > 0) currentLine += " ";
-            currentLine += word;
-            word = "";
+            if (aiConsolePrompt.length() > 0) {
+                String q = aiConsolePrompt;
+                aiConsolePrompt = "";
+                AIChatTurn t = { q, "", true };
+                aiChatHistory.push_back(t);
+                int turnIdx = (int)aiChatHistory.size() - 1;
+                s_scrollY = 99999.0f;
+                drawKryonAIScreen();
+                s_scrollY = s_maxScrollY;
+                s_scrollTargetY = s_maxScrollY;
+                drawKryonAIScreen();
 
-            if (c == '\n') {
-                lines.push_back(currentLine);
-                currentLine = "";
+                const String aiSysPrompt =
+                    "You are KryonAI on a compact embedded ESP32 screen. "
+                    "Reply in clean plain text only: NEVER use markdown syntax "
+                    "(no **, *, #, `, ``` code fences, or [links](url)). "
+                    "Use short paragraphs, simple '-' bullets, and concise answers.";
+
+                unsigned long lastDraw = millis();
+                bool ok = KryonCloudAI::stream(q,
+                    [&](const String& tok) {
+                        aiChatHistory[turnIdx].response += tok;
+                        if (millis() - lastDraw > 120) {
+                            lastDraw = millis();
+                            s_scrollY = s_maxScrollY + 40.0f;
+                            drawKryonAIScreen();
+                            s_scrollY = s_maxScrollY;
+                        }
+                    },
+                    [&](const String& fullText, const AiUsageStats& usage) {
+                        aiChatHistory[turnIdx].response = fullText;
+                        aiChatHistory[turnIdx].isStreaming = false;
+                        aiRemainingTokens = usage.remaining;
+                    },
+                    [&](const String& err) {
+                        aiChatHistory[turnIdx].response = "Error: " + err;
+                        aiChatHistory[turnIdx].isStreaming = false;
+                    },
+                    0.3f, true, aiSysPrompt);
+                if (!ok && aiChatHistory[turnIdx].isStreaming) {
+                    aiChatHistory[turnIdx].isStreaming = false;
+                    if (aiChatHistory[turnIdx].response.length() == 0) {
+                        aiChatHistory[turnIdx].response = "Request failed. Check WiFi/Quota.";
+                    }
+                }
+                s_scrollY = s_maxScrollY + 60.0f;
+                drawKryonAIScreen();
+                s_scrollY = s_maxScrollY;
+                s_scrollTargetY = s_maxScrollY;
+                drawKryonAIScreen();
+            } else {
+                drawKryonAIScreen();
             }
         } else {
-            word += c;
+            String inp = MyKeyboard::getString(aiConsolePrompt, "Ask KryonAI:", 140);
+            if (inp.length() > 0) aiConsolePrompt = inp;
+            drawTopNav();
+            drawKryonAIScreen();
         }
-    }
-    if (currentLine.length() > 0) {
-        lines.push_back(currentLine);
+        return;
     }
 
-    if (lines.empty()) return;
-
-    int totalLines = lines.size();
-    if (scrollLine < 0) scrollLine = 0;
-    if (scrollLine > totalLines - maxVisibleLines && totalLines > maxVisibleLines) {
-        scrollLine = totalLines - maxVisibleLines;
-    } else if (totalLines <= maxVisibleLines) {
-        scrollLine = 0;
-    }
-
-    int curY = y;
-    for (int i = scrollLine; i < totalLines && (i - scrollLine) < maxVisibleLines; i++) {
-        tftInstance->drawString(lines[i], x, curY, font);
-        curY += lineHeight;
+    // Quick Prompt Chips when empty
+    for (const auto& hz : s_hitZones) {
+        if ((int)x >= hz.x && (int)x <= hz.x + hz.w && (int)y >= hz.y && (int)y <= hz.y + hz.h) {
+            const char* chips[3] = {
+                "Explain ESP32 PSRAM simply",
+                "Give me 3 FreeRTOS tips",
+                "Write a C++ blink helper"
+            };
+            if (hz.action >= 0 && hz.action < 3) {
+                aiConsolePrompt = chips[hz.action];
+                handleKryonAITouch((uint16_t)(sw - 20), (uint16_t)(sh - 16));
+            }
+            return;
+        }
     }
 }
 
 // ============================================================================
-// MAIN LOOP & TOUCH DISPATCHER
+// 4. KRYON BEAM (WhatsApp-Style Chat Bubbles)
+// ============================================================================
+void KryonCloudUI::drawBeamScreen() {
+    int sw = tftInstance->width();
+    int sh = tftInstance->height();
+
+    if (beamStatusToast.length() > 0 && millis() - beamStatusToastTime > 3000) {
+        beamStatusToast = "";
+    }
+
+    // Lazy fetch on first open
+    if (!beamPublicScope && !beamInboxLoaded) {
+        tftInstance->fillRect(0, 51, sw, sh - 51, C_BG);
+        tftInstance->setTextDatum(MC_DATUM);
+        tftInstance->setTextColor(C_CYAN, C_BG);
+        tftInstance->drawString("Loading KryonBeam...", sw / 2, sh / 2, 2);
+        KryonCloudManager::pollBeamInbox(cachedBeamMessages, 3);
+        beamInboxLoaded = true;
+    } else if (beamPublicScope && !beamPublicLoaded) {
+        tftInstance->fillRect(0, 51, sw, sh - 51, C_BG);
+        tftInstance->setTextDatum(MC_DATUM);
+        tftInstance->setTextColor(C_CYAN, C_BG);
+        tftInstance->drawString("Loading #public...", sw / 2, sh / 2, 2);
+        KryonCloudManager::pollPublicBeamMessages(cachedPublicMessages, "public", 10, 1);
+        beamPublicLoaded = true;
+    }
+
+    // Sub-bar (y = 51..75): Direct | #public | Refresh
+    tftInstance->fillRect(0, 51, sw, 25, C_PANEL);
+    tftInstance->drawFastHLine(0, 75, sw, C_BORDER);
+
+    int pillW = 68;
+    tftInstance->fillRoundRect(8, 54, pillW, 18, 4, !beamPublicScope ? C_GREEN : C_CARD);
+    tftInstance->setTextDatum(MC_DATUM);
+    tftInstance->setTextColor(!beamPublicScope ? TFT_BLACK : C_MUTED, !beamPublicScope ? C_GREEN : C_CARD);
+    tftInstance->drawString("Direct", 8 + pillW / 2, 63, 1);
+
+    tftInstance->fillRoundRect(8 + pillW + 6, 54, pillW, 18, 4, beamPublicScope ? C_CYAN : C_CARD);
+    tftInstance->setTextColor(beamPublicScope ? TFT_BLACK : C_MUTED, beamPublicScope ? C_CYAN : C_CARD);
+    tftInstance->drawString("#public", 8 + pillW + 6 + pillW / 2, 63, 1);
+
+    tftInstance->fillRoundRect(sw - 62, 54, 54, 18, 4, C_BLUE);
+    tftInstance->setTextColor(TFT_WHITE, C_BLUE);
+    tftInstance->drawString("Refresh", sw - 35, 63, 1);
+
+    // Chat canvas (y = 76 .. sh - 34)
+    int chatTop = 76;
+    int barH = 34;
+    int chatH = sh - chatTop - barH;
+    TFT_eSprite* spr = ensureCloudSprite(tftInstance, sw, chatH);
+    s_hitZones.clear();
+
+    if (spr) {
+        spr->fillSprite(C_BG);
+        const auto& list = beamPublicScope ? cachedPublicMessages : cachedBeamMessages;
+        String myHandle = formatHandle(KryonCloudManager::getBeamHandle());
+
+        int maxBubW = sw - 48;
+        int maxChars = max(12, (maxBubW - 16) / 6);
+        int yCursor = 8 - (int)s_scrollY;
+        int totalContentH = 8;
+        std::vector<String> lines;
+
+        if (list.empty() && sentBeamHistory.empty()) {
+            spr->setTextDatum(MC_DATUM);
+            spr->setTextColor(C_MUTED, C_BG);
+            spr->drawString("No messages yet. Send one below!", sw / 2, chatH / 2, 2);
+            s_maxScrollY = 0.0f;
+            s_scrollY = 0.0f;
+        } else {
+            // Render received messages
+            for (size_t i = 0; i < list.size(); i++) {
+                const BeamMessage& m = list[i];
+                String sender = formatHandle(m.senderHandle);
+                bool isMine = (myHandle.length() > 0 && sender.equalsIgnoreCase(myHandle));
+
+                wrapTextLines(m.content, maxChars, lines);
+                int bH = 22 + (int)lines.size() * 11;
+                int bW = max(96, min(maxBubW, max((int)sender.length() * 6 + 24, (int)m.content.length() * 6 + 20)));
+                int bX = isMine ? (sw - 10 - bW) : 8;
+                uint16_t bgCol = isMine ? C_EMERALD : C_CARD;
+                uint16_t bdCol = isMine ? C_GREEN : C_BORDER;
+
+                if (yCursor + bH >= 0 && yCursor < chatH) {
+                    spr->fillRoundRect(bX, yCursor, bW, bH, 8, bgCol);
+                    spr->drawRoundRect(bX, yCursor, bW, bH, 8, bdCol);
+                    spr->setTextDatum(TL_DATUM);
+                    spr->setTextColor(isMine ? C_GREEN : C_CYAN, bgCol);
+                    spr->drawString(isMine ? "You" : sender, bX + 8, yCursor + 4, 1);
+
+                    spr->setTextColor(TFT_WHITE, bgCol);
+                    for (size_t li = 0; li < lines.size(); li++) {
+                        spr->drawString(lines[li], bX + 8, yCursor + 17 + (int)li * 11, 1);
+                    }
+                    if (!isMine) {
+                        s_hitZones.push_back({ (int16_t)bX, (int16_t)(chatTop + yCursor), (int16_t)bW, (int16_t)bH, (int)i });
+                    }
+                }
+                yCursor += bH + 8;
+                totalContentH += bH + 8;
+            }
+
+            // Render locally sent messages (right-aligned WhatsApp green bubbles)
+            for (size_t i = 0; i < sentBeamHistory.size(); i++) {
+                const SentBeamItem& s = sentBeamHistory[i];
+                if (beamPublicScope && s.targetHandle != "#public") continue;
+                if (!beamPublicScope && s.targetHandle == "#public") continue;
+
+                wrapTextLines(s.content, maxChars, lines);
+                int bH = 22 + (int)lines.size() * 11;
+                String hdr = "To " + formatHandle(s.targetHandle);
+                int bW = max(96, min(maxBubW, max((int)hdr.length() * 6 + 24, (int)s.content.length() * 6 + 20)));
+                int bX = sw - 10 - bW;
+                if (yCursor + bH >= 0 && yCursor < chatH) {
+                    spr->fillRoundRect(bX, yCursor, bW, bH, 8, C_EMERALD);
+                    spr->drawRoundRect(bX, yCursor, bW, bH, 8, C_GREEN);
+                    spr->setTextDatum(TL_DATUM);
+                    spr->setTextColor(C_GREEN, C_EMERALD);
+                    spr->drawString(hdr, bX + 8, yCursor + 4, 1);
+                    spr->setTextColor(TFT_WHITE, C_EMERALD);
+                    for (size_t li = 0; li < lines.size(); li++) {
+                        spr->drawString(lines[li], bX + 8, yCursor + 17 + (int)li * 11, 1);
+                    }
+                }
+                yCursor += bH + 8;
+                totalContentH += bH + 8;
+            }
+
+            s_maxScrollY = max(0.0f, (float)(totalContentH - chatH));
+            if (s_scrollY > s_maxScrollY) s_scrollY = s_maxScrollY;
+            drawScrollbar(spr, sw, chatH, s_scrollY, s_maxScrollY);
+        }
+
+        if (beamStatusToast.length() > 0) {
+            spr->fillRoundRect(16, 4, sw - 32, 18, 4, C_EMERALD);
+            spr->setTextDatum(MC_DATUM);
+            spr->setTextColor(TFT_WHITE, C_EMERALD);
+            spr->drawString(beamStatusToast, sw / 2, 13, 1);
+        }
+
+        tftInstance->resetViewport();
+        tftInstance->setSwapBytes(false);
+        spr->pushSprite(0, chatTop);
+    }
+
+    // Persistent Bottom Compose Bar (y = sh - 34 .. sh)
+    int barY = sh - barH;
+    tftInstance->fillRect(0, barY, sw, barH, C_PANEL);
+    tftInstance->drawFastHLine(0, barY, sw, C_BORDER);
+
+    int toW = (sw < 260) ? 68 : 88;
+    int sendW = 48;
+    int msgW = sw - 16 - toW - sendW - 8;
+
+    String tgtShow = beamPublicScope ? "#public" : (beamTargetHandle.length() ? formatHandle(beamTargetHandle) : "@target");
+    if ((int)tgtShow.length() > (toW - 8) / 6) tgtShow = tgtShow.substring(0, (toW - 8) / 6 - 1) + ".";
+    tftInstance->fillRoundRect(6, barY + 5, toW, 24, 5, C_CARD);
+    tftInstance->drawRoundRect(6, barY + 5, toW, 24, 5, C_CYAN);
+    tftInstance->setTextDatum(MC_DATUM);
+    tftInstance->setTextColor(C_CYAN, C_CARD);
+    tftInstance->drawString(tgtShow, 6 + toW / 2, barY + 17, 1);
+
+    int msgX = 6 + toW + 4;
+    tftInstance->fillRoundRect(msgX, barY + 5, msgW, 24, 5, C_CARD);
+    tftInstance->drawRoundRect(msgX, barY + 5, msgW, 24, 5, C_BORDER);
+    tftInstance->setTextDatum(ML_DATUM);
+    tftInstance->setTextColor(beamContent.length() ? TFT_WHITE : C_MUTED, C_CARD);
+    String mShow = beamContent.length() ? beamContent : "Message...";
+    if ((int)mShow.length() > (msgW - 10) / 6) mShow = mShow.substring(0, (msgW - 10) / 6 - 2) + "..";
+    tftInstance->drawString(mShow, msgX + 6, barY + 17, 1);
+
+    int sendX = sw - 6 - sendW;
+    tftInstance->fillRoundRect(sendX, barY + 5, sendW, 24, 5, C_GREEN);
+    tftInstance->setTextDatum(MC_DATUM);
+    tftInstance->setTextColor(TFT_BLACK, C_GREEN);
+    tftInstance->drawString("Send", sendX + sendW / 2, barY + 17, 1);
+    tftInstance->setTextDatum(TL_DATUM);
+}
+
+void KryonCloudUI::handleBeamTouch(uint16_t x, uint16_t y) {
+    int sw = tftInstance->width();
+    int sh = tftInstance->height();
+    if (y <= 50) { handleTopNavTouch(x, y); return; }
+
+    // Sub-bar
+    if (y >= 51 && y <= 75) {
+        int pillW = 68;
+        if ((int)x <= 8 + pillW) {
+            beamPublicScope = false;
+            s_scrollY = 0.0f; s_scrollTargetY = 0.0f;
+            drawBeamScreen();
+        } else if ((int)x <= 8 + pillW * 2 + 10) {
+            beamPublicScope = true;
+            s_scrollY = 0.0f; s_scrollTargetY = 0.0f;
+            drawBeamScreen();
+        } else if ((int)x >= sw - 66) {
+            if (beamPublicScope) beamPublicLoaded = false;
+            else beamInboxLoaded = false;
+            drawBeamScreen();
+        }
+        return;
+    }
+
+    // Bottom compose bar
+    int barY = sh - 34;
+    if ((int)y >= barY) {
+        int toW = (sw < 260) ? 68 : 88;
+        int sendW = 48;
+        if ((int)x <= 6 + toW) {
+            if (!beamPublicScope) {
+                String t = MyKeyboard::getString(beamTargetHandle, "Recipient Handle (@user):", 32);
+                if (t.length() > 0) beamTargetHandle = formatHandle(t);
+                drawTopNav();
+                drawBeamScreen();
+            }
+        } else if ((int)x >= sw - 6 - sendW) {
+            bool kbdOpened = false;
+            String target = beamPublicScope ? String("#public") : formatHandle(beamTargetHandle);
+            if (!beamPublicScope && target.length() == 0) {
+                String t = MyKeyboard::getString("", "Recipient Handle (@user):", 32);
+                kbdOpened = true;
+                if (t.length() > 0) beamTargetHandle = formatHandle(t);
+                target = beamTargetHandle;
+            }
+            if (beamContent.length() == 0) {
+                beamContent = MyKeyboard::getString("", "Message:", 160);
+                kbdOpened = true;
+            }
+            if (kbdOpened) drawTopNav();
+            if (target.length() > 0 && beamContent.length() > 0) {
+                bool ok = beamPublicScope
+                    ? KryonCloudManager::broadcastPublicBeam(beamContent, "public")
+                    : KryonCloudManager::sendBeamMessage(target, beamContent, "TEXT");
+                if (ok) {
+                    sentBeamHistory.push_back({ target, beamContent, "TEXT" });
+                    beamContent = "";
+                    beamStatusToast = "Sent!";
+                    beamStatusToastTime = millis();
+                    s_scrollY = 99999.0f;
+                } else {
+                    beamStatusToast = "Send Failed";
+                    beamStatusToastTime = millis();
+                }
+            }
+            drawBeamScreen();
+            s_scrollY = s_maxScrollY;
+            s_scrollTargetY = s_maxScrollY;
+            drawBeamScreen();
+        } else {
+            String m = MyKeyboard::getString(beamContent, "Type message:", 160);
+            if (m.length() > 0) beamContent = m;
+            drawTopNav();
+            drawBeamScreen();
+        }
+        return;
+    }
+
+    // Tap received bubble -> 1-tap reply target
+    const auto& list = beamPublicScope ? cachedPublicMessages : cachedBeamMessages;
+    for (const auto& hz : s_hitZones) {
+        if ((int)x >= hz.x && (int)x <= hz.x + hz.w && (int)y >= hz.y && (int)y <= hz.y + hz.h) {
+            if (hz.action >= 0 && hz.action < (int)list.size()) {
+                beamTargetHandle = formatHandle(list[hz.action].senderHandle);
+                beamPublicScope = false;
+                beamStatusToast = "Reply to " + beamTargetHandle;
+                beamStatusToastTime = millis();
+                drawBeamScreen();
+            }
+            return;
+        }
+    }
+}
+
+// ============================================================================
+// 5. KRYON DRIVE (Clean Explorer — Backup & Restore Removed)
+// ============================================================================
+void KryonCloudUI::drawStorageScreen() {
+    int sw = tftInstance->width();
+    int sh = tftInstance->height();
+
+    if (storageStatusToast.length() > 0 && millis() - storageStatusToastTime > 3000) {
+        storageStatusToast = "";
+    }
+
+    if (!manifestLoaded) {
+        tftInstance->fillRect(0, 51, sw, sh - 51, C_BG);
+        tftInstance->setTextDatum(MC_DATUM);
+        tftInstance->setTextColor(C_CYAN, C_BG);
+        tftInstance->drawString("Loading KryonDrive...", sw / 2, sh / 2, 2);
+        KryonCloudManager::fetchStorageManifest(cachedSharedFiles, cachedDeviceFiles);
+        manifestLoaded = true;
+    }
+
+    // Sub-bar (y = 51..75): Device | Shared | Upload | Refresh
+    tftInstance->fillRect(0, 51, sw, 25, C_PANEL);
+    tftInstance->drawFastHLine(0, 75, sw, C_BORDER);
+
+    int pillW = (sw < 260) ? 48 : 58;
+    int upW   = (sw < 260) ? 50 : 58;
+    int refW  = (sw < 260) ? 50 : 58;
+
+    // 1. Device (first)
+    tftInstance->fillRoundRect(6, 54, pillW, 18, 4, storageScopeDevice ? C_BLUE : C_CARD);
+    tftInstance->setTextDatum(MC_DATUM);
+    tftInstance->setTextColor(storageScopeDevice ? TFT_WHITE : C_MUTED, storageScopeDevice ? C_BLUE : C_CARD);
+    tftInstance->drawString("Device", 6 + pillW / 2, 63, 1);
+
+    // 2. Shared (second)
+    int shX = 6 + pillW + 4;
+    tftInstance->fillRoundRect(shX, 54, pillW, 18, 4, !storageScopeDevice ? C_BLUE : C_CARD);
+    tftInstance->setTextColor(!storageScopeDevice ? TFT_WHITE : C_MUTED, !storageScopeDevice ? C_BLUE : C_CARD);
+    tftInstance->drawString("Shared", shX + pillW / 2, 63, 1);
+
+    // 3. Upload (FilePicker)
+    int refX = sw - 6 - refW;
+    int upX  = refX - 4 - upW;
+    tftInstance->fillRoundRect(upX, 54, upW, 18, 4, C_EMERALD);
+    tftInstance->drawRoundRect(upX, 54, upW, 18, 4, C_GREEN);
+    tftInstance->setTextColor(TFT_WHITE, C_EMERALD);
+    tftInstance->drawString("Upload", upX + upW / 2, 63, 1);
+
+    // 4. Refresh
+    tftInstance->fillRoundRect(refX, 54, refW, 18, 4, C_CARD);
+    tftInstance->drawRoundRect(refX, 54, refW, 18, 4, C_CYAN);
+    tftInstance->setTextColor(C_CYAN, C_CARD);
+    tftInstance->drawString("Refresh", refX + refW / 2, 63, 1);
+
+    // File list sprite (y = 76 .. sh)
+    int listTop = 76;
+    int listH = sh - listTop;
+    TFT_eSprite* spr = ensureCloudSprite(tftInstance, sw, listH);
+    s_hitZones.clear();
+
+    if (spr) {
+        spr->fillSprite(C_BG);
+        const auto& list = storageScopeDevice ? cachedDeviceFiles : cachedSharedFiles;
+
+        if (list.empty()) {
+            spr->setTextDatum(MC_DATUM);
+            spr->setTextColor(C_MUTED, C_BG);
+            spr->drawString("No files in this drive scope", sw / 2, listH / 2, 2);
+            s_maxScrollY = 0.0f;
+            s_scrollY = 0.0f;
+        } else {
+            int rowH = 38;
+            int yCursor = 6 - (int)s_scrollY;
+            for (size_t i = 0; i < list.size(); i++) {
+                const CloudFileItem& cf = list[i];
+                if (yCursor + rowH >= 0 && yCursor < listH) {
+                    spr->fillRoundRect(8, yCursor, sw - 18, 34, 5, C_CARD);
+                    spr->drawRoundRect(8, yCursor, sw - 18, 34, 5, C_BORDER);
+
+                    spr->setTextDatum(TL_DATUM);
+                    spr->setTextColor(TFT_WHITE, C_CARD);
+                    String fn = cf.filename;
+                    int maxFn = max(10, (sw - 120) / 6);
+                    if ((int)fn.length() > maxFn) fn = fn.substring(0, maxFn - 2) + "..";
+                    spr->drawString(fn, 14, yCursor + 5, 1);
+
+                    spr->setTextColor(C_MUTED, C_CARD);
+                    spr->drawString(String((cf.fileSize + 1023) / 1024) + " KB", 14, yCursor + 19, 1);
+
+                    // [DL] and [Del] buttons
+                    int dlX = sw - 82;
+                    spr->fillRoundRect(dlX, yCursor + 6, 32, 22, 4, C_BLUE);
+                    spr->setTextDatum(MC_DATUM);
+                    spr->setTextColor(TFT_WHITE, C_BLUE);
+                    spr->drawString("DL", dlX + 16, yCursor + 17, 1);
+                    s_hitZones.push_back({ (int16_t)dlX, (int16_t)(listTop + yCursor + 6), 32, 22, (int)i * 2 });
+
+                    int delX = sw - 44;
+                    spr->fillRoundRect(delX, yCursor + 6, 30, 22, 4, 0x9000);
+                    spr->setTextColor(TFT_WHITE, 0x9000);
+                    spr->drawString("Del", delX + 15, yCursor + 17, 1);
+                    s_hitZones.push_back({ (int16_t)delX, (int16_t)(listTop + yCursor + 6), 30, 22, (int)i * 2 + 1 });
+                }
+                yCursor += rowH;
+            }
+            int totalH = 12 + (int)list.size() * rowH;
+            s_maxScrollY = max(0.0f, (float)(totalH - listH));
+            if (s_scrollY > s_maxScrollY) s_scrollY = s_maxScrollY;
+            drawScrollbar(spr, sw, listH, s_scrollY, s_maxScrollY);
+        }
+
+        if (storageStatusToast.length() > 0) {
+            spr->fillRoundRect(16, 4, sw - 32, 18, 4, C_BLUE);
+            spr->setTextDatum(MC_DATUM);
+            spr->setTextColor(TFT_WHITE, C_BLUE);
+            spr->drawString(storageStatusToast, sw / 2, 13, 1);
+        }
+
+        tftInstance->resetViewport();
+        tftInstance->setSwapBytes(false);
+        spr->pushSprite(0, listTop);
+    }
+}
+
+static void drawDriveTransferBar(TFT_eSPI* tft, const char* title, size_t cur, size_t tot, uint16_t accent) {
+    if (!tft) return;
+    int sw = tft->width();
+    int sh = tft->height();
+    int mw = sw - 40, mh = 86, mx = 20, my = (sh - mh) / 2;
+    int pct = (tot > 0) ? (int)min(100ULL, ((uint64_t)cur * 100ULL) / tot) : 0;
+
+    tft->fillRoundRect(mx, my, mw, mh, 6, C_PANEL);
+    tft->drawRoundRect(mx, my, mw, mh, 6, accent);
+    tft->setTextDatum(TC_DATUM);
+    tft->setTextColor(accent, C_PANEL);
+    tft->drawString(String(title) + " (" + String(pct) + "%)", sw / 2, my + 10, 2);
+
+    int barW = mw - 30, barH = 14, barX = mx + 15, barY = my + 36;
+    tft->drawRect(barX, barY, barW, barH, TFT_WHITE);
+    int fillW = map(constrain(pct, 0, 100), 0, 100, 0, barW - 2);
+    if (fillW > 0) tft->fillRect(barX + 1, barY + 1, fillW, barH - 2, accent);
+
+    tft->setTextColor(C_MUTED, C_PANEL);
+    String sub = String((cur + 1023) / 1024) + " KB" + (tot > 0 ? (" / " + String((tot + 1023) / 1024) + " KB") : "");
+    tft->drawString(sub, sw / 2, my + 60, 1);
+    esp_task_wdt_reset();
+}
+
+void KryonCloudUI::handleStorageTouch(uint16_t x, uint16_t y) {
+    int sw = tftInstance->width();
+    if (y <= 50) { handleTopNavTouch(x, y); return; }
+
+    if (y >= 51 && y <= 75) {
+        int pillW = (sw < 260) ? 48 : 58;
+        int upW   = (sw < 260) ? 50 : 58;
+        int refW  = (sw < 260) ? 50 : 58;
+        int shX   = 6 + pillW + 4;
+        int refX  = sw - 6 - refW;
+        int upX   = refX - 4 - upW;
+
+        if ((int)x <= 6 + pillW) {
+            storageScopeDevice = true;
+            s_scrollY = 0.0f; s_scrollTargetY = 0.0f;
+            drawStorageScreen();
+        } else if ((int)x >= shX && (int)x <= shX + pillW) {
+            storageScopeDevice = false;
+            s_scrollY = 0.0f; s_scrollTargetY = 0.0f;
+            drawStorageScreen();
+        } else if ((int)x >= upX && (int)x < refX) {
+            FilePickerOptions opts;
+            opts.title = "Upload to KryonDrive";
+            opts.startPath = "/local";
+            opts.allowDrives = true;
+            String chosen = FilePickerDialog::show(tftInstance, opts);
+            drawTopNav();
+            drawStorageScreen();
+            if (chosen.length() > 0) {
+                int sl = chosen.lastIndexOf('/');
+                String fname = (sl >= 0) ? chosen.substring(sl + 1) : chosen;
+                String scope = storageScopeDevice ? "device" : "shared";
+                drawDriveTransferBar(tftInstance, "Uploading to Drive", 0, 1, C_GREEN);
+                bool ok = KryonCloudManager::uploadCloudFile(chosen, fname, scope,
+                    [&](size_t s, size_t tot) { drawDriveTransferBar(tftInstance, "Uploading to Drive", s, tot, C_GREEN); });
+                storageStatusToast = ok ? ("Uploaded: " + fname) : "Upload Failed";
+                storageStatusToastTime = millis();
+                manifestLoaded = false;
+                drawStorageScreen();
+            }
+        } else if ((int)x >= refX) {
+            manifestLoaded = false;
+            drawStorageScreen();
+        }
+        return;
+    }
+
+    const auto& list = storageScopeDevice ? cachedDeviceFiles : cachedSharedFiles;
+    for (const auto& hz : s_hitZones) {
+        if ((int)x >= hz.x && (int)x <= hz.x + hz.w && (int)y >= hz.y && (int)y <= hz.y + hz.h) {
+            int idx = hz.action / 2;
+            bool isDel = (hz.action % 2) == 1;
+            if (idx >= 0 && idx < (int)list.size()) {
+                if (isDel) {
+                    bool ok = KryonCloudManager::deleteCloudFile(list[idx].path, list[idx].scope);
+                    storageStatusToast = ok ? "Deleted!" : "Delete Failed";
+                    storageStatusToastTime = millis();
+                    manifestLoaded = false;
+                } else {
+                    String localDest = "/local/cloud_" + list[idx].filename;
+                    size_t fsz = list[idx].fileSize;
+                    drawDriveTransferBar(tftInstance, "Downloading File", 0, fsz, C_CYAN);
+                    bool ok = KryonCloudManager::downloadCloudFile(
+                        list[idx].downloadUrl.length() ? list[idx].downloadUrl : list[idx].path,
+                        localDest, list[idx].scope,
+                        [&](size_t r, size_t tot) { drawDriveTransferBar(tftInstance, "Downloading File", r, tot > 0 ? tot : fsz, C_CYAN); });
+                    storageStatusToast = ok ? ("Saved: " + localDest) : "Download Failed";
+                    storageStatusToastTime = millis();
+                }
+                drawStorageScreen();
+            }
+            return;
+        }
+    }
+}
+
+// ============================================================================
+// 6. USAGE & QUOTAS + BAN STATUS
+// ============================================================================
+void KryonCloudUI::drawLimitsScreen() {
+    int sw = tftInstance->width();
+    int sh = tftInstance->height();
+    tftInstance->fillRect(0, 51, sw, sh - 51, C_BG);
+
+    const CloudLimits& lim = KryonCloudManager::getLimits();
+    int cardW = sw - 16;
+
+    // AI Quota Card
+    tftInstance->fillRoundRect(8, 60, cardW, 64, 6, C_CARD);
+    tftInstance->drawRoundRect(8, 60, cardW, 64, 6, C_BORDER);
+    tftInstance->setTextDatum(TL_DATUM);
+    tftInstance->setTextColor(TFT_WHITE, C_CARD);
+    tftInstance->drawString("Daily AI Requests", 16, 68, 2);
+    tftInstance->setTextDatum(TR_DATUM);
+    tftInstance->setTextColor(C_AMBER, C_CARD);
+    tftInstance->drawString(String(lim.dailyAiUsed) + " / " + String(lim.dailyAiLimit), sw - 16, 70, 2);
+
+    int trackW = cardW - 16;
+    tftInstance->drawRoundRect(16, 94, trackW, 10, 3, C_BORDER);
+    int aiW = (lim.dailyAiLimit > 0) ? (lim.dailyAiUsed * (trackW - 4)) / lim.dailyAiLimit : 0;
+    aiW = constrain(aiW, 0, trackW - 4);
+    if (aiW > 0) tftInstance->fillRoundRect(18, 96, aiW, 6, 2, C_AMBER);
+    tftInstance->setTextDatum(TL_DATUM);
+    tftInstance->setTextColor(C_MUTED, C_CARD);
+    tftInstance->drawString("Remaining: " + String(lim.dailyAiRemaining), 16, 109, 1);
+
+    // Storage Quota Card
+    tftInstance->fillRoundRect(8, 132, cardW, 64, 6, C_CARD);
+    tftInstance->drawRoundRect(8, 132, cardW, 64, 6, C_BORDER);
+    tftInstance->setTextColor(TFT_WHITE, C_CARD);
+    tftInstance->drawString("KryonDrive Quota", 16, 140, 2);
+    tftInstance->setTextDatum(TR_DATUM);
+    tftInstance->setTextColor(C_GREEN, C_CARD);
+    tftInstance->drawString(String(lim.storageUsedBytes / 1024) + " KB / " + String(lim.storageQuotaMb) + " MB", sw - 16, 142, 1);
+
+    tftInstance->drawRoundRect(16, 166, trackW, 10, 3, C_BORDER);
+    int strW = (lim.storageQuotaBytes > 0) ? (int)((lim.storageUsedBytes * (uint64_t)(trackW - 4)) / lim.storageQuotaBytes) : 0;
+    strW = constrain(strW, 0, trackW - 4);
+    if (strW > 0) tftInstance->fillRoundRect(18, 168, strW, 6, 2, C_GREEN);
+    tftInstance->setTextDatum(TL_DATUM);
+    tftInstance->setTextColor(C_MUTED, C_CARD);
+    tftInstance->drawString("Free: " + String(lim.storageRemainingBytes / 1024) + " KB", 16, 181, 1);
+}
+
+void KryonCloudUI::handleLimitsTouch(uint16_t x, uint16_t y) {
+    if (y <= 50) { handleTopNavTouch(x, y); return; }
+    KryonCloudManager::fetchAccountLimits();
+    drawLimitsScreen();
+}
+
+void KryonCloudUI::drawBanStatusScreen() {
+    int sw = tftInstance->width();
+    int sh = tftInstance->height();
+    tftInstance->fillRect(0, 51, sw, sh - 51, C_BG);
+    tftInstance->fillRoundRect(12, 68, sw - 24, sh - 88, 8, C_CARD);
+    tftInstance->drawRoundRect(12, 68, sw - 24, sh - 88, 8, C_RED);
+    tftInstance->setTextDatum(MC_DATUM);
+    tftInstance->setTextColor(C_RED, C_CARD);
+    tftInstance->drawString("Device Suspended", sw / 2, 96, 2);
+    tftInstance->setTextColor(TFT_WHITE, C_CARD);
+    tftInstance->drawString(cachedBanStatus.banReason.length() ? cachedBanStatus.banReason : "Check KryonCloud Web", sw / 2, 128, 1);
+}
+
+void KryonCloudUI::handleBanStatusTouch(uint16_t x, uint16_t y) {
+    if (y <= 50) handleTopNavTouch(x, y);
+}
+
+// ============================================================================
+// LOOP, SMOOTH SCROLL & TOUCH/KEY DISPATCHERS
 // ============================================================================
 void KryonCloudUI::loop() {
     if (currentSubState == CLOUD_STATE_PAIRING && isWaitingForClaim && activePairingCode.length() > 0) {
         if (millis() - lastWaitPollTime > 3000) {
             lastWaitPollTime = millis();
-            bool claimSuccess = KryonCloudManager::pollPairingWait(activePairingCode, 5000);
-            if (claimSuccess) {
+            if (KryonCloudManager::pollPairingWait(activePairingCode, 5000)) {
                 isWaitingForClaim = false;
                 activePairingCode = "";
-                currentSubState = CLOUD_STATE_OVERVIEW;
+                resetToHome();
                 draw();
             }
         }
     }
+    tickAnimation();
+}
+
+void KryonCloudUI::tickAnimation() {
+    if (!s_scrollAnimating || s_isDragging || !tftInstance) return;
+    float diff = s_scrollTargetY - s_scrollY;
+    if (fabsf(diff) < 1.5f) {
+        s_scrollY = s_scrollTargetY;
+        s_scrollAnimating = false;
+    } else {
+        s_scrollY += diff * 0.42f;
+    }
+    if (currentSubState == CLOUD_STATE_KRYON_AI) drawKryonAIScreen();
+    else if (currentSubState == CLOUD_STATE_KRYON_BEAM) drawBeamScreen();
+    else if (currentSubState == CLOUD_STATE_STORAGE) drawStorageScreen();
 }
 
 void KryonCloudUI::handleTouch(uint16_t x, uint16_t y) {
-    if (cachedBanStatus.isBanned) {
-        handleBanStatusTouch(x, y);
+    if (!tftInstance) return;
+    s_touchStartX = (int)x;
+    s_touchStartY = (int)y;
+    s_lastDragY = (int)y;
+    s_touchStartScrollY = s_scrollY;
+    s_isDragging = false;
+    s_scrollAnimating = false;
+}
+
+void KryonCloudUI::handleTouchMove(uint16_t x, uint16_t y) {
+    if (!tftInstance || s_touchStartY < 0) return;
+    if (currentSubState != CLOUD_STATE_KRYON_AI &&
+        currentSubState != CLOUD_STATE_KRYON_BEAM &&
+        currentSubState != CLOUD_STATE_STORAGE) return;
+    if (s_touchStartY <= 75) return;
+    if (currentSubState != CLOUD_STATE_STORAGE && s_touchStartY >= tftInstance->height() - 34) return;
+
+    if (s_lastDragY >= 0 && abs((int)y - s_lastDragY) < 2) return;
+    int dy = (int)y - s_touchStartY;
+    if (abs(dy) >= 6) s_isDragging = true;
+    s_lastDragY = (int)y;
+
+    if (s_isDragging) {
+        float ny = s_touchStartScrollY - (float)dy;
+        if (ny < 0.0f) ny = 0.0f;
+        if (ny > s_maxScrollY) ny = s_maxScrollY;
+        s_scrollY = ny;
+        s_scrollTargetY = ny;
+        if (currentSubState == CLOUD_STATE_KRYON_AI) drawKryonAIScreen();
+        else if (currentSubState == CLOUD_STATE_KRYON_BEAM) drawBeamScreen();
+        else if (currentSubState == CLOUD_STATE_STORAGE) drawStorageScreen();
+    }
+    (void)x;
+}
+
+void KryonCloudUI::handleTouchRelease() {
+    if (!tftInstance || s_touchStartX < 0) {
+        s_touchStartX = -1;
+        s_touchStartY = -1;
+        s_lastDragY = -1;
+        s_isDragging = false;
         return;
     }
 
-    switch (currentSubState) {
-        case CLOUD_STATE_PAIRING:
-            handlePairingTouch(x, y);
-            break;
-        case CLOUD_STATE_OVERVIEW:
-            handleOverviewTouch(x, y);
-            break;
-        case CLOUD_STATE_KRYON_AI:
-            handleKryonAITouch(x, y);
-            break;
-        case CLOUD_STATE_KRYON_BEAM:
-            handleBeamTouch(x, y);
-            break;
-        case CLOUD_STATE_STORAGE:
-            handleStorageTouch(x, y);
-            break;
-        case CLOUD_STATE_LIMITS:
-            handleLimitsTouch(x, y);
-            break;
-        case CLOUD_STATE_BAN_STATUS:
-            handleBanStatusTouch(x, y);
-            break;
+    if (!s_isDragging) {
+        uint16_t tx = (uint16_t)s_touchStartX;
+        uint16_t ty = (uint16_t)s_touchStartY;
+        switch (currentSubState) {
+            case CLOUD_STATE_PAIRING:    handlePairingTouch(tx, ty); break;
+            case CLOUD_STATE_OVERVIEW:   handleOverviewTouch(tx, ty); break;
+            case CLOUD_STATE_KRYON_AI:   handleKryonAITouch(tx, ty); break;
+            case CLOUD_STATE_KRYON_BEAM: handleBeamTouch(tx, ty); break;
+            case CLOUD_STATE_STORAGE:    handleStorageTouch(tx, ty); break;
+            case CLOUD_STATE_LIMITS:     handleLimitsTouch(tx, ty); break;
+            case CLOUD_STATE_BAN_STATUS: handleBanStatusTouch(tx, ty); break;
+        }
+    }
+
+    s_touchStartX = -1;
+    s_touchStartY = -1;
+    s_lastDragY = -1;
+    s_isDragging = false;
+}
+
+void KryonCloudUI::handleKey(uint8_t bk) {
+    if (!tftInstance) return;
+    if (bk == BOARD_KEY_ESC || bk == BOARD_KEY_BACK || bk == BOARD_KEY_DEL) {
+        freeRenderCache();
+        currentState = 0; // STATE_LAUNCHER
+        lastState = -1;
+        return;
+    }
+    if (bk == BOARD_KEY_UP) {
+        s_scrollTargetY = max(0.0f, s_scrollTargetY - 40.0f);
+        s_scrollAnimating = true;
+    } else if (bk == BOARD_KEY_DOWN) {
+        s_scrollTargetY = min(s_maxScrollY, s_scrollTargetY + 40.0f);
+        s_scrollAnimating = true;
+    } else if (bk == BOARD_KEY_LEFT || bk == BOARD_KEY_RIGHT) {
+        CloudUISubState states[5] = {
+            CLOUD_STATE_OVERVIEW, CLOUD_STATE_KRYON_AI, CLOUD_STATE_KRYON_BEAM,
+            CLOUD_STATE_STORAGE, CLOUD_STATE_LIMITS
+        };
+        int cur = 0;
+        for (int i = 0; i < 5; i++) if (currentSubState == states[i]) cur = i;
+        if (bk == BOARD_KEY_LEFT && cur > 0) cur--;
+        else if (bk == BOARD_KEY_RIGHT && cur < 4) cur++;
+        currentSubState = states[cur];
+        s_scrollY = 0.0f; s_scrollTargetY = 0.0f;
+        draw();
     }
 }

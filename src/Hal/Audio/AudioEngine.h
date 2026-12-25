@@ -52,6 +52,13 @@ public:
     // Background Processing Poll (called in main loop if needed)
     static void poll();
 
+    // Raw PCM streaming (used by KryonEMU): Decoupled dual-core ring buffer
+    static bool beginRawStream(uint32_t sampleRate, size_t ringBufferBytes = 16384);
+    static size_t pushRawStream(const int16_t* samples, size_t bytes);
+    static size_t getRawStreamBufferedBytes();
+    static size_t writeRaw(const int16_t* samples, size_t bytes, uint32_t timeoutMs);
+    static void endRawStream();
+
 private:
     static bool setupI2S(uint32_t sampleRate, uint8_t bitsPerSample, uint8_t channels);
     static void audioTask(void* parameter);

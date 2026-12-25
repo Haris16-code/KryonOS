@@ -1,0 +1,14 @@
+{
+    "name": "Flappy Bird",
+    "packageName": "com.kryonos.flappybird",
+    "version": "4.0.0",
+    "metaUrl": "https://raw.githubusercontent.com/Haris16-code/KryonOS-AppStore/refs/heads/main/categories/Games/flappy-bird/app.json",
+    "author": "KryonOS Games",
+    "description": "Flappy Bird arcade game featuring FastMath physics, Kryon3D acceleration, customizable skins, multiple game modes, sound effects, and high score medals.",
+    "type": "Game",
+    "category": "Games",
+    "api": 4,
+    "main": "main.js",
+    "changelog": "v4.0.0: High-framerate 60 FPS loop pacing, KryonOS 4.0 hardware DMA acceleration, non-blocking audio, and zero-stutter performance.",
+    "allowCompanionLaunch": true
+}

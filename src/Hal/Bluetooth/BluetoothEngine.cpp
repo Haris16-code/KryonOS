@@ -18,6 +18,7 @@
 #define ESP_PWR_LVL_P6 0
 #define ESP_PWR_LVL_P9 0
 #endif
+#include <esp_heap_caps.h>
 #include <BLEDevice.h>
 #include <BLEScan.h>
 #include <BLEAdvertisedDevice.h>
@@ -294,6 +295,16 @@ bool BluetoothEngine::enable(const String& mode) {
     if (WiFi.getMode() != WIFI_OFF) {
         WiFi.setSleep(true);
         esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
+    }
+
+    // Bluedroid + OSI alarms require ~55-65 KB of Internal DRAM; fail gracefully if low
+    size_t freeInternal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (freeInternal < 60000) {
+        Serial.printf("[BluetoothEngine] Insufficient Internal DRAM (%u bytes) for BLE init\n", (unsigned)freeInternal);
+        s_state = "poweredOff";
+        s_enabled = false;
+        savePreferences(false);
+        return false;
     }
 
     try {

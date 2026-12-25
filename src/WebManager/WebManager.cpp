@@ -1565,45 +1565,171 @@ bool WebManager::startServer() {
         }
     });
 
-    // Handle file & folder uploads with sequential LittleFS directory creation
-    server->on("/api/upload", HTTP_POST, [](AsyncWebServerRequest *request){
-        if (request->_tempFile) {
-            request->_tempFile.close();
-        }
-        request->send(200, "text/plain", "Upload Complete");
-    }, [](AsyncWebServerRequest *request, String filename, size_t index, uint8_t *data, size_t len, bool final) {
+    // Handle chunked raw binary uploads (128 KB chunks) for rock-solid large .wasm/.wad transfers
+    server->on("/api/upload_chunk", HTTP_POST, [](AsyncWebServerRequest *request){
         if (!checkAuth(request)) return;
-
-        String path = normalizePath(filename); 
-        if (isProtectedPath(path)) return;
-        
-        // Intercept app uploads and respect default installation location
-        if (path.startsWith("/local/apps/") || path.startsWith("/sd/apps/")) {
-            bool defaultSD = FileSystem::exists("/local/system/config_install_sd.txt") || FileSystem::exists("/local/config_install_sd.txt");
-            int appsIndex = path.indexOf("/apps/");
-            String relativePath = path.substring(appsIndex + 6);
-            
-            if (defaultSD && FileSystem::exists("/sd/")) {
-                path = "/sd/apps/" + relativePath;
-            } else {
-                path = "/local/apps/" + relativePath;
-            }
-        }
-        
-        fs::FS* fs = getFSFromPath(path);
-        if (!fs) return;
-
-        if (!index) {
-            ensureParentDirectories(fs, path);
-            request->_tempFile = fs->open(path, FILE_WRITE);
-        }
-        if (request->_tempFile) {
-            if (len) {
-                request->_tempFile.write(data, len);
-            }
-            if (final) {
+        bool ok = (request->_tempObject != nullptr && *(uint8_t*)request->_tempObject == 1);
+        {
+            FSLockGuard lock;
+            if (request->_tempFile) {
                 request->_tempFile.close();
             }
+        }
+        if (ok) {
+            request->send(200, "text/plain", "Chunk OK");
+        } else {
+            request->send(507, "text/plain", "Chunk Failed");
+        }
+    }, nullptr, [](AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {
+        (void)total;
+        if (index == 0) {
+            uint8_t *state = (uint8_t*)malloc(1);
+            if (state) *state = 0;
+            request->_tempObject = state;
+
+            if (!checkAuth(request) || !request->hasParam("path")) return;
+            String path = normalizePath(request->getParam("path")->value());
+            if (isProtectedPath(path)) return;
+
+            if (path.startsWith("/local/apps/") || path.startsWith("/sd/apps/")) {
+                bool defaultSD = FileSystem::exists("/local/system/config_install_sd.txt") || FileSystem::exists("/local/config_install_sd.txt");
+                int appsIndex = path.indexOf("/apps/");
+                String relativePath = path.substring(appsIndex + 6);
+                if (defaultSD && FileSystem::exists("/sd/")) {
+                    path = "/sd/apps/" + relativePath;
+                } else {
+                    path = "/local/apps/" + relativePath;
+                }
+            }
+
+            fs::FS* fs = getFSFromPath(path);
+            if (!fs) return;
+
+            size_t offset = request->hasParam("offset") ? (size_t)request->getParam("offset")->value().toInt() : 0;
+            FSLockGuard lock;
+            if (offset == 0) {
+                ensureParentDirectories(fs, path);
+                if (fs->exists(path)) fs->remove(path);
+                request->_tempFile = fs->open(path, FILE_WRITE);
+            } else {
+                request->_tempFile = fs->open(path, FILE_APPEND);
+                if (request->_tempFile && request->_tempFile.size() != offset) {
+                    Serial.printf("[WebManager] Chunk offset mismatch: file=%u req=%u\n",
+                                  (unsigned)request->_tempFile.size(), (unsigned)offset);
+                    request->_tempFile.close();
+                }
+            }
+            if (request->_tempFile && state) {
+                *state = 1;
+            } else {
+                Serial.printf("[WebManager] Chunk open failed: %s (off=%u)\n", path.c_str(), (unsigned)offset);
+            }
+        }
+
+        uint8_t *state = (uint8_t*)request->_tempObject;
+        if (request->_tempFile && state && *state == 1 && len > 0) {
+            FSLockGuard lock;
+            size_t written = request->_tempFile.write(data, len);
+            if (written != len) {
+                Serial.printf("[WebManager] Chunk write error (%u/%u)\n", (unsigned)written, (unsigned)len);
+                *state = 0;
+                request->_tempFile.close();
+            }
+        }
+    });
+
+    // Handle file & folder uploads (PSRAM-buffered & thread-safe for large files)
+    struct UploadBufState {
+        uint8_t ok;
+        size_t  bufUsed;
+        uint8_t buf[32768];
+    };
+    server->on("/api/upload", HTTP_POST, [](AsyncWebServerRequest *request){
+        bool ok = false;
+        UploadBufState *st = (UploadBufState*)request->_tempObject;
+        {
+            FSLockGuard lock;
+            if (st && st->ok && st->bufUsed > 0 && request->_tempFile) {
+                size_t w = request->_tempFile.write(st->buf, st->bufUsed);
+                if (w != st->bufUsed) st->ok = 0;
+                st->bufUsed = 0;
+            }
+            if (request->_tempFile) {
+                request->_tempFile.close();
+            }
+        }
+        if (st) ok = (st->ok != 0);
+        if (ok) {
+            request->send(200, "text/plain", "Upload Complete");
+        } else {
+            request->send(507, "text/plain", "Upload Failed: Write error or insufficient storage");
+        }
+    }, [](AsyncWebServerRequest *request, String filename, size_t index, uint8_t *data, size_t len, bool final) {
+        if (index == 0) {
+            UploadBufState *st = (UploadBufState*)heap_caps_malloc(sizeof(UploadBufState), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            if (!st) st = (UploadBufState*)malloc(sizeof(UploadBufState));
+            if (st) { st->ok = 0; st->bufUsed = 0; }
+            request->_tempObject = st;
+            if (!st || !checkAuth(request)) return;
+
+            String path = normalizePath(filename);
+            if (isProtectedPath(path)) return;
+
+            if (path.startsWith("/local/apps/") || path.startsWith("/sd/apps/")) {
+                bool defaultSD = FileSystem::exists("/local/system/config_install_sd.txt") || FileSystem::exists("/local/config_install_sd.txt");
+                int appsIndex = path.indexOf("/apps/");
+                String relativePath = path.substring(appsIndex + 6);
+                if (defaultSD && FileSystem::exists("/sd/")) {
+                    path = "/sd/apps/" + relativePath;
+                } else {
+                    path = "/local/apps/" + relativePath;
+                }
+            }
+
+            fs::FS* fs = getFSFromPath(path);
+            if (!fs) return;
+
+            FSLockGuard lock;
+            ensureParentDirectories(fs, path);
+            request->_tempFile = fs->open(path, FILE_WRITE);
+            if (request->_tempFile) {
+                st->ok = 1;
+            } else {
+                Serial.printf("[WebManager] Upload open failed: %s\n", path.c_str());
+            }
+        }
+
+        UploadBufState *st = (UploadBufState*)request->_tempObject;
+        if (!request->_tempFile || !st || !st->ok) return;
+
+        size_t pos = 0;
+        while (pos < len) {
+            size_t space = sizeof(st->buf) - st->bufUsed;
+            size_t take = (len - pos < space) ? (len - pos) : space;
+            memcpy(st->buf + st->bufUsed, data + pos, take);
+            st->bufUsed += take;
+            pos += take;
+
+            if (st->bufUsed == sizeof(st->buf)) {
+                FSLockGuard lock;
+                size_t w = request->_tempFile.write(st->buf, st->bufUsed);
+                if (w != st->bufUsed) {
+                    st->ok = 0;
+                    request->_tempFile.close();
+                    return;
+                }
+                st->bufUsed = 0;
+            }
+        }
+
+        if (final && st->bufUsed > 0) {
+            FSLockGuard lock;
+            size_t w = request->_tempFile.write(st->buf, st->bufUsed);
+            if (w != st->bufUsed) {
+                st->ok = 0;
+            }
+            st->bufUsed = 0;
+            request->_tempFile.close();
         }
     });
 

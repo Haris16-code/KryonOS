@@ -1,0 +1,13 @@
+{
+    "name": "KryonEMU",
+    "packageName": "com.kryonos.emulator",
+    "version": "1.0.0",
+    "author": "KryonOS Team",
+    "description": "Native retro console emulator for KryonOS. Supports Game Boy (.gb) and Game Boy Color (.gbc) ROMs with 60 FPS hardware acceleration, real-time audio synthesis, multi-slot save states, customizable palettes, and on-screen touch/keyboard controls.",
+    "type": "Application",
+    "category": "Games",
+    "api_level": 4,
+    "main": "main.js",
+    "changelog": "Initial release of KryonEMU with Game Boy core, ROM file browser, on-screen touch controls, save states, and custom DMG palettes.",
+    "allowCompanionLaunch": true
+}

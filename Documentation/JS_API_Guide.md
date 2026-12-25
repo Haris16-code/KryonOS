@@ -4,8 +4,8 @@ Welcome to the **KryonOS JavaScript API Reference**. This document provides deep
 
 ---
 ## KryonOS JS Runtime Version
-### JS Runtime: v3.0.0
-### API Level: 3
+### JS Runtime: v4.0.0
+### API Level: 4
 ---
 
 ## 1. Engine Specifications & ECMAScript Compliance
@@ -21,10 +21,10 @@ Welcome to the **KryonOS JavaScript API Reference**. This document provides deep
   - ES6 `class` definitions (Use traditional prototype-based inheritance)
   - Template literals `` `string ${var}` ``
 
-### 1.2 Memory & Performance Limits
+### 1.2 Memory & Performance Architecture (Hybrid Tiered SRAM + Octal PSRAM)
 - **Execution Strategy:** Bytecode compiled natively and executed by a virtual stack machine.
-- **Garbage Collection (GC):** Implements Mark-and-Sweep GC. The OS will automatically execute GC sweeps when you call `System.delay(ms)`, drastically reducing memory fragmentation.
-- **Maximum Heap Size:** ~90KB of usable free RAM per script (when WiFi is disabled). Always minimize dynamic array allocations inside high-speed animation loops.
+- **Hybrid Tiered Memory Allocator (`v4.0.0+`):** On boards with external PSRAM (such as the ESP32-S3 N16R8 and LilyGo T-Deck Plus), KryonOS routes hot Duktape VM objects (`<= 4 KB`: stack frames, activation records, property tables, strings) directly into zero-wait-state **Internal SRAM** (`MALLOC_CAP_INTERNAL`) while preserving a `64 KB` internal reserve for WiFi/BLE/DMA, and places large arrays, TypedArrays, and buffers (`> 4 KB`) into **8MB Octal PSRAM** (`MALLOC_CAP_SPIRAM`). This delivers 3x–4x faster JS execution with multi-megabyte heap capacity.
+- **Garbage Collection (GC):** Implements Mark-and-Sweep GC. The OS automatically executes GC sweeps when you call `System.delay(ms)` or `System.collectGarbage()`. Always minimize dynamic array allocations inside high-speed 60 FPS animation loops.
 
 ---
 
@@ -109,6 +109,10 @@ The `System` object provides low-level hardware-accelerated bindings to the ESP3
 #### `System.restart()`
 - **Returns:** None
 - **Description:** Instantly reboots the ESP32 hardware.
+
+#### `System.exit()`
+- **Returns:** Never returns (unwinds execution)
+- **Description:** Cleanly exits the currently running JavaScript app and returns control to KryonOS (Launcher / Home) without showing an error dialog. Preserves the existing top-right `[X]` touch exit trigger. *(Do not wrap `System.exit()` in a `try/catch` that swallows the unwind error.)*
 
 #### `System.getTime()`
 - **Returns:** `String` (e.g., `"14:30"` or `"02:30 PM"`)
@@ -644,30 +648,52 @@ KryonOS features a hardware-accelerated, double-buffered 3D graphics rasterizer 
 
 ### 7.1 Lifecycle & Double-Buffering (Zero Flickering)
 - `Kryon3D.begin(width, height, colorDepth)`: Allocates an off-screen 3D framebuffer in PSRAM / SRAM (returns `true` on success).
-- `Kryon3D.clear(color)`: Clears the 3D buffer to background color.
+- `Kryon3D.clear(ceilColor, [floorColor])`: Clears the active 3D viewport `(vpX, vpY, vpW, vpH)` to a solid background color or split ceiling/floor horizon colors without erasing 2D HUD panels below the viewport.
 - `Kryon3D.directDraw(enabled)`: When set to `true`, standard 2D `System` drawing commands (`fillRect`, `drawString`, etc.) write directly to physical LCD glass (useful for static HUD frames and touch controls). When `false` (default), they draw into the off-screen 3D sprite buffer.
-- `Kryon3D.render(destX, destY)` or `Kryon3D.flush(destX, destY)`: Flushes the entire rendered 3D scene directly to the display glass via DMA/SPI in a single burst (100% flicker-free!).
-- `Kryon3D.end()`: Releases the 3D buffer RAM.
+- `Kryon3D.flush3D()`: Explicitly sorts and rasterizes all queued 3D triangles from back to front (Painter's Algorithm). Also invoked automatically before any 2D `System` drawing call or `Kryon3D.render()`.
+- `Kryon3D.render(destX, destY, [pushHeight])` or `Kryon3D.flush(destX, destY, [pushHeight])`: Flushes the rendered 3D scene directly to the display glass via 80 MHz DMA/SPI in a single burst (100% flicker-free!). Pass `pushHeight = VIEW_H` to push only the 3D viewport rows when the bottom HUD hasn't changed.
+- `Kryon3D.end()`: Releases the 3D buffer RAM and clears the render queue.
 - `Kryon3D.getWidth()` / `Kryon3D.getHeight()`: Returns current 3D viewport dimensions.
 
 ### 7.2 Camera, Viewport, Projection & Lighting
-- `Kryon3D.setViewport(x, y, width, height)`: Configures a sub-rect region of the double buffer for 3D rendering (e.g. `setViewport(0, 0, 240, 210)` for top 3D viewport with bottom HUD in a full 240x320 buffer).
-- `Kryon3D.setCamera(posX, posY, posZ, targetX, targetY, targetZ, fov)`: Configures 3D camera position, look-at target, and FOV in degrees.
+- `Kryon3D.setViewport(x, y, width, height)`: Configures a sub-rect region of the double buffer for 3D rendering and hardware raster clipping (e.g. `setViewport(0, 0, 240, 210)` for top 3D viewport with bottom HUD in a full 240x320 buffer).
+- `Kryon3D.setCamera(posX, posY, posZ, targetX, targetY, targetZ, fov)`: Configures 3D camera position, look-at target, and FOV in degrees, caching orthonormal camera basis vectors once per frame in C++.
 - `Kryon3D.setLight(dirX, dirY, dirZ, ambient, diffuse)`: Configures directional light vector and ambient/diffuse intensity coefficients.
-- `Kryon3D.setFog(enabled, fogColor, nearDist, farDist)`: Configures distance fog rendering.
+- `Kryon3D.setFog(enabled, fogColor, nearDist, farDist)`: Configures hardware distance fog blending into `fogColor` between `nearDist` and `farDist`.
 
-### 7.3 3D Primitives & High-Speed Shaded Geometry
-- `Kryon3D.drawLine(x0, y0, z0, x1, y1, z1, color)`: 3D wireframe line.
+### 7.3 3D Primitives, Batch Scene Pipeline & Shaded Geometry
+- `Kryon3D.drawLine(x0, y0, z0, x1, y1, z1, color)`: 3D wireframe line with near-plane clipping.
 - `Kryon3D.drawTriangle(x0, y0, z0, x1, y1, z1, x2, y2, z2, color)`: 3D wireframe triangle.
-- `Kryon3D.fillTriangle(x0, y0, z0, x1, y1, z1, x2, y2, z2, color, enableLighting)`: Filled 3D triangle with automatic **Backface Culling** (discards reverse-facing polygons) and flat directional shading.
-- `Kryon3D.drawCube(x, y, z, sizeX, sizeY, sizeZ, rotX, rotY, rotZ, color, enableLighting)`: Solid shaded 3D box with Euler rotation angles $(\theta_x, \theta_y, \theta_z)$ in radians.
-- `Kryon3D.drawBillboard(x, y, z, width, height, color)`: Camera-facing 3D sprite with depth scaling.
+- `Kryon3D.fillTriangle(x0, y0, z0, x1, y1, z1, x2, y2, z2, color, enableLighting)`: Filled 3D triangle with near-plane clipping, **Backface Culling**, flat directional shading, distance fog, and Painter's depth sorting.
+- `Kryon3D.drawCube(x, y, z, sizeX, sizeY, sizeZ, rotX, rotY, rotZ, color, enableLighting, [faceMask])`: Solid shaded 3D box with Euler rotation angles $(\theta_x, \theta_y, \theta_z)$ in radians, axis-aligned fast path (`rot == 0`), and optional 6-bit exposed `faceMask` (`0x01..0x3F`).
+- `Kryon3D.drawBillboard(x, y, z, width, height, color)`: Camera-facing 3D sprite quad with depth sorting and distance fog.
 - `Kryon3D.drawMesh(verticesArray, facesArray, modelMatrix, baseColor, enableLighting)`: Batch renders full 3D models in native C++ in a single call.
+- `Kryon3D.drawScene(wallsArray, doorsArray, billboardsArray, [maxDistSq])`: Submits an entire 3D level (`walls` stride 5 `[x,y,z,col,mask]`, `doors` stride 4 `[x,y,z,col]`, `billboards` stride 6 `[x,y,z,w,h,col]`) in a single C++ call. Accepts either native JS arrays or zero-copy `Float32Array` buffers for maximum 60+ FPS performance.
 
 ### 7.4 Unified 2D + 3D Composite Rendering (Zero Flickering)
 When `Kryon3D` is active, all standard 2D `System` primitives (`System.fillRect`, `System.drawString`, `System.drawLine`, `System.drawRoundRect`, `System.fillCircle`, `System.drawPixel`) automatically draw directly into the active off-screen double buffer.
 - Developers can render 3D geometry first, then draw 2D HUDs, health bars, weapon sprites, and minimaps on top in the same buffer before calling `Kryon3D.render(0, 0)`.
 - This ensures 100% flicker-free rendering with zero glass redraw overhead.
+
+---
+
+## 7.5 Retro Console Emulation Engine: `KryonEmu` / `System.emu`
+
+KryonOS includes a native C++ console & J2ME emulation subsystem exposed via `KryonEmu` (and `System.emu`) for running retro platforms (Game Boy / Game Boy Color `"gb"`, and Java ME MIDP 2.0 `"j2me"` `.jar` MIDlets) at native hardware speed.
+
+> 📖 **Full Engine Guide**: For full documentation, timing, cheat codes, multi-slot save states, J2ME screen presets, and APU audio synthesis, see the dedicated **[KryonEMU Engine Guide](KryonEMU_Engine_Guide.md)**.
+
+### Quick API Overview:
+- `KryonEmu.getCores()`: Returns list of compiled cores (e.g., `["gb", "j2me"]`).
+- `KryonEmu.load(core, romPath, [options])`: Loads ROM or `.jar` file from `/sd/...` or `/local/...` into PSRAM (for `"j2me"`, `options` can specify screen size like `"240x320"` or `"320x212"`).
+- `KryonEmu.unload()`: Stops emulation, flushes battery-backed SRAM (`.sav`), and frees memory.
+- `KryonEmu.stepFrame()`: Executes 1 frame (~70,224 cycles), triggers hardware Joypad interrupts on button transitions, and blits scaled big-endian RGB565 to the TFT display with pure black (`0x0000`) blank borders.
+- `KryonEmu.setSpeed(multiplier)`: Sets target speed (`1.0` = 60 FPS, `2.0` = 2x fast-forward, `0.5` = slow-mo).
+- `KryonEmu.setViewport(x, y, w, h, scaleMode)`: Sets destination viewport and scaling mode (`SCALE_ASPECT`, `SCALE_STRETCH`, `SCALE_INTEGER`).
+- `KryonEmu.setPalette(colorsArray)`: Sets custom RGB565 palette.
+- `KryonEmu.setInputMask(bitmask, [port])`: Sets active joypad buttons (`BTN_A`, `BTN_B`, `BTN_START`, `BTN_SELECT`, `BTN_UP`, `BTN_DOWN`, `BTN_LEFT`, `BTN_RIGHT`).
+- `KryonEmu.saveState(slotOrPath)` / `KryonEmu.loadState(slotOrPath)`: Multi-slot snapshot saving and loading.
+- `KryonEmu.getStats()`: Returns live telemetry (`{ fps, coreFps, frameTimeUs, cpuLoadPercent, psramUsedKB, freePsramKB }`).
 
 ---
 

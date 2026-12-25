@@ -1,0 +1,13 @@
+{
+    "name": "KryonBrowser Lite",
+    "packageName": "com.kryonos.proxybrowser.wasm",
+    "version": "1.0.0",
+    "author": "KryonOS Team",
+    "description": "60fps WAMR Web Browser powered by a Node.js Playwright proxy (KDRAW/1) with interactive JS clicks/typing, code icons, images, and Lite Audio/Video Player.",
+    "type": "Application",
+    "category": "Internet",
+    "api_level": 4,
+    "main": "main.wasm",
+    "icon": "assets/icon.raw",
+    "iconBg": "#0D47A1"
+}

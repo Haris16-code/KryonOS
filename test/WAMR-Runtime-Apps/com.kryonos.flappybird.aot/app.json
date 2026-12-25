@@ -1,0 +1,12 @@
+{
+    "name": "Flappy Bird (AOT)",
+    "packageName": "com.kryonos.flappybird.aot",
+    "version": "4.0.0",
+    "author": "KryonOS Games",
+    "description": "High-framerate 60+ FPS Flappy Bird arcade game compiled to Xtensa AOT (.aot) for WAMR with double-buffered graphics, parallax scenery, skins, medals, sound FX, and persistent high score.",
+    "type": "Game",
+    "category": "Games",
+    "api_level": 4,
+    "main": "main.aot",
+    "changelog": "WAMR Xtensa AOT (.aot) edition of KryonOS Flappy Bird."
+}

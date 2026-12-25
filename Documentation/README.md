@@ -1,6 +1,6 @@
 # KryonOS System Documentation
 
-Welcome to the technical documentation for KryonOS v3.0.0 (API Level 3).
+Welcome to the technical documentation for KryonOS v4.0.0 (API Level 4).
 
 ---
 
@@ -25,6 +25,8 @@ Documentation hub for on-device neural networks, model architectures, and traini
   * Features complete coverage of **Bluetooth 5.0 & BLE HID Keyboard** emulation (`Bluetooth.BLE.Keyboard`) for wireless typing on phones and computers.
 * **[App Development Guide (App_Development_Guide.md)](./App_Development_Guide.md)**: Tutorial for building, packaging, and installing `.kpk` native JavaScript applications, including physical input and wireless HID keyboard examples.
 * **[Kryon3D Graphics Engine (Kryon3D_Engine_Guide.md)](./Kryon3D_Engine_Guide.md)**: 3D vector graphics, software rasterization, matrix math, OBJ loading, and Gouraud shading.
+* **[KryonEMU Retro Console Engine (KryonEMU_Engine_Guide.md)](./KryonEMU_Engine_Guide.md)**: Hardware-accelerated retro console emulation, Game Boy DMG/CGB core, audio APU synthesis, multi-slot save states, and joypad mapping.
+* **[WebAssembly Micro Runtime (WAMR-Docs)](./WAMR-Docs/README.md)**: Build and run `.wasm` (Fast Interpreter) and `.aot` (Xtensa AOT) apps in C, C++, Rust, or Zig alongside JS, with full KryonOS API, Kryon3D, and KryonEMU guides.
 
 ---
 

@@ -1,4 +1,4 @@
 {
   "title": "Browsing & Installing Apps",
-  "content": "To install new apps from the community repository:\n\n1. Ensure Wi-Fi is connected and open App Store from the Launcher.\n2. Select a category (e.g. Games, Utilities, Demos).\n3. Tap on an application to view details, author, and version.\n4. Tap [ Install ] to download and install the app to your storage."
+  "content": "Kryon Store lets you browse, install, and update both WAMR (.wasm/.aot) and JS apps:\n\n- Filter Pills: Switch between All, WAMR, and JS runtimes or browse by category.\n- Tabs: Use [Explore] for new apps, [Updates (N)] to update installed apps (including Update All), and [My] to manage installed apps.\n- Smart Storage: Before installing or updating, App Store checks free space on your target drive (LittleFS or SD). If LittleFS is full and an SD card is inserted, it offers to install onto SD automatically."
 }

@@ -12,12 +12,14 @@ public:
     static void setSandboxRoot(const String& root);
     static String getSandboxRoot();
     static TFT_eSPI* getTFT() { return tftInstance; }
+    static void setTFT(TFT_eSPI* tft) { tftInstance = tft; }
     static TFT_eSprite* getActiveSprite();
     static void revokeSessionPermission(const String& pkg);
     static void clearAllSessionPermissions();
     static String getAppPackageName();
     static bool checkLocationPermission();
     static bool checkMicrophonePermission();
+    static bool checkStoragePath(const char* rawPath, String& outResolved);
     static bool promptEnableGPSMasterSwitch();
 
 private:
@@ -142,6 +144,7 @@ private:
     static duk_ret_t js_hasTemperatureSensor(duk_context *ctx);
     static duk_ret_t js_getInfo(duk_context *ctx);
     static duk_ret_t js_restart(duk_context *ctx);
+    static duk_ret_t js_exit(duk_context *ctx);
 
     static duk_ret_t js_getTime(duk_context *ctx);
     static duk_ret_t js_getSeconds(duk_context *ctx);
@@ -336,6 +339,7 @@ private:
     static duk_ret_t js_3d_begin(duk_context *ctx);
     static duk_ret_t js_3d_clear(duk_context *ctx);
     static duk_ret_t js_3d_render(duk_context *ctx);
+    static duk_ret_t js_3d_flush3D(duk_context *ctx);
     static duk_ret_t js_3d_end(duk_context *ctx);
     static duk_ret_t js_3d_setCamera(duk_context *ctx);
     static duk_ret_t js_3d_setLight(duk_context *ctx);
@@ -347,9 +351,27 @@ private:
     static duk_ret_t js_3d_drawCube(duk_context *ctx);
     static duk_ret_t js_3d_drawBillboard(duk_context *ctx);
     static duk_ret_t js_3d_drawMesh(duk_context *ctx);
+    static duk_ret_t js_3d_drawScene(duk_context *ctx);
     static duk_ret_t js_3d_getWidth(duk_context *ctx);
     static duk_ret_t js_3d_getHeight(duk_context *ctx);
     static duk_ret_t js_3d_directDraw(duk_context *ctx);
+    static duk_ret_t js_3d_enableZBuffer(duk_context *ctx);
+    static duk_ret_t js_3d_setClipPlanes(duk_context *ctx);
+    static duk_ret_t js_3d_loadTexture(duk_context *ctx);
+    static duk_ret_t js_3d_createTexture(duk_context *ctx);
+    static duk_ret_t js_3d_freeTexture(duk_context *ctx);
+    static duk_ret_t js_3d_bindTexture(duk_context *ctx);
+    static duk_ret_t js_3d_fillTexturedTriangle(duk_context *ctx);
+    static duk_ret_t js_3d_drawTexturedCube(duk_context *ctx);
+    static duk_ret_t js_3d_setShadingMode(duk_context *ctx);
+    static duk_ret_t js_3d_setPointLight(duk_context *ctx);
+    static duk_ret_t js_3d_createMesh(duk_context *ctx);
+    static duk_ret_t js_3d_drawModel(duk_context *ctx);
+    static duk_ret_t js_3d_freeMesh(duk_context *ctx);
+    static duk_ret_t js_3d_drawSkybox(duk_context *ctx);
+    static duk_ret_t js_3d_drawSkyGradient(duk_context *ctx);
+    static duk_ret_t js_3d_raycastAABB(duk_context *ctx);
+    static void flush3DQueue();
 
     // Kryon3D State
     static TFT_eSprite *sprite3D;

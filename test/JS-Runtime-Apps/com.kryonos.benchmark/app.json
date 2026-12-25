@@ -1,0 +1,11 @@
+{
+  "name": "KryonBench 3D (JS)",
+  "packageName": "com.kryonos.benchmark",
+  "version": "1.0.0",
+  "author": "KryonOS Team",
+  "description": "JS hardware benchmarking tool for FastMath FPU, 2D DMA Fill, Solid 3D Cube, and Kryon3D 9-cube rendering.",
+  "type": "Utility",
+  "category": "Benchmark",
+  "api_level": 4,
+  "main": "main.js"
+}

@@ -1,0 +1,4 @@
+{
+  "title": "Custom Home Launchers",
+  "content": "KryonOS v4.0.0 supports custom .wasm Home Launchers:\n\n- Install a launcher app (such as KryonHome Nova) from the App Store.\n- Select it in Settings -> Apps -> Default apps -> Home app.\n- Safe Mode Recovery: If a custom launcher ever fails to load, KryonOS automatically falls back to the built-in AndroidGrid Home so you are never locked out."
+}

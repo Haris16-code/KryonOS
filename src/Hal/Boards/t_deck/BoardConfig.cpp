@@ -100,6 +100,17 @@ static uint16_t s_raw_x = 0, s_raw_y = 0;
 static bool pollGT911(uint16_t *x, uint16_t *y, bool raw) {
     if (!s_touch_found) return false;
 
+    // 60 Hz rate limiter to eliminate redundant I2C bus traffic
+    static uint32_t s_last_gt911_poll = 0;
+    uint32_t now = millis();
+    if (now - s_last_gt911_poll < 16) {
+        if (!s_touch_active) return false;
+        if (x) *x = raw ? s_raw_x : s_touch_x;
+        if (y) *y = raw ? s_raw_y : s_touch_y;
+        return true;
+    }
+    s_last_gt911_poll = now;
+
     uint8_t status = 0;
     if (gt911_read(0x814E, &status, 1) && status != 0xFF && (status & 0x80)) {
         uint8_t points = status & 0x0F;
@@ -150,16 +161,17 @@ void loadTouchCalibration(void) {
 // TRACKBALL (pulse outputs -> count edges in ISRs) + I2C KEYBOARD
 // ============================================================================
 static volatile uint8_t s_tb_up = 0, s_tb_down = 0, s_tb_left = 0, s_tb_right = 0;
+static volatile uint8_t s_tb_kb_up = 0, s_tb_kb_down = 0, s_tb_kb_left = 0, s_tb_kb_right = 0;
 static bool s_trackball_ready = false;
 static portMUX_TYPE s_tb_mux = portMUX_INITIALIZER_UNLOCKED;
 static int16_t s_tb_cur_x = 160;
 static int16_t s_tb_cur_y = 120;
 static bool s_tb_prev_pressed = false;
 
-static void IRAM_ATTR isrUp()    { portENTER_CRITICAL_ISR(&s_tb_mux); if (s_tb_up    < 255) s_tb_up++;    portEXIT_CRITICAL_ISR(&s_tb_mux); }
-static void IRAM_ATTR isrDown()  { portENTER_CRITICAL_ISR(&s_tb_mux); if (s_tb_down  < 255) s_tb_down++;  portEXIT_CRITICAL_ISR(&s_tb_mux); }
-static void IRAM_ATTR isrLeft()  { portENTER_CRITICAL_ISR(&s_tb_mux); if (s_tb_left  < 255) s_tb_left++;  portEXIT_CRITICAL_ISR(&s_tb_mux); }
-static void IRAM_ATTR isrRight() { portENTER_CRITICAL_ISR(&s_tb_mux); if (s_tb_right < 255) s_tb_right++; portEXIT_CRITICAL_ISR(&s_tb_mux); }
+static void IRAM_ATTR isrUp()    { portENTER_CRITICAL_ISR(&s_tb_mux); if (s_tb_up    < 255) s_tb_up++;    if (s_tb_kb_up    < 255) s_tb_kb_up++;    portEXIT_CRITICAL_ISR(&s_tb_mux); }
+static void IRAM_ATTR isrDown()  { portENTER_CRITICAL_ISR(&s_tb_mux); if (s_tb_down  < 255) s_tb_down++;  if (s_tb_kb_down  < 255) s_tb_kb_down++;  portEXIT_CRITICAL_ISR(&s_tb_mux); }
+static void IRAM_ATTR isrLeft()  { portENTER_CRITICAL_ISR(&s_tb_mux); if (s_tb_left  < 255) s_tb_left++;  if (s_tb_kb_left  < 255) s_tb_kb_left++;  portEXIT_CRITICAL_ISR(&s_tb_mux); }
+static void IRAM_ATTR isrRight() { portENTER_CRITICAL_ISR(&s_tb_mux); if (s_tb_right < 255) s_tb_right++; if (s_tb_kb_right < 255) s_tb_kb_right++; portEXIT_CRITICAL_ISR(&s_tb_mux); }
 
 static void initTrackball() {
     pinMode(TRACK_UP, INPUT_PULLUP);
@@ -220,6 +232,10 @@ void resetTrackball(void) {
     s_tb_down = 0;
     s_tb_left = 0;
     s_tb_right = 0;
+    s_tb_kb_up = 0;
+    s_tb_kb_down = 0;
+    s_tb_kb_left = 0;
+    s_tb_kb_right = 0;
     portEXIT_CRITICAL(&s_tb_mux);
     s_tb_cur_x = DISP_HOR_RES / 2;
     s_tb_cur_y = DISP_VER_RES / 2;
@@ -245,11 +261,29 @@ TrackballState getTrackballState(void) {
 static bool s_shiftActive = false;
 static bool s_fnActive = false;
 static char s_lastChar = 0;
+static uint8_t s_pendingKbRaw = 0;
 static unsigned long s_lastClickMs = 0;
 static unsigned long s_lastKbPollMs = 0;
 
+static uint8_t pollI2CKeyboardByte(void) {
+    if (s_pendingKbRaw != 0) return s_pendingKbRaw;
+    unsigned long now = millis();
+    if ((now - s_lastKbPollMs) < 4) return 0;
+    s_lastKbPollMs = now;
+
+    if (Wire.requestFrom((uint8_t)KB_I2C_ADDR, (uint8_t)1) == 1) {
+        uint8_t raw = Wire.read();
+        if (raw != 0 && raw != 0xFF) {
+            s_pendingKbRaw = raw;
+            return raw;
+        }
+    }
+    return 0;
+}
+
 void clearKeyboardBuffer(void) {
     s_lastChar = 0;
+    s_pendingKbRaw = 0;
     while (Wire.requestFrom((uint8_t)KB_I2C_ADDR, (uint8_t)1) == 1) {
         uint8_t b = Wire.read();
         if (b == 0 || b == 0xFF) break;
@@ -257,9 +291,14 @@ void clearKeyboardBuffer(void) {
 }
 
 bool hasKeyInput(void) {
-    if (Wire.requestFrom((uint8_t)KB_I2C_ADDR, (uint8_t)1) == 1) {
-        uint8_t raw = Wire.peek();
-        return (raw != 0 && raw != 0xFF);
+    if (pollI2CKeyboardByte() != 0) return true;
+    if (s_trackball_ready) {
+        uint8_t u = 0, d = 0, l = 0, r = 0;
+        portENTER_CRITICAL(&s_tb_mux);
+        u = s_tb_kb_up; d = s_tb_kb_down; l = s_tb_kb_left; r = s_tb_kb_right;
+        portEXIT_CRITICAL(&s_tb_mux);
+        if (u >= 2 || d >= 2 || l >= 2 || r >= 2) return true;
+        if (digitalRead(TRACK_CLICK) == LOW) return true;
     }
     return false;
 }
@@ -354,29 +393,37 @@ static unsigned long s_clickDownStartMs = 0;
 BoardKey getKeyInput(void) {
     unsigned long now = millis();
 
-    // 1. Trackball movement & click
+    // 1. I2C keyboard (ESP32-C3 slave @0x55) - checked FIRST for ultra-low-latency response.
+    uint8_t raw = pollI2CKeyboardByte();
+    if (raw != 0) {
+        s_pendingKbRaw = 0;
+        setKeyboardBacklight(true);
+        s_lastChar = (char)raw;
+        return charToBoardKey(s_lastChar);
+    }
+
+    // 2. Trackball movement & click
     if (s_trackball_ready) {
-        // Atomically snapshot trackball edge counters
+        // Atomically snapshot trackball edge counters dedicated to key navigation
         uint8_t u = 0, d = 0, l = 0, r = 0;
         portENTER_CRITICAL(&s_tb_mux);
-        u = s_tb_up;
-        d = s_tb_down;
-        l = s_tb_left;
-        r = s_tb_right;
+        u = s_tb_kb_up;
+        d = s_tb_kb_down;
+        l = s_tb_kb_left;
+        r = s_tb_kb_right;
         portEXIT_CRITICAL(&s_tb_mux);
 
-        // Dominant-axis navigation with threshold >= 2 edges and 110ms cooldown
-        // Prevents single-edge Hall sensor resting jitter and diagonal cross-axis bleed
+        // Dominant-axis navigation with threshold >= 2 edges and 90ms cooldown
         uint8_t maxV = (u > d) ? u : d;
         uint8_t maxH = (l > r) ? l : r;
         uint8_t maxAll = (maxV > maxH) ? maxV : maxH;
 
-        if (maxAll >= 2 && (now - s_lastTbStepMs) >= 110) {
+        if (maxAll >= 2 && (now - s_lastTbStepMs) >= 90) {
             portENTER_CRITICAL(&s_tb_mux);
-            s_tb_up = 0;
-            s_tb_down = 0;
-            s_tb_left = 0;
-            s_tb_right = 0;
+            s_tb_kb_up = 0;
+            s_tb_kb_down = 0;
+            s_tb_kb_left = 0;
+            s_tb_kb_right = 0;
             portEXIT_CRITICAL(&s_tb_mux);
 
             s_lastTbStepMs = now;
@@ -389,9 +436,7 @@ BoardKey getKeyInput(void) {
             }
         }
 
-        // Trackball click (center button GPIO 0, active LOW) with state-machine debounce:
-        // Must transition HIGH -> stable LOW for >= 25ms, fires ONCE per press, and ignores
-        // accidental clicks while the trackball is actively spinning.
+        // Trackball click (center button GPIO 0, active LOW) with state-machine debounce
         bool rawLow = (digitalRead(TRACK_CLICK) == LOW);
         if (!rawLow) {
             s_clickDownStartMs = 0;
@@ -402,12 +447,11 @@ BoardKey getKeyInput(void) {
             if (s_clickArmed && (now - s_lastTbStepMs) > 80) {
                 if (s_clickDownStartMs == 0) {
                     s_clickDownStartMs = now;
-                } else if ((now - s_clickDownStartMs) >= 25 && (now - s_lastClickMs) > 250) {
+                } else if ((now - s_clickDownStartMs) >= 20 && (now - s_lastClickMs) > 180) {
                     s_clickArmed = false;
                     s_lastClickMs = now;
-                    // Flush any stray movement edges caused by pressing the ball down
                     portENTER_CRITICAL(&s_tb_mux);
-                    s_tb_up = 0; s_tb_down = 0; s_tb_left = 0; s_tb_right = 0;
+                    s_tb_kb_up = 0; s_tb_kb_down = 0; s_tb_kb_left = 0; s_tb_kb_right = 0;
                     portEXIT_CRITICAL(&s_tb_mux);
                     setKeyboardBacklight(true);
                     return BOARD_KEY_ENTER;
@@ -416,18 +460,6 @@ BoardKey getKeyInput(void) {
         }
     }
 
-    // 2. I2C keyboard (ESP32-C3 slave @0x55). Returns one ASCII byte, 0 when empty.
-    if ((now - s_lastKbPollMs) < 20) return BOARD_KEY_NONE;
-    s_lastKbPollMs = now;
-
-    if (Wire.requestFrom((uint8_t)KB_I2C_ADDR, (uint8_t)1) == 1) {
-        uint8_t raw = Wire.read();
-        if (raw != 0 && raw != 0xFF) {
-            setKeyboardBacklight(true);
-            s_lastChar = (char)raw;
-            return charToBoardKey(s_lastChar);
-        }
-    }
     return BOARD_KEY_NONE;
 }
 

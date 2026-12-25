@@ -1,0 +1,13 @@
+{
+    "name": "Geist Sans",
+    "packageName": "com.kryonos.geistsans",
+    "version": "1.0.0",
+    "author": "KryonOS Team",
+    "description": "Interactive Geist Sans typography showcase and live type tester for KryonOS, featuring scalable geometric sans-serif rendering, glyph inspector, weight controls, and dark/light themes.",
+    "type": "Application",
+    "category": "Utilities",
+    "api_level": 4,
+    "main": "main.js",
+    "changelog": "Initial release of Geist Sans font showcase and interactive type tester.",
+    "allowCompanionLaunch": true
+}

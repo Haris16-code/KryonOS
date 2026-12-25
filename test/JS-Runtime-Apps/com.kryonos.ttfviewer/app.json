@@ -1,0 +1,14 @@
+{
+    "name": "TTF Font Viewer",
+    "packageName": "com.kryonos.ttfviewer",
+    "version": "1.0.0",
+    "author": "KryonOS Team",
+    "description": "TrueType (.ttf) font file opener, parser, and real-time glyph rasterizer for KryonOS. Supports opening any .ttf file from SD or internal storage, live keyboard type testing, size scaling, and glyph outline inspection.",
+    "type": "Application",
+    "category": "Utilities",
+    "api_level": 4,
+    "main": "main.js",
+    "fileAssociations": [".ttf"],
+    "changelog": "Initial release of TTF Font Viewer with streaming TrueType parser, quadratic Bezier scanline rasterizer, and native file picker.",
+    "allowCompanionLaunch": true
+}

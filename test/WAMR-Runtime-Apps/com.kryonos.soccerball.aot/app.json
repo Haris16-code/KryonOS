@@ -1,0 +1,11 @@
+{
+    "name": "3D Soccer Ball (OBJ)",
+    "packageName": "com.kryonos.soccerball.aot",
+    "version": "1.0.0",
+    "author": "KryonOS Team",
+    "description": "Pure in-app .obj/.mtl 3D software renderer with jumping soccer ball physics, dynamic ground shadow, and live FPS.",
+    "type": "Application",
+    "category": "Games",
+    "api_level": 4,
+    "main": "main.aot"
+}

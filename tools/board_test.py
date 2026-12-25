@@ -35,7 +35,8 @@ import zlib
 
 import serial
 
-APPS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "test")
+TESTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "test")
+APPS = os.path.join(TESTS, "JS-Runtime-Apps")
 START = 30  # seconds a board may take to start
 TRANSFER_BLOCK = 64  # bytes, as in src/Kernel/Services/TestConsole.cpp
 
@@ -543,7 +544,7 @@ def wav(rate, parts):
 def suite_sound(board, report, save):
     slow, mp3 = "/local/test_tones.wav", "/local/test_tone.mp3"
     board.put(wav(24000, [(600, 400), (1500, 100)]), slow)
-    with open(os.path.join(APPS, "sounds", "tone_800hz.mp3"), "rb") as f:
+    with open(os.path.join(TESTS, "sounds", "tone_800hz.mp3"), "rb") as f:
         board.put(f.read(), mp3)
     board.restart()
     time.sleep(4.5)  # the start-up sound lasts 3.8 s

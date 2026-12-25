@@ -1,0 +1,11 @@
+{
+    "name": "KryonBench 3D (WAMR)",
+    "packageName": "com.kryonos.benchmark.wasm",
+    "version": "1.0.0",
+    "author": "KryonOS Team",
+    "description": "WAMR (.wasm) hardware benchmarking tool for FastMath FPU, 2D DMA Fill, and Kryon3D 9-cube rendering.",
+    "type": "Utility",
+    "category": "Benchmark",
+    "api_level": 4,
+    "main": "main.wasm"
+}

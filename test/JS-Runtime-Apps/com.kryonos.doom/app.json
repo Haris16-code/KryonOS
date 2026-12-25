@@ -1,0 +1,13 @@
+{
+  "name": "Doom",
+  "packageName": "com.kryonos.doom",
+  "version": "2.2.0",
+  "author": "KryonOS Team",
+  "description": "Classic Doom clone powered by the Kryon3D native C++ engine with T-Deck Plus support, procedural music, trackball aiming, keyboard controls, and 60+ FPS performance.",
+  "type": "Game",
+  "category": "Games",
+  "api": 4,
+  "main": "main.js",
+  "changelog": "v2.2.0: API 4 upgrade with zero-copy Float32Array Kryon3D.drawScene batching, static door and billboard scratch arrays, 80 MHz SPI DMA pipeline, and 60+ FPS performance.",
+  "allowCompanionLaunch": true
+}

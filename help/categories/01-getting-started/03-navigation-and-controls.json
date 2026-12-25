@@ -1,4 +1,4 @@
 {
   "title": "Navigation & Screen Controls",
-  "content": "KryonOS supports intuitive touch and keyboard navigation:\n\n- Tap items on the screen to open menus or launch apps.\n- Use on-screen virtual keyboard for text inputs and passwords.\n- Tap the top-right red [X] button or BACK button to exit any running JavaScript app.\n- Scroll through lists with the UP, DN, and touch scrollbars."
+  "content": "Navigating KryonOS is fast using Touch, Trackball, or Keyboard:\n\n- Home Screen: Swipe left or right anywhere on the grid (or tap < and > in the footer) to switch pages. On T-Deck, roll the trackball to move the selector and press to launch.\n- Exiting Apps: Tap the top-right corner of a running app to reveal the red [X] button, then tap [X] to return Home (some apps also have an Exit button).\n- On-Screen Keyboard: Tap keys to type, use < and > or tap/drag directly inside the text box to move the cursor, tap 123/abc for symbols, CLR to clear, and hold DEL to fast-delete."
 }

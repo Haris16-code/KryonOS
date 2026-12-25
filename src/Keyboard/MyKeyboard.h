@@ -11,8 +11,6 @@ public:
 
 private:
     static TFT_eSPI *tftInstance;
-    static void drawKeyboard(String currentText, String promptMsg, bool caps, int selectedX, int selectedY);
-    static void handleTouch(uint16_t x, uint16_t y, String &currentText, bool &caps, bool &done);
 };
 
 #endif // MY_KEYBOARD_H

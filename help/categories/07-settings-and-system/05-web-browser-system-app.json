@@ -1,0 +1,4 @@
+{
+  "title": "Built-in Web Browser",
+  "content": "KryonOS v4.0.0 includes Web Browser as a core built-in system app on Home:\n\n- Web & Search: Connect to WiFi and open Web Browser to browse pages, search via FrogFind, and stream lite audio/video.\n- Settings & Test: Tap the settings button inside the browser to test proxy connectivity or clear cache.\n- Storage: Browser history and settings are stored automatically on SD Card (/sd/browser_data) when available, or LittleFS (/local/browser_data) otherwise."
+}

@@ -42,9 +42,39 @@ struct BackupInfo {
 
 typedef std::function<void(int current, int total, const String& filename)> BackupProgressCb;
 
+class BackupKbfStream : public Stream {
+public:
+    BackupKbfStream();
+    ~BackupKbfStream();
+
+    bool begin(BackupMode mode, const String& passphrase, BackupResult& outErr,
+               BackupProgressCb progress = nullptr);
+    size_t totalSize() const { return _totalSize; }
+    const String& filename() const { return _filename; }
+
+    int available() override;
+    int read() override;
+    int peek() override;
+    size_t readBytes(char* buffer, size_t length) override;
+    size_t write(uint8_t) override { return 0; }
+
+private:
+    void* _impl;
+    size_t _totalSize;
+    String _filename;
+};
+
 class BackupManager {
 public:
-    static BackupResult createBackup(BackupMode mode, const String& passphrase = "", BackupProgressCb progress = nullptr);
+    static BackupResult estimateBackupSize(BackupMode mode, size_t& outArchiveBytes);
+    static BackupResult createBackupToBuffer(BackupMode mode, const String& passphrase,
+                                             uint8_t** outBuf, size_t* outSize,
+                                             String* outFilename,
+                                             BackupProgressCb progress = nullptr);
+    static BackupResult createBackup(BackupMode mode, const String& passphrase = "",
+                                     BackupProgressCb progress = nullptr,
+                                     const String& destDir = "/sd/backups",
+                                     String* outCreatedPath = nullptr);
     static int scanBackups(std::vector<BackupInfo>& outList);
     static bool getLatestBackup(BackupInfo& outInfo);
     static BackupResult restoreBackup(const String& kbfPath, const String& passphrase = "", BackupProgressCb progress = nullptr);

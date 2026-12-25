@@ -1,0 +1,4 @@
+{
+  "title": "WASM, AOT & IRAM Recovery",
+  "content": "KryonOS supports both .wasm (Fast Interpreter) and .aot (native Xtensa) WebAssembly apps:\n\n- .wasm Apps: Run in 8 MB PSRAM and work great even after long sessions with many apps.\n- .aot Apps: Run in Internal IRAM for maximum 3D/emulator speed.\n- Need More Fast RAM Screen: If an .aot app cannot fit in fragmented IRAM, tap [Run .wasm] (when bundled) to launch immediately, or tap [Restart OS] to reclaim clean IRAM."
+}

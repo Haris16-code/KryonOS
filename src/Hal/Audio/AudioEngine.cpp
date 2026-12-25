@@ -34,8 +34,12 @@ static SemaphoreHandle_t s_audio_mutex = nullptr;
 static uint8_t* s_raw_chunk = nullptr;
 static int16_t* s_dma_chunk = nullptr;
 static uint8_t* s_psram_file_buffer = nullptr;
+static String   s_cached_wav_path = "";
+static size_t   s_cached_wav_len = 0;
 
 static void freePsramBuffer() {
+    s_cached_wav_path = "";
+    s_cached_wav_len = 0;
     if (s_psram_file_buffer) {
         uint8_t* p = s_psram_file_buffer;
         s_psram_file_buffer = nullptr;
@@ -55,11 +59,19 @@ static uint8_t s_volume = 80; // 0 - 100
 enum AudioFormat {
     AUDIO_FMT_NONE = 0,
     AUDIO_FMT_WAV,
-    AUDIO_FMT_MP3
+    AUDIO_FMT_MP3,
+    AUDIO_FMT_RAW_STREAM
 };
 
 static AudioFormat s_active_format = AUDIO_FMT_NONE;
 static volatile int32_t s_seek_requested_ms = -1;
+
+// Raw stream ring buffer state (for KryonEMU dual-core decoupled audio)
+static uint8_t* s_raw_ring_buf = nullptr;
+static size_t s_raw_ring_size = 0;
+static volatile size_t s_raw_ring_head = 0;
+static volatile size_t s_raw_ring_tail = 0;
+static volatile bool s_raw_stream_primed = false;
 
 // Active Playback Source
 static String s_active_file_path = "";
@@ -178,6 +190,118 @@ bool AudioEngine::isSupported() {
 #endif
 }
 
+bool AudioEngine::beginRawStream(uint32_t sampleRate, size_t ringBufferBytes) {
+#if defined(TARGET_T_DECK)
+    (void)ringBufferBytes;
+    if (!init()) return false;
+    stop();
+
+    pinMode(TDECK_POWER_PIN, OUTPUT);
+    digitalWrite(TDECK_POWER_PIN, HIGH);
+
+    bool gotMutex = (s_audio_mutex && xSemaphoreTake(s_audio_mutex, pdMS_TO_TICKS(200)) == pdTRUE);
+
+    i2s_zero_dma_buffer(I2S_PORT);
+    i2s_set_clk(I2S_PORT, sampleRate, I2S_BITS_PER_SAMPLE_16BIT, I2S_CHANNEL_STEREO);
+    i2s_start(I2S_PORT);
+
+    // Pre-fill DMA buffer with 2 frames of silence (~33ms headroom)
+    // so Core 1 writeRaw() starts with a cushioned DMA pipeline
+    int16_t silenceBuf[548 * 2];
+    memset(silenceBuf, 0, sizeof(silenceBuf));
+    size_t bw = 0;
+    i2s_write(I2S_PORT, silenceBuf, sizeof(silenceBuf), &bw, pdMS_TO_TICKS(50));
+    i2s_write(I2S_PORT, silenceBuf, sizeof(silenceBuf), &bw, pdMS_TO_TICKS(50));
+
+    if (gotMutex) xSemaphoreGive(s_audio_mutex);
+    return true;
+#else
+    (void)sampleRate; (void)ringBufferBytes;
+    return false;
+#endif
+}
+
+size_t AudioEngine::getRawStreamBufferedBytes() {
+#if defined(TARGET_T_DECK)
+    if (!s_raw_ring_buf || s_raw_ring_size == 0) return 0;
+    size_t head = s_raw_ring_head;
+    size_t tail = s_raw_ring_tail;
+    return (head >= tail) ? (head - tail) : (s_raw_ring_size - tail + head);
+#else
+    return 0;
+#endif
+}
+
+size_t AudioEngine::pushRawStream(const int16_t* samples, size_t bytes) {
+#if defined(TARGET_T_DECK)
+    if (!s_i2s_installed || !s_raw_ring_buf || s_raw_ring_size == 0 || !samples || bytes == 0) return 0;
+    if (s_active_format != AUDIO_FMT_RAW_STREAM || !s_is_playing) return 0;
+
+    size_t head = s_raw_ring_head;
+    size_t tail = s_raw_ring_tail;
+    size_t freeSpace = (tail > head) ? (tail - head - 1) : (s_raw_ring_size - head + tail - 1);
+
+    // If buffer is nearly full, yield briefly to pace Core 1 with the Core 0 audio clock
+    if (freeSpace < bytes) {
+        int waitCount = 12;
+        while (freeSpace < bytes && waitCount-- > 0) {
+            vTaskDelay(pdMS_TO_TICKS(2));
+            tail = s_raw_ring_tail;
+            head = s_raw_ring_head;
+            freeSpace = (tail > head) ? (tail - head - 1) : (s_raw_ring_size - head + tail - 1);
+        }
+        if (freeSpace < bytes) return 0;
+    }
+
+    size_t firstPart = std::min(bytes, s_raw_ring_size - head);
+    memcpy(s_raw_ring_buf + head, (const uint8_t*)samples, firstPart);
+    if (bytes > firstPart) {
+        memcpy(s_raw_ring_buf, ((const uint8_t*)samples) + firstPart, bytes - firstPart);
+    }
+    s_raw_ring_head = (head + bytes) % s_raw_ring_size;
+    return bytes;
+#else
+    (void)samples; (void)bytes;
+    return 0;
+#endif
+}
+
+size_t AudioEngine::writeRaw(const int16_t* samples, size_t bytes, uint32_t timeoutMs) {
+#if defined(TARGET_T_DECK)
+    if (!s_i2s_installed || !samples || bytes == 0) return 0;
+    size_t written = 0;
+    i2s_write(I2S_PORT, samples, bytes, &written, timeoutMs ? pdMS_TO_TICKS(timeoutMs) : 0);
+    return written;
+#else
+    (void)samples; (void)bytes; (void)timeoutMs;
+    return 0;
+#endif
+}
+
+void AudioEngine::endRawStream() {
+#if defined(TARGET_T_DECK)
+    if (!s_i2s_installed) return;
+    bool gotMutex = (s_audio_mutex && xSemaphoreTake(s_audio_mutex, pdMS_TO_TICKS(500)) == pdTRUE);
+
+    s_active_format = AUDIO_FMT_NONE;
+    s_is_playing = false;
+
+    if (s_raw_ring_buf) {
+        uint8_t* p = s_raw_ring_buf;
+        s_raw_ring_buf = nullptr;
+        free(p);
+    }
+    s_raw_ring_size = 0;
+    s_raw_ring_head = 0;
+    s_raw_ring_tail = 0;
+
+    i2s_zero_dma_buffer(I2S_PORT);
+    i2s_set_clk(I2S_PORT, 44100, I2S_BITS_PER_SAMPLE_16BIT, I2S_CHANNEL_STEREO);
+
+    if (gotMutex) xSemaphoreGive(s_audio_mutex);
+#endif
+}
+
 #if defined(AUDIO_ENGINE_HAS_OUTPUT)
 bool AudioEngine::setupI2S(uint32_t sampleRate, uint8_t bitsPerSample, uint8_t channels) {
     if (sampleRate < 8000 || sampleRate > 48000) sampleRate = 44100;
@@ -272,49 +396,23 @@ bool AudioEngine::playWav(const char* path) {
 
     if (s_audio_mutex) xSemaphoreTake(s_audio_mutex, portMAX_DELAY);
 
-    // Check if we should buffer into PSRAM (crucial for SD card files to prevent SPI bus contention with TFT display)
-    File f = FileSystem::openFile(path, "r");
-    if (!f) {
+    // Instant 0ms PSRAM cache hit for repeated WAVs (e.g., menu loops / game SFX)
+    if (s_psram_file_buffer && s_cached_wav_len > 44 && s_cached_wav_path == path) {
+        s_active_file_path = "";
+        s_active_mem_data = s_psram_file_buffer;
+        s_active_mem_len = s_cached_wav_len;
+        s_active_mem_pos = 0;
+        s_tone_active = false;
+        s_stop_requested = false;
+        s_is_paused = false;
+        s_active_format = AUDIO_FMT_WAV;
+        s_is_playing = true;
         if (s_audio_mutex) xSemaphoreGive(s_audio_mutex);
-        return false;
+        return true;
     }
-    size_t fileSize = f.size();
 
-    // If file fits in PSRAM (up to 6MB with at least 1MB headroom remaining)
-    if (psramFound() && fileSize > 44 && fileSize <= (6 * 1024 * 1024) &&
-        ESP.getFreePsram() > (fileSize + 1048576)) {
-        uint8_t* pBuf = (uint8_t*)ps_malloc(fileSize);
-        if (pBuf) {
-            size_t totalRead = 0;
-            while (totalRead < fileSize) {
-                size_t toRead = (fileSize - totalRead > 16384) ? 16384 : (fileSize - totalRead);
-                size_t rd = f.read(pBuf + totalRead, toRead);
-                if (rd == 0) break;
-                totalRead += rd;
-            }
-            f.close();
-
-            if (totalRead >= 44) {
-                s_psram_file_buffer = pBuf;
-                s_active_file_path = "";
-                s_active_mem_data = s_psram_file_buffer;
-                s_active_mem_len = totalRead;
-                s_active_mem_pos = 0;
-                s_tone_active = false;
-                s_stop_requested = false;
-                s_is_paused = false;
-                s_active_format = AUDIO_FMT_WAV;
-                s_is_playing = true;
-                if (s_audio_mutex) xSemaphoreGive(s_audio_mutex);
-                return true;
-            } else {
-                free(pBuf);
-            }
-        }
-    }
-    f.close();
-
-    // Direct streaming fallback from filesystem
+    // Evict previous cached WAV and let Core 0 audioTask load from SD asynchronously
+    freePsramBuffer();
     s_active_file_path = String(path);
     s_active_mem_data = nullptr;
     s_active_mem_len = 0;
@@ -561,7 +659,16 @@ void AudioEngine::stop() {
         i2s_zero_dma_buffer(I2S_PORT);
     }
 
-    freePsramBuffer();
+    /* Preserve s_psram_file_buffer for instant WAV replay cache; freed on next different file or playMp3/playWavMemory */
+
+    if (s_raw_ring_buf) {
+        uint8_t* p = s_raw_ring_buf;
+        s_raw_ring_buf = nullptr;
+        free(p);
+    }
+    s_raw_ring_size = 0;
+    s_raw_ring_head = 0;
+    s_raw_ring_tail = 0;
 
     if (s_audio_mutex) xSemaphoreGive(s_audio_mutex);
 #endif
@@ -816,6 +923,48 @@ void AudioEngine::audioTask(void* parameter) {
             continue;
         }
 
+        // --- 0. RAW PCM STREAM (KryonEMU Core 0 Decoupled Pipeline) ---
+        if (s_active_format == AUDIO_FMT_RAW_STREAM) {
+            if (!s_raw_ring_buf || s_raw_ring_size == 0) {
+                vTaskDelay(pdMS_TO_TICKS(2));
+                continue;
+            }
+
+            size_t head = s_raw_ring_head;
+            size_t tail = s_raw_ring_tail;
+            size_t avail = (head >= tail) ? (head - tail) : (s_raw_ring_size - tail + head);
+
+            // Prime with ~2 frames (4096 bytes ~ 31ms) on startup before draining to I2S
+            if (!s_raw_stream_primed) {
+                if (avail < 4096) {
+                    vTaskDelay(pdMS_TO_TICKS(2));
+                    continue;
+                }
+                s_raw_stream_primed = true;
+            }
+
+            // Wait until at least 512 bytes (128 stereo samples ~ 3.9ms) are available
+            if (avail < 512) {
+                vTaskDelay(pdMS_TO_TICKS(1));
+                continue;
+            }
+
+            size_t toRead = 512;
+            if (toRead > avail) toRead = avail;
+
+            uint8_t* dst = (uint8_t*)s_dma_chunk;
+            size_t firstPart = std::min(toRead, s_raw_ring_size - tail);
+            memcpy(dst, s_raw_ring_buf + tail, firstPart);
+            if (toRead > firstPart) {
+                memcpy(dst + firstPart, s_raw_ring_buf, toRead - firstPart);
+            }
+            s_raw_ring_tail = (tail + toRead) % s_raw_ring_size;
+
+            size_t bytesWritten = 0;
+            i2s_write(I2S_PORT, s_dma_chunk, toRead, &bytesWritten, portMAX_DELAY);
+            continue;
+        }
+
         // --- 1. TONE SYNTHESIS STREAM ---
         if (s_tone_active) {
             if (s_tone_samples_left == 0) {
@@ -863,6 +1012,39 @@ void AudioEngine::audioTask(void* parameter) {
                     s_is_playing = false;
                     s_stop_requested = false;
                     continue;
+                }
+                size_t fileSize = audioFile.size();
+                if (psramFound() && fileSize > 44 && fileSize <= (6 * 1024 * 1024) &&
+                    ESP.getFreePsram() > (fileSize + 1048576)) {
+                    uint8_t* pBuf = (uint8_t*)ps_malloc(fileSize);
+                    if (pBuf) {
+                        size_t totalRead = 0;
+                        while (totalRead < fileSize && !s_stop_requested) {
+                            size_t toRead = (fileSize - totalRead > 16384) ? 16384 : (fileSize - totalRead);
+                            size_t rd = audioFile.read(pBuf + totalRead, toRead);
+                            if (rd == 0) break;
+                            totalRead += rd;
+                            vTaskDelay(1);
+                        }
+                        audioFile.close();
+                        if (!s_stop_requested && totalRead >= 44) {
+                            s_psram_file_buffer = pBuf;
+                            s_cached_wav_path = s_active_file_path;
+                            s_cached_wav_len = totalRead;
+                            s_active_file_path = "";
+                            s_active_mem_data = s_psram_file_buffer;
+                            s_active_mem_len = totalRead;
+                            s_active_mem_pos = 0;
+                            fromFile = false;
+                        } else {
+                            free(pBuf);
+                            if (s_stop_requested) {
+                                s_is_playing = false;
+                                s_stop_requested = false;
+                                continue;
+                            }
+                        }
+                    }
                 }
             }
 

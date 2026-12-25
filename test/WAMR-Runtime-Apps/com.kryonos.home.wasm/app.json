@@ -1,0 +1,13 @@
+{
+    "name": "KryonHome Nova",
+    "packageName": "com.kryonos.home.nova",
+    "version": "1.0.0",
+    "author": "KryonOS Team",
+    "description": "Custom WAMR (.wasm) Home Launcher with live widgets, app drawer, info & uninstall.",
+    "type": "Launcher",
+    "role": "home_launcher",
+    "category": "Launcher",
+    "hidden_from_drawer": true,
+    "api_level": 4,
+    "main": "main.wasm"
+}

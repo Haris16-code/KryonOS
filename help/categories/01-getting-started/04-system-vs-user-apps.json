@@ -1,4 +1,4 @@
 {
   "title": "System Apps vs User Apps",
-  "content": "KryonOS architecture separates core services and applications:\n\n- System Apps: Compiled directly in C++ (Settings, App Store, Installer, Help Center, KryonCloud) for maximum speed and direct hardware control.\n- User Apps: Written in modern JavaScript (ES5.1) and executed securely inside the sandboxed Duktape engine from LittleFS or SD Card."
+  "content": "KryonOS separates core built-in System Apps from User Apps:\n\n- Built-in System Apps (7 core apps): App Store, App Installer, KryonCloud, Web Browser (WAMR), Help, WebServer, and Settings. They work out-of-the-box without an SD card.\n- User Apps: Installed onto LittleFS or SD Card via App Store or App Installer. User apps can be written in JavaScript (main.js) or WebAssembly (main.wasm / main.aot) and run inside isolated per-app sandboxes."
 }

@@ -1,0 +1,13 @@
+{
+    "name": "Royal Battle Chess",
+    "packageName": "com.shifat100.royalchess",
+    "version": "1.0.0",
+    "metaUrl": "https://raw.githubusercontent.com/Haris16-code/KryonOS-AppStore/refs/heads/main/categories/Games/battle-chess/app.json",
+    "author": "shifat100",
+    "description": "3D Battle Chess and 2D Classic Chess with AI opponent, hints, and 2-player mode.",
+    "type": "Game",
+    "category": "Games",
+    "api": 3,
+    "main": "main.js",
+    "changelog": "Initial KryonOS v3.0.0 port with 3D Battle Arena, 2D Classic mode, and low-memory alpha-beta AI."
+}

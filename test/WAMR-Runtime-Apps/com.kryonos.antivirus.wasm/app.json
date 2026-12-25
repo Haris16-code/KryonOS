@@ -1,0 +1,11 @@
+{
+    "name": "KryonAV Security",
+    "packageName": "com.kryonos.antivirus.wasm",
+    "version": "1.0.0",
+    "author": "KryonOS Team",
+    "description": "Animated WAMR (.wasm) antivirus & malware scanner for JS apps, WASM/AOT binaries, manifests, and SD card files.",
+    "type": "Utility",
+    "category": "Security",
+    "api_level": 4,
+    "main": "main.wasm"
+}

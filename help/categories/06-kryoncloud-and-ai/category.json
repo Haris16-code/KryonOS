@@ -6,7 +6,7 @@
       "url": "https://raw.githubusercontent.com/Haris16-code/KryonOS/refs/heads/main/help/categories/06-kryoncloud-and-ai/01-pairing-device-account.json"
     },
     {
-      "title": "KryonAI Studio Assistant",
+      "title": "KryonAI Chat Assistant",
       "url": "https://raw.githubusercontent.com/Haris16-code/KryonOS/refs/heads/main/help/categories/06-kryoncloud-and-ai/02-kryonai-studio-assistant.json"
     },
     {
@@ -16,6 +16,10 @@
     {
       "title": "Cloud Backups & Restore",
       "url": "https://raw.githubusercontent.com/Haris16-code/KryonOS/refs/heads/main/help/categories/06-kryoncloud-and-ai/04-cloud-backups-and-restore.json"
+    },
+    {
+      "title": "KryonDrive Cloud Files",
+      "url": "https://raw.githubusercontent.com/Haris16-code/KryonOS/refs/heads/main/help/categories/06-kryoncloud-and-ai/05-kryondrive-file-explorer.json"
     }
   ]
 }

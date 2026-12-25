@@ -5,7 +5,7 @@ KryonOS test pictures
 Usage:
     python tools/make_test_pictures.py
 
-Writes the pictures of test/com.kryonos.imagetest. All of them show the pattern that the app draws below
+Writes the pictures of test/JS-Runtime-Apps/com.kryonos.imagetest. All of them show the pattern that the app draws below
 them with fillRect(): blocks of eight colours inside a frame of one pixel. Every line of a PNG uses the next
 of the five PNG filters. Pillow is needed for the JPEG picture only.
 """
@@ -14,7 +14,7 @@ import os
 import struct
 import zlib
 
-FOLDER = os.path.join(os.path.dirname(__file__), "..", "test", "com.kryonos.imagetest", "pictures")
+FOLDER = os.path.join(os.path.dirname(__file__), "..", "test", "JS-Runtime-Apps", "com.kryonos.imagetest", "pictures")
 HEIGHT = 32
 TRANSPARENT = 6
 COLOURS = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 255),
