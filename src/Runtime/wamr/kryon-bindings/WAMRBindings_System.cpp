@@ -100,6 +100,7 @@ static int32_t w_getTouch(wasm_exec_env_t env, uint32_t x_off, uint32_t y_off) {
 static int32_t w_prompt(wasm_exec_env_t env, uint32_t init_off, uint32_t msg_off, int32_t max_input, uint32_t out_buf, uint32_t max_len) {
     const char* initTxt = wamr_get_str(env, init_off);
     const char* msg = wamr_get_str(env, msg_off);
+    WAMRBindings::waitForDisplay();
     String res = MyKeyboard::getString(initTxt ? String(initTxt) : "", msg ? String(msg) : "Input", max_input > 0 ? max_input : 30);
     return wamr_write_str(env, out_buf, max_len, res.c_str());
 }

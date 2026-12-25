@@ -14,6 +14,9 @@ public:
     static TFT_eSPI* getTFT() { return tftInstance; }
     static void setTFT(TFT_eSPI* tft) { tftInstance = tft; }
     static TFT_eSprite* getActiveSprite();
+    // Returns when no picture is on its way to the display from the other core. To be called before anything else
+    // than an app's own drawing functions touches the display while an app runs.
+    static void waitForDisplay();
     static void revokeSessionPermission(const String& pkg);
     static void clearAllSessionPermissions();
     static String getAppPackageName();
