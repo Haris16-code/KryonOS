@@ -153,6 +153,7 @@ private:
     volatile bool m_displayBusy;
     uint16_t* m_stripBuf;       // 320x16 internal-SRAM strip buffer (10 KB, zero PSRAM blit overhead)
     uint16_t* m_scaledLineBuf;  // temporary row buffer for scaling
+    int m_scaledLineBufW;       // its length in pixels, the widest viewport
     int m_vpX, m_vpY, m_vpW, m_vpH;
     ScaleMode m_scaleMode;
     uint16_t m_rotation;
