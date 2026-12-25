@@ -53,6 +53,14 @@ public:
         Base::setTextColor((uint16_t)color, (uint16_t)background);
     }
 
+    // Only the part inside is drawn. TFT_eSPI can also move the origin there, and does so unless it is told not to.
+    // LovyanGFX cannot, so that form does not compile.
+    void setViewport(int32_t x, int32_t y, int32_t w, int32_t h) = delete;
+    void setViewport(int32_t x, int32_t y, int32_t w, int32_t h, bool originToo) {
+        if (!originToo) Base::setClipRect(x, y, w, h);
+    }
+    void resetViewport(void) { Base::clearClipRect(); }
+
     // Apps choose the font by number. LovyanGFX looks it up without checking that there is one.
     static const lgfx::IFont *fontNumber(uint8_t font) { return lgfx::fontdata[font <= 8 ? font : 2]; }
 
@@ -74,6 +82,18 @@ public:
 
     void fillSprite(uint32_t color) { fillScreen(color); }
     void *getPointer(void) { return getBuffer(); }
+
+    // Pushes a part of the sprite, with its corner at tx, ty
+    using RGB565Canvas<LGFX_Sprite>::pushSprite;
+    bool pushSprite(int32_t tx, int32_t ty, int32_t sx, int32_t sy, int32_t sw, int32_t sh) {
+        if (!_parent || !getBuffer()) return false;
+        int32_t x, y, w, h;
+        _parent->getClipRect(&x, &y, &w, &h);
+        _parent->setClipRect(tx, ty, sw, sh);
+        pushSprite(tx - sx, ty - sy);
+        _parent->setClipRect(x, y, w, h);
+        return true;
+    }
 };
 
 using namespace lgfx::textdatum;
