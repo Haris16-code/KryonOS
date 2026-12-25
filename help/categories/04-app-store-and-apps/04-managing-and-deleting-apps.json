@@ -1,4 +1,4 @@
 {
   "title": "Managing & Deleting Apps",
-  "content": "To manage or uninstall installed apps:\n\n1. Open Settings -> Manage Apps.\n2. Browse your installed user applications.\n3. Tap on any app to inspect storage size and version, or tap [ Delete ] to remove the application and free storage space."
+  "content": "Manage installed apps in Settings -> Apps -> Manage Apps:\n\n- Install Target: Tap LittleFS or SD Card at the top to choose where new apps install by default.\n- App Actions: Tap any installed app to Move it between LittleFS and SD Card, or Uninstall it completely (which also removes its icon from Home).\n- Default Home App: Go to Settings -> Apps -> Default apps -> Home app to switch between the built-in AndroidGrid Home and any installed .wasm Custom Home Launcher."
 }

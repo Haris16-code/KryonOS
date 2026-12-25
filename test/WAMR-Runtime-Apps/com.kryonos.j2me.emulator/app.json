@@ -1,0 +1,11 @@
+{
+    "name": "J2ME Emulator",
+    "packageName": "com.kryonos.j2me.emulator",
+    "version": "1.0.0",
+    "author": "KryonOS Team",
+    "description": "CLDC 1.1 / MIDP 2.0 J2ME (.jar) Emulator powered by nano_j2me for KryonOS WAMR.",
+    "type": "Application",
+    "category": "Games",
+    "api_level": 4,
+    "main": "main.wasm"
+}

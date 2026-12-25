@@ -8,6 +8,9 @@
 #include <ArduinoJson.h>
 #include <Preferences.h>
 #include <vector>
+#include <functional>
+
+typedef std::function<void(size_t sentBytes, size_t totalBytes)> CloudUploadProgressCb;
 
 // Data structures for Cloud Storage
 struct CloudFileItem {
@@ -92,8 +95,14 @@ public:
     // Cloud Storage File Operations
     static bool fetchStorageManifest(std::vector<CloudFileItem>& sharedFiles, 
                                     std::vector<CloudFileItem>& deviceFiles);
-    static bool downloadCloudFile(const String& remotePath, const String& localPath, const String& scope = "shared");
-    static bool uploadCloudFile(const String& localPath, const String& remotePath, const String& scope = "shared");
+    static bool downloadCloudFile(const String& remotePath, const String& localPath, const String& scope = "shared",
+                                  CloudUploadProgressCb progress = nullptr);
+    static bool uploadCloudFile(const String& localPath, const String& remotePath, const String& scope = "shared",
+                                CloudUploadProgressCb progress = nullptr);
+    static bool uploadCloudBuffer(const uint8_t* data, size_t len, const String& remotePath, const String& scope = "device",
+                                  CloudUploadProgressCb progress = nullptr);
+    static bool uploadCloudStream(Stream& stream, size_t totalSize, const String& remotePath, const String& scope = "device",
+                                  CloudUploadProgressCb progress = nullptr);
     static bool deleteCloudFile(const String& remotePath, const String& scope = "shared");
     static bool createCloudFolder(const String& folderPath, const String& scope = "shared");
     static bool deleteCloudFolder(const String& folderPath, const String& scope = "shared");

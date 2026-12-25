@@ -1,0 +1,10 @@
+{
+  "name": "Helix Jump 3D",
+  "packageName": "com.kryonos.helixjump.wasm",
+  "version": "1.0.0",
+  "author": "KryonOS",
+  "description": "Helix Jump 3D arcade game powered by Kryon3D",
+  "main": "main.wasm",
+  "api_level": 4,
+  "permissions": ["storage"]
+}

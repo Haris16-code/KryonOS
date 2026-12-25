@@ -30,6 +30,8 @@ The `app.json` file is the heart of your app's identity. The KryonOS Installer a
   "category": "Media",
   "api": 2,
   "main": "main.js",
+  "icon": "assets/icon.raw",
+  "iconBg": "#1E88E5",
   "changelog": "Initial release.",
   "fileAssociations": [".bmp", ".png", ".jpg"],
   "allowCompanionLaunch": true
@@ -52,6 +54,16 @@ All standard identity and configuration fields are **COMPULSORY**:
 - **`metaUrl`**: (Optional for local, required for App Store) The raw URL to the `app.json` on the internet for auto-updates.
 - **`changelog`**: A brief string detailing what changed on update.
 
+#### Highly Recommended Fields (with Automatic OS Fallbacks):
+- **`icon`** *(String, Highly Recommended)*:
+  Relative path inside your app folder to a Raw RGB565 icon file (e.g. `"icon.raw"` or `"assets/icon.raw"`).
+  - If omitted, KryonOS probes `icon.raw`, `icon.bin`, `assets/icon.raw`, and `assets/icon.bin`.
+  - If no icon file is found, KryonOS automatically renders a clean **OS Android squircle monogram** (first letter of `name`).
+- **`iconBg`** *(String, Highly Recommended)*:
+  Hex color string for the rounded squircle tile behind your icon (accepts `#RRGGBB`, `0xRRGGBB`, `RRGGBB`, or `#RGB`, e.g., `"#1E88E5"`).
+  - Transparent (`0x0000`) pixels in your `.raw` icon reveal this background color cleanly.
+  - If omitted or invalid, KryonOS automatically falls back to a deterministic accent color (`pickAccentColor(name)`) or dark-slate squircle tile.
+
 #### Optional Fields:
 - **`fileAssociations`** *(Array of Strings, Optional, Default: `[]`)*:
   Tells the OS which file extensions this app can open (e.g., `[".bmp", ".png", ".jpg"]` or `[".txt", ".log", ".json"]`). When another app calls `System.ipc.openFile(path)`, the OS inspects this registry to automatically launch your app with the target file path.
@@ -63,6 +75,30 @@ All standard identity and configuration fields are **COMPULSORY**:
 > [!NOTE]
 > **On-Demand Storage Permissions (No `permissions` field needed in `app.json`)**:
 > KryonOS applications execute inside an isolated sandbox directory (their own package folder on LittleFS or SD Card) with unrestricted access to their own files. Standard hardware and network APIs require no permissions. If an app attempts to access external storage outside its folder (e.g., cross-storage LittleFS &harr; SD Card or shared paths), KryonOS automatically pauses and displays a native on-demand prompt (`Allow Once`, `Always Allow`, or `Deny`). Granted permissions can be reviewed and revoked anytime in **Settings &rarr; Permissions Manager**.
+
+### App Icon Specification & Conversion
+
+To make your app look sharp on KryonOS Home and in the App Store across all supported screen sizes (`480×320`, `320×240`, `240×320`, `240×135`), providing **`"icon"`** and **`"iconBg"`** in `app.json` is **highly recommended**:
+
+| Property | Requirement / Details |
+| :--- | :--- |
+| **Recommended Size** | **`64×64` px** (also supports `48×48` and `32×32`; KryonOS automatically downscales once on load to fit each board). |
+| **File Format** | **Raw 16-bit little-endian RGB565** (`.raw`, `8,192` bytes at `64×64`) or **`K565` `.bin`** (`8`-byte header + pixels = `8,200` bytes). |
+| **Transparency** | Pixel value **`0x0000`** is treated as transparent, allowing glyph icons to sit cleanly on top of your `"iconBg"` hex squircle tile. |
+| **OS Fallbacks** | Both `"icon"` and `"iconBg"` are optional at runtime—if missing, KryonOS falls back to probing `icon.raw`/`icon.bin` and rendering a colored Android squircle monogram. |
+
+#### Converting PNG / JPG / SVG Icons with `tools/icon_to_rgb565.py`
+Use the bundled converter in the `tools/` folder (requires `Pillow`; SVG input also uses `cairosvg` or `svglib`):
+```bash
+# Convert a 64x64 transparent PNG into assets/icon.raw (8,192 bytes)
+python tools/icon_to_rgb565.py my_icon.png assets/icon.raw
+
+# Add 8px inner padding so a glyph sits centered inside the "iconBg" squircle
+python tools/icon_to_rgb565.py my_glyph.png assets/icon.raw --pad 8
+
+# Or export with an 8-byte K565 header (.bin)
+python tools/icon_to_rgb565.py my_icon.png assets/icon.bin --k565
+```
 
 ## 3. The `main.js` File (App Logic)
 

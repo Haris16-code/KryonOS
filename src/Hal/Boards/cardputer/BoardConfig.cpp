@@ -208,14 +208,16 @@ static const BoardKey S_KEY_MAP[4][14] = {
     }
 };
 
-BoardKey getKeyInput(void) {
+static BoardKey s_pendingCardputerKey = BOARD_KEY_NONE;
+
+static BoardKey scanCardputerMatrix(void) {
     if (!s_keyboard_initialized) initCardputerKeyboard();
 
     static unsigned long lastInputTime = 0;
     static bool s_fnKeyWasPressed = false;
     static bool s_shiftKeyWasPressed = false;
 
-    if (millis() - lastInputTime < 130) {
+    if (millis() - lastInputTime < 45) {
         return BOARD_KEY_NONE;
     }
 
@@ -292,6 +294,26 @@ BoardKey getKeyInput(void) {
     }
 
     return BOARD_KEY_NONE;
+}
+
+void clearKeyboardBuffer(void) {
+    s_pendingCardputerKey = BOARD_KEY_NONE;
+}
+
+bool hasKeyInput(void) {
+    if (s_pendingCardputerKey == BOARD_KEY_NONE) {
+        s_pendingCardputerKey = scanCardputerMatrix();
+    }
+    return (s_pendingCardputerKey != BOARD_KEY_NONE);
+}
+
+BoardKey getKeyInput(void) {
+    if (s_pendingCardputerKey != BOARD_KEY_NONE) {
+        BoardKey k = s_pendingCardputerKey;
+        s_pendingCardputerKey = BOARD_KEY_NONE;
+        return k;
+    }
+    return scanCardputerMatrix();
 }
 
 // Touch Compatibility (Safe Dummies)

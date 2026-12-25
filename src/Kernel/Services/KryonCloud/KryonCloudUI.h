@@ -16,11 +16,29 @@ enum CloudUISubState {
     CLOUD_STATE_BAN_STATUS
 };
 
+struct AIChatTurn {
+    String prompt;
+    String response;
+    bool isStreaming;
+};
+
+struct SentBeamItem {
+    String targetHandle;
+    String content;
+    String msgType;
+};
+
 class KryonCloudUI {
 public:
     static void init(TFT_eSPI *tft);
     static void draw();
     static void handleTouch(uint16_t x, uint16_t y);
+    static void handleTouchMove(uint16_t x, uint16_t y);
+    static void handleTouchRelease();
+    static void handleKey(uint8_t bk);
+    static void tickAnimation();
+    static bool isAnimatingOrDragging();
+    static void freeRenderCache();
     static void loop();
     static void resetToHome();
 
@@ -42,15 +60,13 @@ private:
     // KryonBeam Variables
     static std::vector<BeamMessage> cachedBeamMessages;
     static std::vector<BeamMessage> cachedPublicMessages;
+    static std::vector<SentBeamItem> sentBeamHistory;
     static bool beamInboxLoaded;
     static bool beamPublicLoaded;
-    static bool beamPublicScope;       // false: Direct Mailbox, true: #public Stream
-    static int beamViewingIndex;      // -1: inbox list, >= 0: detail modal
-    static bool beamComposing;         // true: compose modal open
-    static String beamTargetHandle;    // e.g. "@handle" or "#public"
-    static int beamMsgTypeIndex;       // 0: TEXT, 1: ALERT, 2: TELEMETRY, 3: COMMAND
-    static String beamContent;         // message body
-    static int beamPublicPage;         // Current page for #public stream (3 msgs / page)
+    static bool beamPublicScope;
+    static String beamTargetHandle;
+    static int beamMsgTypeIndex;
+    static String beamContent;
     static String beamStatusToast;
     static unsigned long beamStatusToastTime;
 
@@ -63,11 +79,11 @@ private:
     static unsigned long storageStatusToastTime;
 
     // KryonAI Variables
+    static std::vector<AIChatTurn> aiChatHistory;
     static String aiConsolePrompt;
     static String aiConsoleResponse;
     static bool aiStreamingActive;
     static int aiRemainingTokens;
-    static int aiScrollOffset;
 
     // Ban Status Variables
     static CloudBanStatus cachedBanStatus;
@@ -82,10 +98,6 @@ private:
     static void drawLimitsScreen();
     static void drawBanStatusScreen();
 
-    // Modals
-    static void drawBeamDetailModal();
-    static void drawBeamComposeModal();
-
     // Touch Subscreens
     static void handleTopNavTouch(uint16_t x, uint16_t y);
     static void handlePairingTouch(uint16_t x, uint16_t y);
@@ -99,8 +111,6 @@ private:
     // Helpers
     static void startPairingInit();
     static void showLoadingScreen(const String& status, int progressPct);
-    static void drawWrappedText(const String& text, int x, int y, int maxW, int maxH, uint16_t color, uint8_t font = 2, int scrollLine = 0);
-    static int getTextLineCount(const String& text, int maxW, uint8_t font = 2);
 };
 
 #endif // KRYON_CLOUD_UI_H

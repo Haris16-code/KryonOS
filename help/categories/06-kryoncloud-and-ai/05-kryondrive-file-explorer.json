@@ -1,0 +1,4 @@
+{
+  "title": "KryonDrive Cloud Files",
+  "content": "Browse, upload, and download files in KryonCloud -> Drive:\n\n- Device & Shared: View your device-specific files first (Device) or shared account files (Shared).\n- Upload Files: Tap Upload to pick any file from LittleFS or SD Card using the File Picker and upload it with a live progress bar.\n- Download & Delete: Tap DL on any file to save it locally, or Del to remove it from KryonDrive."
+}

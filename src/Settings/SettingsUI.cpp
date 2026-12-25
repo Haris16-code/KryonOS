@@ -1,4 +1,6 @@
 #include "SettingsUI.h"
+#include "../Launcher/LauncherUI.h"
+#include "../Kernel/Services/KryonCloud/KryonCloudManager.h"
 #include "SponsorAssets.h"
 #include "TouchDriver.h"
 #include <SD.h>
@@ -16,6 +18,7 @@
 #include "../Kernel/Services/OTA/OTAManager.h"
 #include "../Kernel/Services/Network/TLSHelper.h"
 #include "../Runtime/JSBindings.h"
+#include "../Runtime/wamr/kryon-bindings/WAMRBindings.h"
 #include "../Hal/Boards/Board.h"
 #include "../Hal/Bluetooth/BluetoothEngine.h"
 #include "../Hal/GPS/GPSEngine.h"
@@ -159,7 +162,7 @@ void SettingsUI::draw() {
         y += btnH + rowGap;
         tftInstance->fillRoundRect(col0X, y, btnW, btnH, 4, TFT_PURPLE);
         tftInstance->setTextColor(TFT_WHITE, TFT_PURPLE);
-        tftInstance->drawString("Manage Apps", col0X + btnW / 2, y + btnH / 2, 2);
+        tftInstance->drawString("Apps", col0X + btnW / 2, y + btnH / 2, 2);
 
         tftInstance->fillRoundRect(col1X, y, btnW, btnH, 4, 0x001F);
         tftInstance->setTextColor(TFT_WHITE, 0x001F);
@@ -1828,95 +1831,188 @@ static void saveAppInstallPreference() {
     }
 }
 
-void SettingsUI::drawApps() {
+static String s_appDisplayNames[50];
+static bool   s_maFullRedraw = true;
+static int    s_maTouchStartY = -1;
+static int    s_maTouchStartScroll = 0;
+static bool   s_maDragging = false;
+static bool   s_maScrollbar = false;
+
+void SettingsUI::drawManageApps() {
     if (!tftInstance) return;
 
     int sw = tftInstance->width();
     int sh = tftInstance->height();
     int footerY = sh - 35;
-    
-    tftInstance->fillScreen(TFT_BLACK);
-    tftInstance->drawRoundRect(3, 3, sw - 6, sh - 6, 5, TFT_WHITE);
-    
-    // Header
-    tftInstance->fillRoundRect(6, 6, sw - 12, 30, 5, TFT_BLACK);
-    tftInstance->drawRoundRect(6, 6, sw - 12, 30, 5, TFT_GREEN);
-    tftInstance->setTextColor(TFT_GREEN, TFT_BLACK);
-    tftInstance->setTextDatum(MC_DATUM);
-    tftInstance->drawString("Manage Apps", sw / 2, 21, 2);
 
-    // Default Install Location Toggle Button
-    if (totalApps == -1) loadAppInstallPreference();
-    
-    tftInstance->fillRoundRect(10, 38, sw - 20, 28, 4, TFT_DARKGREY);
-    tftInstance->setTextColor(TFT_WHITE, TFT_DARKGREY);
-    tftInstance->drawString(defaultInstallSD ? "Default Install: SD" : "Default Install: LFS", sw / 2, 52, 2);
-
-    // Load Apps
+    // Load preference & apps ONCE (cache display names to avoid SD/LFS reads on every scroll!)
     if (totalApps == -1) {
+        tftInstance->fillScreen(TFT_BLACK);
+        tftInstance->fillRoundRect(24, sh / 2 - 32, sw - 48, 64, 8, 0x10A3);
+        tftInstance->drawRoundRect(24, sh / 2 - 32, sw - 48, 64, 8, TFT_GREEN);
+        tftInstance->setTextDatum(MC_DATUM);
+        tftInstance->setTextColor(TFT_GREEN, 0x10A3);
+        tftInstance->drawString("Loading Installed Apps...", sw / 2, sh / 2 - 8, 2);
+        tftInstance->setTextColor(TFT_LIGHTGREY, 0x10A3);
+        tftInstance->drawString("Scanning SD & LittleFS", sw / 2, sh / 2 + 14, 1);
+
+        loadAppInstallPreference();
         totalApps = 0;
-        int c1 = FileSystem::listDirectory("/local/apps/", appEntries, 25);
-        totalApps += c1;
-        
-        // Also list /sd/apps/
-        int c2 = FileSystem::listDirectory("/sd/apps/", appEntries + totalApps, 25);
-        totalApps += c2;
-    }
+        const char* appDirs[2] = { "/local/apps/", "/sd/apps/" };
+        FileEntry* rawEntries = new FileEntry[50];
+        if (rawEntries) {
+            for (int d = 0; d < 2; d++) {
+                if (!FileSystem::exists(appDirs[d])) continue;
+                int rawCount = FileSystem::listDirectory(appDirs[d], rawEntries, 50);
+                for (int i = 0; i < rawCount && totalApps < 50; i++) {
+                    if (rawEntries[i].isDir) {
+                        String baseDir = rawEntries[i].path;
+                        if (!baseDir.endsWith("/")) baseDir += "/";
+                        String appJsonPath = baseDir + "app.json";
+                        if (!FileSystem::exists(appJsonPath.c_str())) continue;
 
-    int yPos = (sh < 280) ? 70 : 80;
-    int itemH = (sh < 280) ? 26 : 34;
-    int itemsPerPage = (footerY - yPos - 5) / itemH;
-    tftInstance->setTextDatum(TL_DATUM);
+                        String jsonContent = FileSystem::readTextFile(appJsonPath.c_str());
+                        JsonDocument doc;
+                        DeserializationError jsonErr = deserializeJson(doc, jsonContent);
+                        String parsedName = "";
+                        String mainFile = "";
+                        if (!jsonErr) {
+                            parsedName = doc["name"] | "";
+                            mainFile = doc["main"] | "main.js";
+                        } else {
+                            parsedName = FileSystem::parseJsonValue(jsonContent, "name");
+                            mainFile = FileSystem::parseJsonValue(jsonContent, "main");
+                            if (mainFile.length() == 0) mainFile = "main.js";
+                        }
+                        if (parsedName.length() == 0) continue;
 
-    for (int i = 0; i < itemsPerPage; i++) {
-        int listIndex = appScroll + i;
-        if (listIndex >= totalApps) break;
-        
-        FileEntry entry = appEntries[listIndex];
-        
-        uint16_t color = TFT_WHITE;
-        if (listIndex == appSelected) {
-            tftInstance->fillRect(10, yPos, sw - 20, itemH - 2, TFT_BLUE);
-        } else {
-            tftInstance->fillRect(10, yPos, sw - 20, itemH - 2, TFT_BLACK);
-        }
-        
-        tftInstance->setTextColor(color);
-        // Show Name
-        String displayName = entry.name;
-        if (entry.isDir) {
-            String appJsonPath = entry.path;
-            if (!appJsonPath.endsWith("/")) appJsonPath += "/";
-            appJsonPath += "app.json";
-            if (FileSystem::exists(appJsonPath.c_str())) {
-                String jsonContent = FileSystem::readTextFile(appJsonPath.c_str());
-                String parsedName = FileSystem::parseJsonValue(jsonContent, "name");
-                if (parsedName.length() > 0) displayName = parsedName;
+                        String lowerMain = mainFile;
+                        lowerMain.toLowerCase();
+                        if (!lowerMain.endsWith(".js") && !lowerMain.endsWith(".wasm") && !lowerMain.endsWith(".aot")) {
+                            continue;
+                        }
+
+                        appEntries[totalApps] = rawEntries[i];
+                        s_appDisplayNames[totalApps] = parsedName;
+                        totalApps++;
+                    } else {
+                        String lowerName = rawEntries[i].name;
+                        lowerName.toLowerCase();
+                        if (!lowerName.endsWith(".js") && !lowerName.endsWith(".wasm") && !lowerName.endsWith(".aot")) {
+                            continue;
+                        }
+                        appEntries[totalApps] = rawEntries[i];
+                        s_appDisplayNames[totalApps] = rawEntries[i].name;
+                        totalApps++;
+                    }
+                }
             }
+            delete[] rawEntries;
         }
-        tftInstance->drawString(displayName, 15, yPos + ((itemH - 16) / 2), 2);
-        
-        // Show Drive Marker
-        String drive = entry.path.startsWith("/sd") ? "[SD]" : "[LFS]";
-        tftInstance->setTextColor(TFT_YELLOW);
-        tftInstance->drawString(drive, sw - 55, yPos + ((itemH - 16) / 2), 2);
-        
-        yPos += itemH;
+        s_maFullRedraw = true;
     }
 
-    // Scroll buttons
-    if (appScroll > 0) {
-        tftInstance->fillTriangle(sw - 20, (sh < 280) ? 75 : 85, sw - 10, (sh < 280) ? 88 : 100, sw - 30, (sh < 280) ? 88 : 100, TFT_WHITE);
-    }
-    if (appScroll + itemsPerPage < totalApps) {
-        tftInstance->fillTriangle(sw - 20, footerY - 12, sw - 30, footerY - 25, sw - 10, footerY - 25, TFT_WHITE);
+    if (s_maFullRedraw) {
+        tftInstance->fillScreen(TFT_BLACK);
+        tftInstance->drawRoundRect(3, 3, sw - 6, sh - 6, 5, TFT_WHITE);
+
+        // Header
+        tftInstance->fillRoundRect(6, 6, sw - 12, 28, 5, 0x10A3);
+        tftInstance->drawRoundRect(6, 6, sw - 12, 28, 5, TFT_GREEN);
+        tftInstance->setTextColor(TFT_GREEN, 0x10A3);
+        tftInstance->setTextDatum(MC_DATUM);
+        String hdr = "Manage Apps (" + String(totalApps) + ")";
+        tftInstance->drawString(hdr.c_str(), sw / 2, 20, 2);
+
+        // Segmented Install Target Pill
+        tftInstance->fillRoundRect(10, 38, sw - 20, 24, 5, 0x10A3);
+        tftInstance->drawRoundRect(10, 38, sw - 20, 24, 5, 0x3186);
+        tftInstance->setTextDatum(ML_DATUM);
+        tftInstance->setTextColor(TFT_LIGHTGREY, 0x10A3);
+        tftInstance->drawString("Install Target:", 16, 50, 1);
+
+        int segW = 54;
+        int lfsX = sw - 14 - segW * 2 - 4;
+        int sdX  = sw - 14 - segW;
+        uint16_t lfsBg = !defaultInstallSD ? TFT_CYAN : 0x18E3;
+        uint16_t sdBg  = defaultInstallSD  ? TFT_GREEN : 0x18E3;
+
+        tftInstance->fillRoundRect(lfsX, 41, segW, 18, 4, lfsBg);
+        tftInstance->setTextDatum(MC_DATUM);
+        tftInstance->setTextColor(!defaultInstallSD ? TFT_BLACK : TFT_LIGHTGREY, lfsBg);
+        tftInstance->drawString("LittleFS", lfsX + segW / 2, 50, 1);
+
+        tftInstance->fillRoundRect(sdX, 41, segW, 18, 4, sdBg);
+        tftInstance->setTextColor(defaultInstallSD ? TFT_BLACK : TFT_LIGHTGREY, sdBg);
+        tftInstance->drawString("SD Card", sdX + segW / 2, 50, 1);
+
+        // Footer
+        tftInstance->drawRoundRect(5, footerY, sw - 10, 30, 5, TFT_WHITE);
+        tftInstance->setTextColor(TFT_WHITE, TFT_BLACK);
+        tftInstance->setTextDatum(MC_DATUM);
+        tftInstance->drawString("BACK", sw / 2, footerY + 15, 2);
+        s_maFullRedraw = false;
     }
 
-    // Footer
-    tftInstance->drawRoundRect(5, footerY, sw - 10, 30, 5, TFT_WHITE);
-    tftInstance->setTextColor(TFT_WHITE, TFT_BLACK);
-    tftInstance->setTextDatum(MC_DATUM);
-    tftInstance->drawString("BACK", sw / 2, footerY + 15, 2);
+    int startY = 66;
+    int itemH = (sh < 280) ? 28 : 34;
+    int itemsPerPage = max(1, (footerY - startY - 4) / itemH);
+    bool hasScroll = (totalApps > itemsPerPage);
+    int cardW = sw - (hasScroll ? 24 : 18);
+
+    // Clear only list region for instant, zero-lag scroll redraws
+    tftInstance->fillRect(6, startY, sw - 12, footerY - startY - 2, TFT_BLACK);
+
+    if (totalApps == 0) {
+        tftInstance->setTextColor(TFT_LIGHTGREY, TFT_BLACK);
+        tftInstance->setTextDatum(MC_DATUM);
+        tftInstance->drawString("No installed apps found.", sw / 2, (startY + footerY) / 2, 2);
+    } else {
+        for (int i = 0; i < itemsPerPage; i++) {
+            int listIndex = appScroll + i;
+            if (listIndex >= totalApps) break;
+
+            FileEntry& entry = appEntries[listIndex];
+            int yPos = startY + i * itemH;
+            bool isSel = (listIndex == appSelected);
+            uint16_t cardBg = isSel ? 0x1925 : 0x0841;
+            uint16_t cardBd = isSel ? TFT_CYAN : 0x2945;
+
+            tftInstance->fillRoundRect(9, yPos + 1, cardW, itemH - 3, 5, cardBg);
+            tftInstance->drawRoundRect(9, yPos + 1, cardW, itemH - 3, 5, cardBd);
+
+            String displayName = (listIndex < 50 && s_appDisplayNames[listIndex].length() > 0)
+                                 ? s_appDisplayNames[listIndex] : entry.name;
+            int maxChars = max(14, (cardW - 60) / 8);
+            if ((int)displayName.length() > maxChars) {
+                displayName = displayName.substring(0, maxChars - 2) + "..";
+            }
+
+            tftInstance->setTextDatum(ML_DATUM);
+            tftInstance->setTextColor(TFT_WHITE, cardBg);
+            tftInstance->drawString(displayName, 16, yPos + itemH / 2, 2);
+
+            bool isSD = entry.path.startsWith("/sd");
+            uint16_t drvCol = isSD ? TFT_CYAN : TFT_YELLOW;
+            int badgeX = 9 + cardW - 38;
+            int badgeY = yPos + (itemH - 16) / 2;
+            tftInstance->fillRoundRect(badgeX, badgeY, 32, 15, 3, 0x10A3);
+            tftInstance->setTextDatum(MC_DATUM);
+            tftInstance->setTextColor(drvCol, 0x10A3);
+            tftInstance->drawString(isSD ? "SD" : "LFS", badgeX + 16, badgeY + 8, 1);
+        }
+
+        if (hasScroll) {
+            int sbX = sw - 13;
+            int sbY = startY + 2;
+            int sbH = (footerY - startY) - 6;
+            tftInstance->fillRoundRect(sbX, sbY, 7, sbH, 3, 0x18E3);
+            int thumbH = max(16, (sbH * itemsPerPage) / totalApps);
+            int maxOff = max(1, totalApps - itemsPerPage);
+            int thumbY = sbY + ((sbH - thumbH) * appScroll) / maxOff;
+            tftInstance->fillRoundRect(sbX, thumbY, 7, thumbH, 3, TFT_CYAN);
+        }
+    }
 
     // Draw Pop-Up Menu
     if (appMenuOpen && appSelected != -1) {
@@ -1959,7 +2055,7 @@ void SettingsUI::drawApps() {
     }
 }
 
-void SettingsUI::handleAppsTouch(uint16_t x, uint16_t y) {
+void SettingsUI::handleManageAppsTouch(uint16_t x, uint16_t y) {
     extern int currentState;
     int sw = tftInstance->width();
     int sh = tftInstance->height();
@@ -1983,21 +2079,16 @@ void SettingsUI::handleAppsTouch(uint16_t x, uint16_t y) {
             if (y >= b1Y && y <= b1Y + bH) {
                 // UNINSTALL
                 if (sel.isDir) {
-                    FileEntry existingFiles[50];
-                    int existingCount = FileSystem::listDirectory(sel.path.c_str(), existingFiles, 50);
-                    for (int i = 0; i < existingCount; i++) {
-                        if (!existingFiles[i].isDir) {
-                            FileSystem::deleteFile(existingFiles[i].path.c_str());
-                        }
-                    }
-                    FileSystem::rmdir(sel.path.c_str());
+                    FileSystem::rmdir(sel.path.c_str(), true);
                 } else {
                     FileSystem::deleteFile(sel.path.c_str());
                 }
+                LauncherUI::requestRescan();
+                s_maFullRedraw = true;
                 totalApps = -1; // Refresh list
                 appMenuOpen = false;
                 appSelected = -1;
-                drawApps();
+                drawManageApps();
             } else if (y >= b2Y && y <= b2Y + bH) {
                 // MOVE
                 String destDir = isSD ? "/local/apps/" : "/sd/apps/";
@@ -2011,14 +2102,7 @@ void SettingsUI::handleAppsTouch(uint16_t x, uint16_t y) {
                 
                 if (sel.isDir) {
                     if (FileSystem::copyDirectory(sel.path.c_str(), destPath.c_str())) {
-                        FileEntry existingFiles[50];
-                        int existingCount = FileSystem::listDirectory(sel.path.c_str(), existingFiles, 50);
-                        for (int i = 0; i < existingCount; i++) {
-                            if (!existingFiles[i].isDir) {
-                                FileSystem::deleteFile(existingFiles[i].path.c_str());
-                            }
-                        }
-                        FileSystem::rmdir(sel.path.c_str());
+                        FileSystem::rmdir(sel.path.c_str(), true);
                     }
                 } else {
                     if (FileSystem::copyFile(sel.path.c_str(), destPath.c_str())) {
@@ -2026,55 +2110,61 @@ void SettingsUI::handleAppsTouch(uint16_t x, uint16_t y) {
                     }
                 }
                 
+                LauncherUI::requestRescan();
+                s_maFullRedraw = true;
                 totalApps = -1; // Refresh list
                 appMenuOpen = false;
                 appSelected = -1;
-                drawApps();
+                drawManageApps();
             } else if (y >= b3Y && y <= b3Y + bH) {
                 // CANCEL
                 appMenuOpen = false;
-                drawApps();
+                s_maFullRedraw = true;
+                drawManageApps();
             }
         }
         return;
     }
 
-    // Default Install Toggle
-    if (y >= 38 && y <= 68) {
-        defaultInstallSD = !defaultInstallSD;
+    // Default Install Toggle (Segmented LittleFS | SD Card)
+    if (y >= 36 && y <= 64) {
+        int segW = 54;
+        int lfsX = sw - 14 - segW * 2 - 4;
+        int sdX  = sw - 14 - segW;
+        if (x >= lfsX && x < sdX) defaultInstallSD = false;
+        else if (x >= sdX) defaultInstallSD = true;
+        else defaultInstallSD = !defaultInstallSD;
         saveAppInstallPreference();
-        drawApps();
+        s_maFullRedraw = true;
+        drawManageApps();
         return;
     }
 
-    int startY = (sh < 280) ? 70 : 80;
-    int itemH = (sh < 280) ? 26 : 34;
-    int itemsPerPage = (footerY - startY - 5) / itemH;
+    int startY = 66;
+    int itemH = (sh < 280) ? 28 : 34;
+    int itemsPerPage = max(1, (footerY - startY - 4) / itemH);
 
-    // Scroll Buttons
-    if (x >= sw - 40 && y >= startY && y <= startY + 30) {
-        if (appScroll > 0) {
-            appScroll--;
-            drawApps();
+    // Touch Scrollbar interaction on right edge
+    if (totalApps > itemsPerPage && x >= sw - 26 && y >= startY && y < footerY) {
+        s_maScrollbar = true;
+        int sbH = max(1, (footerY - startY) - 6);
+        int maxOff = max(1, totalApps - itemsPerPage);
+        int relY = max(0, min(sbH, (int)y - (startY + 2)));
+        int newOff = (relY * maxOff + sbH / 2) / sbH;
+        if (newOff > maxOff) newOff = maxOff;
+        if (newOff != appScroll) {
+            appScroll = newOff;
+            drawManageApps();
         }
         return;
     }
-    if (x >= sw - 40 && y >= footerY - 30 && y <= footerY) {
-        if (appScroll + itemsPerPage < totalApps) {
-            appScroll++;
-            drawApps();
-        }
-        return;
-    }
 
-    // List Selection
+    // Record touch-down; wait for release (if not dragged) before opening App Actions
     if (y >= startY && y < footerY) {
-        int indexClicked = appScroll + ((y - startY) / itemH);
-        if (indexClicked < totalApps) {
-            appSelected = indexClicked;
-            appMenuOpen = true;
-            drawApps();
-        }
+        s_maTouchStartY = (int)y;
+        s_maTouchStartScroll = appScroll;
+        s_maDragging = false;
+        s_maScrollbar = false;
         return;
     }
 
@@ -2084,7 +2174,306 @@ void SettingsUI::handleAppsTouch(uint16_t x, uint16_t y) {
         appScroll = 0;
         appSelected = -1;
         appMenuOpen = false;
+        s_maFullRedraw = true;
+        currentState = 8; // STATE_SETTINGS_APPS
+    }
+}
+
+void SettingsUI::handleManageAppsTouchMove(uint16_t x, uint16_t y) {
+    if (!tftInstance || appMenuOpen) return;
+    int sw = tftInstance->width();
+    int sh = tftInstance->height();
+    int footerY = sh - 35;
+    int startY = 66;
+    int itemH = (sh < 280) ? 28 : 34;
+    int itemsPerPage = max(1, (footerY - startY - 4) / itemH);
+    if (totalApps <= itemsPerPage) return;
+    int maxOff = max(1, totalApps - itemsPerPage);
+
+    if (s_maScrollbar) {
+        int sbH = max(1, (footerY - startY) - 6);
+        int relY = max(0, min(sbH, (int)y - (startY + 2)));
+        int newOff = (relY * maxOff + sbH / 2) / sbH;
+        if (newOff > maxOff) newOff = maxOff;
+        if (newOff != appScroll) {
+            appScroll = newOff;
+            drawManageApps();
+        }
+    } else if (s_maTouchStartY >= startY && s_maTouchStartY < footerY) {
+        int dy = (int)y - s_maTouchStartY;
+        if (abs(dy) >= 8) s_maDragging = true;
+        if (s_maDragging) {
+            int newOff = s_maTouchStartScroll - (dy / 22);
+            if (newOff < 0) newOff = 0;
+            if (newOff > maxOff) newOff = maxOff;
+            if (newOff != appScroll) {
+                appScroll = newOff;
+                drawManageApps();
+            }
+        }
+    }
+    (void)x;
+}
+
+void SettingsUI::handleManageAppsTouchRelease() {
+    if (!tftInstance || appMenuOpen) {
+        s_maTouchStartY = -1;
+        s_maDragging = false;
+        s_maScrollbar = false;
+        return;
+    }
+    int sh = tftInstance->height();
+    int footerY = sh - 35;
+    int startY = 66;
+    int itemH = (sh < 280) ? 28 : 34;
+
+    if (!s_maDragging && !s_maScrollbar && s_maTouchStartY >= startY && s_maTouchStartY < footerY) {
+        int indexClicked = appScroll + ((s_maTouchStartY - startY) / itemH);
+        if (indexClicked >= 0 && indexClicked < totalApps) {
+            appSelected = indexClicked;
+            appMenuOpen = true;
+            drawManageApps();
+        }
+    }
+    s_maTouchStartY = -1;
+    s_maDragging = false;
+    s_maScrollbar = false;
+}
+
+void SettingsUI::handleManageAppsKey(uint8_t bk) {
+    extern int currentState;
+    if (!tftInstance) return;
+    int sh = tftInstance->height();
+    int footerY = sh - 35;
+    int startY = 66;
+    int itemH = (sh < 280) ? 28 : 34;
+    int itemsPerPage = max(1, (footerY - startY - 4) / itemH);
+
+    if (appMenuOpen) {
+        if (bk == BOARD_KEY_ESC || bk == BOARD_KEY_BACK || bk == BOARD_KEY_DEL) {
+            appMenuOpen = false;
+            s_maFullRedraw = true;
+            drawManageApps();
+        }
+        return;
+    }
+
+    if (bk == BOARD_KEY_UP) {
+        if (totalApps > 0) {
+            if (appSelected < 0) appSelected = 0;
+            else if (appSelected > 0) appSelected--;
+            if (appSelected < appScroll) appScroll = appSelected;
+            drawManageApps();
+        }
+    } else if (bk == BOARD_KEY_DOWN) {
+        if (totalApps > 0) {
+            if (appSelected < 0) appSelected = 0;
+            else if (appSelected + 1 < totalApps) appSelected++;
+            if (appSelected >= appScroll + itemsPerPage) appScroll = appSelected - (itemsPerPage - 1);
+            drawManageApps();
+        }
+    } else if (bk == BOARD_KEY_LEFT || bk == BOARD_KEY_RIGHT) {
+        defaultInstallSD = (bk == BOARD_KEY_RIGHT);
+        saveAppInstallPreference();
+        s_maFullRedraw = true;
+        drawManageApps();
+    } else if (bk == BOARD_KEY_ENTER) {
+        if (totalApps > 0) {
+            if (appSelected < 0 || appSelected >= totalApps) appSelected = appScroll;
+            appMenuOpen = true;
+            drawManageApps();
+        }
+    } else if (bk == BOARD_KEY_ESC || bk == BOARD_KEY_BACK || bk == BOARD_KEY_DEL) {
+        totalApps = -1;
+        appScroll = 0;
+        appSelected = -1;
+        appMenuOpen = false;
+        s_maFullRedraw = true;
+        currentState = 8; // STATE_SETTINGS_APPS
+    }
+}
+
+// ----------------------------------------------------
+// APPS HUB (Settings -> Apps -> Manage Apps / Default Apps)
+// ----------------------------------------------------
+static std::vector<HomeLauncherInfo> s_homeLaunchers;
+
+void SettingsUI::drawApps() {
+    int sw = tftInstance->width();
+    int sh = tftInstance->height();
+    int footerY = sh - 35;
+
+    tftInstance->fillScreen(TFT_BLACK);
+    tftInstance->drawRoundRect(3, 3, sw - 6, sh - 6, 5, TFT_WHITE);
+
+    tftInstance->fillRoundRect(6, 6, sw - 12, 30, 5, TFT_BLACK);
+    tftInstance->drawRoundRect(6, 6, sw - 12, 30, 5, TFT_PURPLE);
+    tftInstance->setTextColor(TFT_PURPLE, TFT_BLACK);
+    tftInstance->setTextDatum(MC_DATUM);
+    tftInstance->drawString("Apps", sw / 2, 21, 2);
+
+    // 1. Manage Apps
+    tftInstance->fillRoundRect(12, 46, sw - 24, 42, 6, 0x18E4);
+    tftInstance->drawRoundRect(12, 46, sw - 24, 42, 6, TFT_GREEN);
+    tftInstance->setTextDatum(TL_DATUM);
+    tftInstance->setTextColor(TFT_WHITE, 0x18E4);
+    tftInstance->drawString("Manage Apps", 22, 54, 2);
+    tftInstance->setTextColor(TFT_LIGHTGREY, 0x18E4);
+    tftInstance->drawString("Uninstall or move apps (LFS / SD)", 22, 74, 1);
+
+    // 2. Default apps -> Home app
+    String curHome = WAMRBindings::getDefaultHomeId();
+    String homeSub = (curHome.length() == 0) ? "Home app: KryonOS Default" : ("Home app: " + curHome);
+    if (homeSub.length() > 38) homeSub = homeSub.substring(0, 35) + "...";
+
+    tftInstance->fillRoundRect(12, 98, sw - 24, 48, 6, 0x18E4);
+    tftInstance->drawRoundRect(12, 98, sw - 24, 48, 6, TFT_CYAN);
+    tftInstance->setTextColor(TFT_WHITE, 0x18E4);
+    tftInstance->drawString("Default apps > Home app", 22, 106, 2);
+    tftInstance->setTextColor(TFT_CYAN, 0x18E4);
+    tftInstance->drawString(homeSub.c_str(), 22, 128, 1);
+
+    tftInstance->drawRoundRect(5, footerY, sw - 10, 30, 5, TFT_WHITE);
+    tftInstance->setTextColor(TFT_WHITE, TFT_BLACK);
+    tftInstance->setTextDatum(MC_DATUM);
+    tftInstance->drawString("BACK", sw / 2, footerY + 15, 2);
+}
+
+void SettingsUI::handleAppsTouch(uint16_t x, uint16_t y) {
+    extern int currentState;
+    int sw = tftInstance->width();
+    int sh = tftInstance->height();
+    int footerY = sh - 35;
+
+    if (x >= 12 && x <= sw - 12 && y >= 46 && y <= 88) {
+        tftInstance->fillScreen(TFT_BLACK);
+        tftInstance->fillRoundRect(24, sh / 2 - 32, sw - 48, 64, 8, 0x10A3);
+        tftInstance->drawRoundRect(24, sh / 2 - 32, sw - 48, 64, 8, TFT_GREEN);
+        tftInstance->setTextDatum(MC_DATUM);
+        tftInstance->setTextColor(TFT_GREEN, 0x10A3);
+        tftInstance->drawString("Loading Installed Apps...", sw / 2, sh / 2 - 8, 2);
+        tftInstance->setTextColor(TFT_LIGHTGREY, 0x10A3);
+        tftInstance->drawString("Scanning SD & LittleFS", sw / 2, sh / 2 + 14, 1);
+
+        totalApps = -1;
+        currentState = 25; // STATE_SETTINGS_MANAGE_APPS
+        return;
+    }
+    if (x >= 12 && x <= sw - 12 && y >= 98 && y <= 146) {
+        // Show immediate loading screen while scanning SD & LittleFS for .wasm launchers
+        tftInstance->fillScreen(TFT_BLACK);
+        tftInstance->fillRoundRect(24, sh / 2 - 32, sw - 48, 64, 8, 0x10A3);
+        tftInstance->drawRoundRect(24, sh / 2 - 32, sw - 48, 64, 8, TFT_CYAN);
+        tftInstance->setTextDatum(MC_DATUM);
+        tftInstance->setTextColor(TFT_CYAN, 0x10A3);
+        tftInstance->drawString("Loading Home Apps...", sw / 2, sh / 2 - 8, 2);
+        tftInstance->setTextColor(TFT_LIGHTGREY, 0x10A3);
+        tftInstance->drawString("Scanning SD & LittleFS", sw / 2, sh / 2 + 14, 1);
+
+        WAMRBindings::scanHomeLaunchers(s_homeLaunchers);
+        currentState = 26; // STATE_SETTINGS_DEFAULT_HOME
+        return;
+    }
+    if (y >= footerY) {
         currentState = 1; // STATE_SETTINGS
+    }
+}
+
+void SettingsUI::drawDefaultHome() {
+    int sw = tftInstance->width();
+    int sh = tftInstance->height();
+    int footerY = sh - 35;
+
+    String activeId = WAMRBindings::getDefaultHomeId();
+
+    tftInstance->fillScreen(TFT_BLACK);
+    tftInstance->drawRoundRect(3, 3, sw - 6, sh - 6, 5, TFT_WHITE);
+
+    tftInstance->fillRoundRect(6, 6, sw - 12, 30, 5, TFT_BLACK);
+    tftInstance->drawRoundRect(6, 6, sw - 12, 30, 5, TFT_CYAN);
+    tftInstance->setTextColor(TFT_CYAN, TFT_BLACK);
+    tftInstance->setTextDatum(MC_DATUM);
+    tftInstance->drawString("Default Home App", sw / 2, 21, 2);
+
+    // Row 0: KryonOS Default
+    int y = 44;
+    int rowH = 44;
+    bool defActive = (activeId.length() == 0);
+    uint16_t bg0 = defActive ? 0x0320 : 0x18E4;
+    tftInstance->fillRoundRect(10, y, sw - 20, rowH, 5, bg0);
+    tftInstance->drawRoundRect(10, y, sw - 20, rowH, 5, defActive ? TFT_GREEN : TFT_DARKGREY);
+    tftInstance->setTextDatum(TL_DATUM);
+    tftInstance->setTextColor(TFT_WHITE, bg0);
+    tftInstance->drawString(defActive ? "KryonOS Default [ACTIVE]" : "KryonOS Default", 18, y + 6, 2);
+    tftInstance->setTextColor(TFT_LIGHTGREY, bg0);
+    tftInstance->drawString("Built-in native C++ Home Launcher", 18, y + 26, 1);
+
+    // Custom .wasm Home Launchers
+    y += rowH + 6;
+    for (size_t i = 0; i < s_homeLaunchers.size() && y + rowH <= footerY - 4; i++) {
+        const HomeLauncherInfo& info = s_homeLaunchers[i];
+        bool isAct = (activeId == info.id);
+        uint16_t bg = isAct ? 0x0320 : 0x18E4;
+        tftInstance->fillRoundRect(10, y, sw - 20, rowH, 5, bg);
+        tftInstance->drawRoundRect(10, y, sw - 20, rowH, 5, isAct ? TFT_GREEN : TFT_CYAN);
+
+        tftInstance->setTextColor(TFT_WHITE, bg);
+        String title = isAct ? (info.name + " [ACTIVE]") : info.name;
+        if (title.length() > 28) title = title.substring(0, 25) + "...";
+        tftInstance->drawString(title.c_str(), 18, y + 6, 2);
+
+        tftInstance->setTextColor(TFT_LIGHTGREY, bg);
+        String desc = info.description;
+        if (desc.length() > 40) desc = desc.substring(0, 37) + "...";
+        tftInstance->drawString(desc.c_str(), 18, y + 26, 1);
+
+        y += rowH + 6;
+    }
+
+    if (s_homeLaunchers.empty()) {
+        tftInstance->setTextColor(TFT_DARKGREY, TFT_BLACK);
+        tftInstance->setTextDatum(MC_DATUM);
+        tftInstance->drawString("No custom .wasm launchers found", sw / 2, y + 20, 1);
+    }
+
+    tftInstance->drawRoundRect(5, footerY, sw - 10, 30, 5, TFT_WHITE);
+    tftInstance->setTextColor(TFT_WHITE, TFT_BLACK);
+    tftInstance->setTextDatum(MC_DATUM);
+    tftInstance->drawString("BACK", sw / 2, footerY + 15, 2);
+}
+
+void SettingsUI::handleDefaultHomeTouch(uint16_t x, uint16_t y) {
+    extern int currentState;
+    extern void kryon_clearCustomHomeBypass();
+    int sw = tftInstance->width();
+    int sh = tftInstance->height();
+    int footerY = sh - 35;
+
+    if (y >= footerY) {
+        currentState = 8; // STATE_SETTINGS_APPS
+        return;
+    }
+
+    int rowY = 44;
+    int rowH = 44;
+    if (x >= 10 && x <= sw - 10 && y >= rowY && y <= rowY + rowH) {
+        if (WAMRBindings::promptSetHomeLauncher("", "KryonOS Default")) {
+            kryon_clearCustomHomeBypass();
+        }
+        drawDefaultHome();
+        return;
+    }
+
+    rowY += rowH + 6;
+    for (size_t i = 0; i < s_homeLaunchers.size() && rowY + rowH <= footerY - 4; i++) {
+        if (x >= 10 && x <= sw - 10 && y >= rowY && y <= rowY + rowH) {
+            if (WAMRBindings::promptSetHomeLauncher(s_homeLaunchers[i].id, s_homeLaunchers[i].name)) {
+                kryon_clearCustomHomeBypass();
+            }
+            drawDefaultHome();
+            return;
+        }
+        rowY += rowH + 6;
     }
 }
 
@@ -3699,12 +4088,47 @@ static bool s_backupScanned = false;
 static bool s_backupInProgress = false;
 static bool s_backupShowResultDialog = false;
 static bool s_backupShowDeleteConfirm = false;
+static bool s_backupShowLocModal = false;
+static BackupMode s_pendingBackupMode = BACKUP_MODE_DEVICE;
+static bool s_backupRestoreFromCloud = false;
+static bool s_backupCloudScanned = false;
+static std::vector<CloudFileItem> s_cloudBackupList;
+static int s_cloudSelectedIndex = 0;
+static uint8_t* s_cloudPsramBuf = nullptr;
+
+static void freeCloudPsramBuffer() {
+    if (s_cloudPsramBuf) {
+        free(s_cloudPsramBuf);
+        s_cloudPsramBuf = nullptr;
+    }
+}
+
 static String s_backupResultTitle = "";
 static String s_backupResultMsg = "";
 static uint16_t s_backupResultColor = TFT_WHITE;
 static std::vector<BackupInfo> s_backupList;
 static int s_backupSelectedIndex = 0;
 static int s_backupScrollOffset = 0;
+
+static void scanCloudBackups() {
+    s_cloudBackupList.clear();
+    s_cloudSelectedIndex = 0;
+    s_backupCloudScanned = true;
+    if (!KryonCloudManager::isPaired() || WiFi.status() != WL_CONNECTED) return;
+
+    std::vector<CloudFileItem> sharedFiles, deviceFiles;
+    if (KryonCloudManager::fetchStorageManifest(sharedFiles, deviceFiles)) {
+        for (const auto& f : deviceFiles) {
+            if (f.filename.endsWith(".kbf") && !f.filename.endsWith("latest.kbf")) {
+                s_cloudBackupList.push_back(f);
+            }
+        }
+        std::sort(s_cloudBackupList.begin(), s_cloudBackupList.end(),
+                  [](const CloudFileItem& a, const CloudFileItem& b) {
+                      return a.filename > b.filename; // newest timestamp first
+                  });
+    }
+}
 
 static void runBackupWithProgress(BackupMode mode, const String& pass) {
     if (!SettingsUI::getDisplayBrightness()) return;
@@ -3752,12 +4176,160 @@ static void runBackupWithProgress(BackupMode mode, const String& pass) {
         s_backupResultMsg = "Flash backed up to SD!";
         s_backupResultColor = TFT_GREEN;
     } else if (res == BACKUP_ERR_NO_SD) {
-        s_backupResultTitle = "SD Card Error";
-        s_backupResultMsg = "MicroSD card not found!";
+        s_backupResultTitle = "SD Card Not Found";
+        s_backupResultMsg = "Insert SD card or use KryonCloud!";
         s_backupResultColor = TFT_RED;
     } else {
         s_backupResultTitle = "Backup Failed";
         s_backupResultMsg = "Error Code: " + String((int)res);
+        s_backupResultColor = TFT_RED;
+    }
+    s_backupShowResultDialog = true;
+    SettingsUI::drawBackup();
+}
+
+static void runCloudBackupWithProgress(BackupMode mode, const String& pass) {
+    if (!KryonCloudManager::isPaired()) {
+        s_backupResultTitle = "Cloud Not Linked";
+        s_backupResultMsg = "Link account in KryonCloud first!";
+        s_backupResultColor = TFT_ORANGE;
+        s_backupShowResultDialog = true;
+        SettingsUI::drawBackup();
+        return;
+    }
+    if (WiFi.status() != WL_CONNECTED) {
+        s_backupResultTitle = "WiFi Required";
+        s_backupResultMsg = "Connect to WiFi for KryonCloud!";
+        s_backupResultColor = TFT_RED;
+        s_backupShowResultDialog = true;
+        SettingsUI::drawBackup();
+        return;
+    }
+
+    extern TFT_eSPI tft;
+    s_backupInProgress = true;
+    int16_t sw = tft.width();
+    int16_t sh = tft.height();
+    int mw = sw - 40, mh = 94, mx = 20, my = (sh - mh) / 2;
+
+    auto drawPackBar = [&](int cur, int tot, const String& name) {
+        int pct = (tot > 0) ? (cur * 100 / tot) : 0;
+        tft.fillRoundRect(mx, my, mw, mh, 6, 0x0000);
+        tft.drawRoundRect(mx, my, mw, mh, 6, TFT_CYAN);
+        tft.setTextColor(TFT_WHITE, TFT_BLACK);
+        tft.setTextDatum(TC_DATUM);
+        tft.drawString("Packing Backup (" + String(pct) + "%)", sw / 2, my + 12, 2);
+
+        int barW = mw - 30, barH = 14, barX = mx + 15, barY = my + 38;
+        tft.drawRect(barX, barY, barW, barH, TFT_WHITE);
+        int fillW = map(constrain(pct, 0, 100), 0, 100, 0, barW - 2);
+        if (fillW > 0) tft.fillRect(barX + 1, barY + 1, fillW, barH - 2, TFT_CYAN);
+
+        tft.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
+        String shortName = (name.length() > 28) ? ("..." + name.substring(name.length() - 25)) : name;
+        tft.drawString(shortName, sw / 2, my + 64, 1);
+        esp_task_wdt_reset();
+    };
+
+    auto drawUploadBar = [&](size_t sent, size_t total) {
+        int pct = (total > 0) ? (int)((sent * 100ULL) / total) : 0;
+        tft.fillRoundRect(mx, my, mw, mh, 6, 0x0000);
+        tft.drawRoundRect(mx, my, mw, mh, 6, TFT_GREEN);
+        tft.setTextColor(TFT_CYAN, TFT_BLACK);
+        tft.setTextDatum(TC_DATUM);
+        tft.drawString("Uploading Cloud (" + String(pct) + "%)", sw / 2, my + 12, 2);
+
+        int barW = mw - 30, barH = 14, barX = mx + 15, barY = my + 38;
+        tft.drawRect(barX, barY, barW, barH, TFT_WHITE);
+        int fillW = map(constrain(pct, 0, 100), 0, 100, 0, barW - 2);
+        if (fillW > 0) tft.fillRect(barX + 1, barY + 1, fillW, barH - 2, TFT_GREEN);
+
+        tft.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
+        String sub = formatBytes(sent) + " / " + formatBytes(total);
+        tft.drawString(sub, sw / 2, my + 64, 1);
+        esp_task_wdt_reset();
+    };
+
+    size_t estBytes = 0;
+    BackupResult res = BackupManager::estimateBackupSize(mode, estBytes);
+    bool uploaded = false;
+
+    if (res == BACKUP_SUCCESS) {
+        bool sdOk = (FileSystem::isSDMounted() || FileSystem::mountSD()) &&
+                    (FileSystem::getFreeSpace("/sd") > estBytes + 65536);
+        bool psramOk = !sdOk && psramFound() &&
+                       (ESP.getPsramSize() >= 8UL * 1024UL * 1024UL) &&
+                       (ESP.getFreePsram() > estBytes + 262144UL);
+        size_t lfsFree = (LittleFS.totalBytes() > LittleFS.usedBytes())
+                             ? (LittleFS.totalBytes() - LittleFS.usedBytes())
+                             : 0;
+        bool lfsOk = !sdOk && !psramOk && (lfsFree >= estBytes + 32768);
+
+        KryonCloudManager::createCloudFolder("backups", "device");
+
+        if (sdOk) {
+            if (!FileSystem::exists("/sd/tmp_download")) FileSystem::mkdir("/sd/tmp_download");
+            String createdPath = "";
+            res = BackupManager::createBackup(mode, pass, [&](int c, int t, const String& n) {
+                drawPackBar(c, t, n);
+            }, "/sd/tmp_download", &createdPath);
+            if (res == BACKUP_SUCCESS && createdPath.length() > 0) {
+                int sl = createdPath.lastIndexOf('/');
+                String fname = (sl >= 0) ? createdPath.substring(sl + 1) : createdPath;
+                uploaded = KryonCloudManager::uploadCloudFile(createdPath, "backups/" + fname, "device",
+                    [&](size_t s, size_t tot) { drawUploadBar(s, tot); });
+                FileSystem::deleteFile(createdPath.c_str());
+            }
+        } else if (psramOk) {
+            freeCloudPsramBuffer();
+            size_t bufSize = 0;
+            String fname = "";
+            res = BackupManager::createBackupToBuffer(mode, pass, &s_cloudPsramBuf, &bufSize, &fname,
+                [&](int c, int t, const String& n) { drawPackBar(c, t, n); });
+            if (res == BACKUP_SUCCESS && s_cloudPsramBuf && bufSize > 0) {
+                uploaded = KryonCloudManager::uploadCloudBuffer(s_cloudPsramBuf, bufSize, "backups/" + fname, "device",
+                    [&](size_t s, size_t tot) { drawUploadBar(s, tot); });
+            }
+            freeCloudPsramBuffer();
+        } else if (lfsOk) {
+            if (!FileSystem::exists("/local/tmp_download")) FileSystem::mkdir("/local/tmp_download");
+            String createdPath = "";
+            res = BackupManager::createBackup(mode, pass, [&](int c, int t, const String& n) {
+                drawPackBar(c, t, n);
+            }, "/local/tmp_download", &createdPath);
+            if (res == BACKUP_SUCCESS && createdPath.length() > 0) {
+                int sl = createdPath.lastIndexOf('/');
+                String fname = (sl >= 0) ? createdPath.substring(sl + 1) : createdPath;
+                uploaded = KryonCloudManager::uploadCloudFile(createdPath, "backups/" + fname, "device",
+                    [&](size_t s, size_t tot) { drawUploadBar(s, tot); });
+                FileSystem::deleteFile(createdPath.c_str());
+            }
+        } else {
+            // Tier 4: Direct Stream to Cloud Drive (0 bytes temp storage)
+            BackupKbfStream stream;
+            if (stream.begin(mode, pass, res)) {
+                uploaded = KryonCloudManager::uploadCloudStream(stream, stream.totalSize(),
+                    "backups/" + stream.filename(), "device",
+                    [&](size_t s, size_t tot) { drawUploadBar(s, tot); });
+            }
+        }
+    }
+
+    freeCloudPsramBuffer();
+    s_backupInProgress = false;
+    s_backupCloudScanned = false;
+
+    if (res != BACKUP_SUCCESS) {
+        s_backupResultTitle = "Backup Failed";
+        s_backupResultMsg = "Error Code: " + String((int)res);
+        s_backupResultColor = TFT_RED;
+    } else if (uploaded) {
+        s_backupResultTitle = "Cloud Backup Done!";
+        s_backupResultMsg = "Uploaded to KryonCloud!";
+        s_backupResultColor = TFT_GREEN;
+    } else {
+        s_backupResultTitle = "Upload Failed";
+        s_backupResultMsg = "Could not upload to KryonCloud!";
         s_backupResultColor = TFT_RED;
     }
     s_backupShowResultDialog = true;
@@ -3854,17 +4426,128 @@ static void runRestoreWithProgress(const String& path, const String& pass) {
     }
 }
 
+static void runCloudRestoreWithProgress(const CloudFileItem& item) {
+    if (!KryonCloudManager::isPaired()) {
+        s_backupResultTitle = "Cloud Not Linked";
+        s_backupResultMsg = "Link account in KryonCloud first!";
+        s_backupResultColor = TFT_ORANGE;
+        s_backupShowResultDialog = true;
+        SettingsUI::drawBackup();
+        return;
+    }
+    if (WiFi.status() != WL_CONNECTED) {
+        s_backupResultTitle = "WiFi Required";
+        s_backupResultMsg = "Connect to WiFi for KryonCloud!";
+        s_backupResultColor = TFT_RED;
+        s_backupShowResultDialog = true;
+        SettingsUI::drawBackup();
+        return;
+    }
+
+    extern TFT_eSPI tft;
+    s_backupInProgress = true;
+    int16_t sw = tft.width();
+    int16_t sh = tft.height();
+    int mw = sw - 40, mh = 90, mx = 20, my = (sh - mh) / 2;
+
+    bool useSdTmp = FileSystem::isSDMounted() || FileSystem::mountSD();
+    const char* tmpDir = useSdTmp ? "/sd/tmp_download" : "/local/tmp_download";
+    if (!FileSystem::exists(tmpDir)) {
+        FileSystem::mkdir(tmpDir);
+    }
+
+    auto drawDownloadBar = [&](size_t recvd, size_t total) {
+        size_t effTotal = (total > 0) ? total : item.fileSize;
+        int pct = (effTotal > 0) ? (int)min(100ULL, (recvd * 100ULL) / effTotal) : 0;
+        tft.fillRoundRect(mx, my, mw, mh, 6, 0x0000);
+        tft.drawRoundRect(mx, my, mw, mh, 6, TFT_CYAN);
+        tft.setTextColor(TFT_CYAN, TFT_BLACK);
+        tft.setTextDatum(TC_DATUM);
+        tft.drawString("Downloading Cloud (" + String(pct) + "%)", sw / 2, my + 12, 2);
+
+        int barW = mw - 30, barH = 14, barX = mx + 15, barY = my + 38;
+        tft.drawRect(barX, barY, barW, barH, TFT_WHITE);
+        int fillW = map(constrain(pct, 0, 100), 0, 100, 0, barW - 2);
+        if (fillW > 0) tft.fillRect(barX + 1, barY + 1, fillW, barH - 2, TFT_CYAN);
+
+        tft.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
+        String sub = formatBytes(recvd) + (effTotal > 0 ? (" / " + formatBytes(effTotal)) : "");
+        tft.drawString(sub, sw / 2, my + 62, 1);
+        esp_task_wdt_reset();
+    };
+
+    drawDownloadBar(0, item.fileSize);
+
+    const String localTmp = String(tmpDir) + "/cloud_restore.kbf";
+    if (FileSystem::exists(localTmp.c_str())) {
+        FileSystem::deleteFile(localTmp.c_str());
+    }
+
+    bool ok = false;
+    if (item.downloadUrl.length() > 0 && item.downloadUrl != "null") {
+        ok = KryonCloudManager::downloadCloudFile(item.downloadUrl, localTmp, "device", drawDownloadBar);
+    }
+    if (!ok) {
+        ok = KryonCloudManager::downloadCloudFile(item.path, localTmp, "device", drawDownloadBar);
+    }
+    if (!ok && item.filename.length() > 0) {
+        ok = KryonCloudManager::downloadCloudFile("backups/" + item.filename, localTmp, "device", drawDownloadBar);
+    }
+    s_backupInProgress = false;
+
+    if (!ok || !FileSystem::exists(localTmp.c_str())) {
+        s_backupResultTitle = "Download Failed";
+        s_backupResultMsg = "Could not fetch cloud backup!";
+        s_backupResultColor = TFT_RED;
+        s_backupShowResultDialog = true;
+        SettingsUI::drawBackup();
+        return;
+    }
+
+    // Try device-locked restore first; if password-protected, prompt and retry.
+    BackupResult res = BackupManager::restoreBackup(localTmp, "");
+    if (res == BACKUP_ERR_WRONG_PASSWORD) {
+        String pass = MyKeyboard::getString("", "Enter Restore Password:", 32);
+        if (pass.length() > 0) {
+            runRestoreWithProgress(localTmp, pass);
+            FileSystem::deleteFile(localTmp.c_str());
+            return;
+        }
+        FileSystem::deleteFile(localTmp.c_str());
+        SettingsUI::drawBackup();
+        return;
+    }
+
+    runRestoreWithProgress(localTmp, "");
+    FileSystem::deleteFile(localTmp.c_str());
+}
+
 void SettingsUI::drawBackup() {
     if (!tftInstance) return;
     int16_t sw = tftInstance->width();
     int16_t sh = tftInstance->height();
 
-    if (!s_backupScanned) {
+    auto drawBackupLoadingBox = [&](const char* title, const char* sub) {
+        int mw = sw - 48, mh = 66, mx = 24, my = (sh - mh) / 2;
+        tftInstance->fillRoundRect(mx, my, mw, mh, 6, 0x10A3);
+        tftInstance->drawRoundRect(mx, my, mw, mh, 6, TFT_CYAN);
+        tftInstance->setTextDatum(MC_DATUM);
+        tftInstance->setTextColor(TFT_CYAN, 0x10A3);
+        tftInstance->drawString(title, sw / 2, my + 22, 2);
+        tftInstance->setTextColor(TFT_LIGHTGREY, 0x10A3);
+        tftInstance->drawString(sub, sw / 2, my + 46, 1);
+    };
+
+    if (!s_backupRestoreFromCloud && !s_backupScanned) {
+        drawBackupLoadingBox("Scanning SD Card...", "Please wait...");
         s_backupList.clear();
         BackupManager::scanBackups(s_backupList);
         s_backupSelectedIndex = 0;
         s_backupScrollOffset = 0;
         s_backupScanned = true;
+    } else if (s_backupRestoreFromCloud && !s_backupCloudScanned) {
+        drawBackupLoadingBox("Loading KryonCloud...", "Fetching backups, please wait...");
+        scanCloudBackups();
     }
 
     if (!s_backupList.empty()) {
@@ -3873,6 +4556,12 @@ void SettingsUI::drawBackup() {
     } else {
         s_backupSelectedIndex = 0;
     }
+    if (!s_cloudBackupList.empty()) {
+        if (s_cloudSelectedIndex < 0) s_cloudSelectedIndex = 0;
+        if (s_cloudSelectedIndex >= (int)s_cloudBackupList.size()) s_cloudSelectedIndex = (int)s_cloudBackupList.size() - 1;
+    } else {
+        s_cloudSelectedIndex = 0;
+    }
 
     tftInstance->fillScreen(TFT_BLACK);
     drawSystemTopBar(tftInstance, "Backup & Restore", TFT_GREEN);
@@ -3880,40 +4569,59 @@ void SettingsUI::drawBackup() {
     size_t lfUsed = LittleFS.usedBytes();
     size_t lfTotal = LittleFS.totalBytes();
     bool sdMounted = FileSystem::isSDMounted();
+    bool cloudPaired = KryonCloudManager::isPaired();
+    bool wifiOk = (WiFi.status() == WL_CONNECTED);
+
+    auto drawRestoreSourcePills = [&](int c2Y) {
+        int pillW = (sw < 260) ? 54 : 64;
+        int pillH = 17;
+        int clX = sw - 16 - pillW;
+        int sdX = clX - 4 - pillW;
+        int py  = c2Y + 4;
+
+        uint16_t sdBg = !s_backupRestoreFromCloud ? TFT_GREEN : 0x18E3;
+        uint16_t clBg = s_backupRestoreFromCloud  ? TFT_CYAN  : 0x18E3;
+
+        tftInstance->fillRoundRect(sdX, py, pillW, pillH, 3, sdBg);
+        tftInstance->setTextDatum(MC_DATUM);
+        tftInstance->setTextColor(!s_backupRestoreFromCloud ? TFT_BLACK : TFT_LIGHTGREY, sdBg);
+        tftInstance->drawString("SD Card", sdX + pillW / 2, py + pillH / 2, 1);
+
+        tftInstance->fillRoundRect(clX, py, pillW, pillH, 3, clBg);
+        tftInstance->setTextColor(s_backupRestoreFromCloud ? TFT_BLACK : TFT_LIGHTGREY, clBg);
+        tftInstance->drawString("Cloud", clX + pillW / 2, py + pillH / 2, 1);
+    };
 
     if (sh < 280) {
         // =====================================================================
         // LANDSCAPE (320x240 T-Deck Plus): 2 Clear Separated Sections
         // =====================================================================
-        // --- SECTION 1: CREATE BACKUP ---
         int c1Y = 38;
         int c1H = 68;
-        tftInstance->fillRoundRect(10, c1Y, sw - 20, c1H, 5, 0x0842); // Dark navy
+        tftInstance->fillRoundRect(10, c1Y, sw - 20, c1H, 5, 0x0842);
         tftInstance->drawRoundRect(10, c1Y, sw - 20, c1H, 5, TFT_CYAN);
 
         tftInstance->setTextDatum(TL_DATUM);
         tftInstance->setTextColor(TFT_CYAN, 0x0842);
-        tftInstance->drawString("BACKUP  (Flash -> SD)", 18, c1Y + 5, 2);
+        tftInstance->drawString("CREATE BACKUP", 18, c1Y + 5, 2);
 
         tftInstance->setTextDatum(TR_DATUM);
         tftInstance->setTextColor(TFT_LIGHTGREY, 0x0842);
         String memStr = "Flash: " + formatBytes(lfUsed) + "/" + formatBytes(lfTotal);
         tftInstance->drawString(memStr, sw - 18, c1Y + 7, 1);
 
-        int btnW = (sw - 20 - 24) / 2; // 138 px
+        int btnW = (sw - 20 - 24) / 2;
         int btnH = 30;
         int btnY = c1Y + 28;
         int b1X = 18;
         int b2X = 18 + btnW + 12;
 
-        // Button A: Quick Backup (Device Key)
         tftInstance->fillRoundRect(b1X, btnY, btnW, btnH, 4, 0x03E0);
         tftInstance->drawRoundRect(b1X, btnY, btnW, btnH, 4, TFT_GREEN);
         tftInstance->setTextColor(TFT_WHITE, 0x03E0);
         tftInstance->setTextDatum(MC_DATUM);
         tftInstance->drawString("Quick Backup", b1X + btnW / 2, btnY + btnH / 2, 2);
 
-        // Button B: Password Backup
         tftInstance->fillRoundRect(b2X, btnY, btnW, btnH, 4, TFT_MAGENTA);
         tftInstance->drawRoundRect(b2X, btnY, btnW, btnH, 4, 0xFD1F);
         tftInstance->setTextColor(TFT_WHITE, TFT_MAGENTA);
@@ -3922,95 +4630,109 @@ void SettingsUI::drawBackup() {
         // --- SECTION 2: RESTORE BACKUP ---
         int c2Y = 112;
         int c2H = 92;
-        tftInstance->fillRoundRect(10, c2Y, sw - 20, c2H, 5, 0x10A3); // Dark slate
+        tftInstance->fillRoundRect(10, c2Y, sw - 20, c2H, 5, 0x10A3);
         tftInstance->drawRoundRect(10, c2Y, sw - 20, c2H, 5, TFT_YELLOW);
 
         tftInstance->setTextDatum(TL_DATUM);
         tftInstance->setTextColor(TFT_YELLOW, 0x10A3);
-        tftInstance->drawString("RESTORE  (SD -> Flash)", 18, c2Y + 5, 2);
+        tftInstance->drawString("RESTORE", 18, c2Y + 5, 2);
+        drawRestoreSourcePills(c2Y);
 
-        if (!s_backupList.empty()) {
-            const BackupInfo& b = s_backupList[s_backupSelectedIndex];
-
-            // Prominent LATEST badge pill when latest archive is selected
-            if (s_backupSelectedIndex == 0) {
-                int badgeW = 72;
-                int badgeH = 16;
-                int badgeX = sw - 18 - badgeW;
-                tftInstance->fillRoundRect(badgeX, c2Y + 4, badgeW, badgeH, 3, 0xFD20); // Gold
-                tftInstance->setTextColor(TFT_BLACK, 0xFD20);
-                tftInstance->setTextDatum(MC_DATUM);
-                tftInstance->drawString("LATEST", badgeX + badgeW / 2, c2Y + 4 + badgeH / 2, 1);
-            }
-
-            // Selector Bar with [<] [ Selected Backup ] [>]
+        bool hasItems = s_backupRestoreFromCloud ? !s_cloudBackupList.empty() : !s_backupList.empty();
+        if (hasItems) {
             int selY = c2Y + 24;
             int selH = 26;
             int arrW = 28;
             int leftArrX = 18;
-            int rightArrX = sw - 18 - arrW; // 274
+            int rightArrX = sw - 18 - arrW;
 
-            // [<] Button
             tftInstance->fillRoundRect(leftArrX, selY, arrW, selH, 3, 0x2965);
             tftInstance->drawRoundRect(leftArrX, selY, arrW, selH, 3, TFT_WHITE);
             tftInstance->setTextColor(TFT_WHITE, 0x2965);
             tftInstance->setTextDatum(MC_DATUM);
             tftInstance->drawString("<", leftArrX + arrW / 2, selY + selH / 2, 2);
 
-            // [>] Button
             tftInstance->fillRoundRect(rightArrX, selY, arrW, selH, 3, 0x2965);
             tftInstance->drawRoundRect(rightArrX, selY, arrW, selH, 3, TFT_WHITE);
             tftInstance->setTextColor(TFT_WHITE, 0x2965);
             tftInstance->drawString(">", rightArrX + arrW / 2, selY + selH / 2, 2);
 
-            // Center Selector Display
-            int dispX = leftArrX + arrW + 6; // 52
-            int dispW = rightArrX - dispX - 6; // 216
+            int dispX = leftArrX + arrW + 6;
+            int dispW = rightArrX - dispX - 6;
             tftInstance->fillRoundRect(dispX, selY, dispW, selH, 3, 0x0000);
             tftInstance->drawRoundRect(dispX, selY, dispW, selH, 3, 0x4A69);
 
-            String selText = "[" + String(s_backupSelectedIndex + 1) + "/" + String(s_backupList.size()) + "] " + b.dateStr;
-            tftInstance->setTextColor(s_backupSelectedIndex == 0 ? TFT_GREEN : TFT_WHITE, 0x0000);
+            int curIdx = s_backupRestoreFromCloud ? s_cloudSelectedIndex : s_backupSelectedIndex;
+            int cnt = s_backupRestoreFromCloud ? (int)s_cloudBackupList.size() : (int)s_backupList.size();
+            String label = s_backupRestoreFromCloud
+                ? s_cloudBackupList[curIdx].filename
+                : s_backupList[curIdx].dateStr;
+            if (label.length() > 22) label = label.substring(0, 19) + "...";
+            String selText = "[" + String(curIdx + 1) + "/" + String(cnt) + "] " + label;
+            tftInstance->setTextColor(curIdx == 0 ? TFT_GREEN : TFT_WHITE, 0x0000);
             tftInstance->drawString(selText, dispX + dispW / 2, selY + selH / 2, 1);
 
-            // Bottom row inside Section 2: Info (Left) + Delete (Middle) + Restore (Right)
             int infoY = c2Y + 55;
             tftInstance->setTextDatum(TL_DATUM);
             tftInstance->setTextColor(TFT_LIGHTGREY, 0x10A3);
-            String line1 = formatBytes(b.totalBytes) + " (" + String(b.fileCount) + " files)";
-            tftInstance->drawString(line1, 18, infoY, 1);
+            if (s_backupRestoreFromCloud) {
+                const CloudFileItem& cf = s_cloudBackupList[curIdx];
+                tftInstance->drawString("Cloud Size: " + formatBytes(cf.fileSize), 18, infoY, 1);
+                tftInstance->setTextColor(curIdx == 0 ? TFT_GREEN : TFT_CYAN, 0x10A3);
+                tftInstance->drawString(curIdx == 0 ? "LATEST  |  KryonCloud" : "Source: KryonCloud", 18, infoY + 14, 1);
+            } else {
+                const BackupInfo& b = s_backupList[curIdx];
+                tftInstance->drawString(formatBytes(b.totalBytes) + " (" + String(b.fileCount) + " files)", 18, infoY, 1);
+                String modeStr = (b.mode == BACKUP_MODE_DEVICE)
+                    ? (b.isDeviceMatch ? "Key: Device (OK)" : "Key: Diff Board")
+                    : "Key: Password";
+                if (curIdx == 0) modeStr = "LATEST | " + modeStr;
+                tftInstance->setTextColor((b.mode == BACKUP_MODE_DEVICE) ? (b.isDeviceMatch ? TFT_GREEN : TFT_ORANGE) : TFT_YELLOW, 0x10A3);
+                tftInstance->drawString(modeStr, 18, infoY + 14, 1);
+            }
 
-            String modeStr = (b.mode == BACKUP_MODE_DEVICE)
-                ? (b.isDeviceMatch ? "Key: Device (Verified)" : "Key: Diff Board")
-                : "Key: Password Protected";
-            tftInstance->setTextColor((b.mode == BACKUP_MODE_DEVICE) ? (b.isDeviceMatch ? TFT_GREEN : TFT_ORANGE) : TFT_YELLOW, 0x10A3);
-            tftInstance->drawString(modeStr, 18, infoY + 14, 1);
-
-            // Delete Action Button (Red)
-            int delX = 142;
+            int delX = sw - 174;
             int delY = c2Y + 56;
             int delW = 50;
             int delH = 28;
-            tftInstance->fillRoundRect(delX, delY, delW, delH, 4, 0xB800); // Crimson
+            tftInstance->fillRoundRect(delX, delY, delW, delH, 4, 0xB800);
             tftInstance->drawRoundRect(delX, delY, delW, delH, 4, TFT_RED);
             tftInstance->setTextColor(TFT_WHITE, 0xB800);
             tftInstance->setTextDatum(MC_DATUM);
             tftInstance->drawString("Del", delX + delW / 2, delY + delH / 2, 2);
 
-            // Restore Action Button (Amber)
-            int resX = 198;
+            int resX = sw - 118;
             int resY = c2Y + 56;
-            int resW = 104;
+            int resW = 100;
             int resH = 28;
-            tftInstance->fillRoundRect(resX, resY, resW, resH, 4, 0xD340); // Amber
+            tftInstance->fillRoundRect(resX, resY, resW, resH, 4, 0xD340);
             tftInstance->drawRoundRect(resX, resY, resW, resH, 4, TFT_YELLOW);
             tftInstance->setTextColor(TFT_WHITE, 0xD340);
-            tftInstance->setTextDatum(MC_DATUM);
             tftInstance->drawString("RESTORE", resX + resW / 2, resY + resH / 2, 2);
         } else {
             tftInstance->setTextDatum(MC_DATUM);
-            tftInstance->setTextColor(TFT_DARKGREY, 0x10A3);
-            tftInstance->drawString(sdMounted ? "No backups found on SD card" : "SD card not detected", sw / 2, c2Y + 34, 2);
+            String msg = "No backups found on SD card";
+            uint16_t msgCol = TFT_DARKGREY;
+            String btnLabel = "Scan SD Card";
+            if (s_backupRestoreFromCloud) {
+                if (!cloudPaired) {
+                    msg = "KryonCloud Not Linked";
+                    msgCol = TFT_ORANGE;
+                    btnLabel = "Retry Cloud";
+                } else if (!wifiOk) {
+                    msg = "WiFi Not Connected";
+                    msgCol = TFT_RED;
+                    btnLabel = "Retry Cloud";
+                } else {
+                    msg = "No backups in KryonCloud";
+                    btnLabel = "Refresh Cloud";
+                }
+            } else if (!sdMounted) {
+                msg = "SD Card Not Found";
+                msgCol = TFT_ORANGE;
+            }
+            tftInstance->setTextColor(msgCol, 0x10A3);
+            tftInstance->drawString(msg, sw / 2, c2Y + 36, 2);
 
             int scanW = 140;
             int scanH = 28;
@@ -4019,13 +4741,12 @@ void SettingsUI::drawBackup() {
             tftInstance->fillRoundRect(scanX, scanY, scanW, scanH, 4, TFT_BLUE);
             tftInstance->drawRoundRect(scanX, scanY, scanW, scanH, 4, TFT_CYAN);
             tftInstance->setTextColor(TFT_WHITE, TFT_BLUE);
-            tftInstance->drawString("Scan SD Card", scanX + scanW / 2, scanY + scanH / 2, 2);
+            tftInstance->drawString(btnLabel, scanX + scanW / 2, scanY + scanH / 2, 2);
         }
     } else {
         // =====================================================================
         // PORTRAIT (240x320): Vertical Stack with 2 Sections
         // =====================================================================
-        // --- SECTION 1: CREATE BACKUP ---
         int c1Y = 38;
         int c1H = 88;
         tftInstance->fillRoundRect(10, c1Y, sw - 20, c1H, 5, 0x0842);
@@ -4033,13 +4754,13 @@ void SettingsUI::drawBackup() {
 
         tftInstance->setTextDatum(TL_DATUM);
         tftInstance->setTextColor(TFT_CYAN, 0x0842);
-        tftInstance->drawString("BACKUP  (Flash -> SD)", 18, c1Y + 5, 2);
+        tftInstance->drawString("CREATE BACKUP", 18, c1Y + 5, 2);
 
         tftInstance->setTextColor(TFT_LIGHTGREY, 0x0842);
         String memStr = "Flash: " + formatBytes(lfUsed) + " / " + formatBytes(lfTotal);
         tftInstance->drawString(memStr, 18, c1Y + 24, 1);
 
-        int btnW = (sw - 20 - 24) / 2; // 98 px
+        int btnW = (sw - 20 - 24) / 2;
         int btnH = 28;
         int btnY = c1Y + 44;
 
@@ -4063,23 +4784,11 @@ void SettingsUI::drawBackup() {
 
         tftInstance->setTextDatum(TL_DATUM);
         tftInstance->setTextColor(TFT_YELLOW, 0x10A3);
-        tftInstance->drawString("RESTORE  (SD -> Flash)", 18, c2Y + 5, 2);
+        tftInstance->drawString("RESTORE", 18, c2Y + 5, 2);
+        drawRestoreSourcePills(c2Y);
 
-        if (!s_backupList.empty()) {
-            const BackupInfo& b = s_backupList[s_backupSelectedIndex];
-
-            // Prominent LATEST badge pill when latest archive is selected
-            if (s_backupSelectedIndex == 0) {
-                int badgeW = 60;
-                int badgeH = 16;
-                int badgeX = sw - 18 - badgeW;
-                tftInstance->fillRoundRect(badgeX, c2Y + 4, badgeW, badgeH, 3, 0xFD20);
-                tftInstance->setTextColor(TFT_BLACK, 0xFD20);
-                tftInstance->setTextDatum(MC_DATUM);
-                tftInstance->drawString("LATEST", badgeX + badgeW / 2, c2Y + 4 + badgeH / 2, 1);
-            }
-
-            // Selector Bar
+        bool hasItems = s_backupRestoreFromCloud ? !s_cloudBackupList.empty() : !s_backupList.empty();
+        if (hasItems) {
             int selY = c2Y + 26;
             int selH = 28;
             int arrW = 26;
@@ -4102,26 +4811,38 @@ void SettingsUI::drawBackup() {
             tftInstance->fillRoundRect(dispX, selY, dispW, selH, 3, 0x0000);
             tftInstance->drawRoundRect(dispX, selY, dispW, selH, 3, 0x4A69);
 
-            String selText = "[" + String(s_backupSelectedIndex + 1) + "/" + String(s_backupList.size()) + "] " + b.dateStr;
-            tftInstance->setTextColor(s_backupSelectedIndex == 0 ? TFT_GREEN : TFT_WHITE, 0x0000);
+            int curIdx = s_backupRestoreFromCloud ? s_cloudSelectedIndex : s_backupSelectedIndex;
+            int cnt = s_backupRestoreFromCloud ? (int)s_cloudBackupList.size() : (int)s_backupList.size();
+            String label = s_backupRestoreFromCloud
+                ? s_cloudBackupList[curIdx].filename
+                : s_backupList[curIdx].dateStr;
+            if (label.length() > 16) label = label.substring(0, 13) + "...";
+            String selText = "[" + String(curIdx + 1) + "/" + String(cnt) + "] " + label;
+            tftInstance->setTextColor(curIdx == 0 ? TFT_GREEN : TFT_WHITE, 0x0000);
             tftInstance->drawString(selText, dispX + dispW / 2, selY + selH / 2, 1);
 
-            // Backup Details
             tftInstance->setTextDatum(TL_DATUM);
             tftInstance->setTextColor(TFT_LIGHTGREY, 0x10A3);
-            tftInstance->drawString("Size: " + formatBytes(b.totalBytes) + " (" + String(b.fileCount) + " files)", 18, c2Y + 60, 1);
+            if (s_backupRestoreFromCloud) {
+                const CloudFileItem& cf = s_cloudBackupList[curIdx];
+                tftInstance->drawString("Cloud Size: " + formatBytes(cf.fileSize), 18, c2Y + 60, 1);
+                tftInstance->setTextColor(curIdx == 0 ? TFT_GREEN : TFT_CYAN, 0x10A3);
+                tftInstance->drawString(curIdx == 0 ? "LATEST  |  KryonCloud" : "Source: KryonCloud", 18, c2Y + 76, 1);
+            } else {
+                const BackupInfo& b = s_backupList[curIdx];
+                tftInstance->drawString("Size: " + formatBytes(b.totalBytes) + " (" + String(b.fileCount) + " files)", 18, c2Y + 60, 1);
+                String modeStr = (b.mode == BACKUP_MODE_DEVICE)
+                    ? (b.isDeviceMatch ? "Key: Device (Verified)" : "Key: Diff Board")
+                    : "Key: Password Protected";
+                if (curIdx == 0) modeStr = "LATEST | " + modeStr;
+                tftInstance->setTextColor((b.mode == BACKUP_MODE_DEVICE) ? (b.isDeviceMatch ? TFT_GREEN : TFT_ORANGE) : TFT_YELLOW, 0x10A3);
+                tftInstance->drawString(modeStr, 18, c2Y + 76, 1);
+            }
 
-            String modeStr = (b.mode == BACKUP_MODE_DEVICE)
-                ? (b.isDeviceMatch ? "Key: Device (Verified)" : "Key: Diff Board")
-                : "Key: Password Protected";
-            tftInstance->setTextColor((b.mode == BACKUP_MODE_DEVICE) ? (b.isDeviceMatch ? TFT_GREEN : TFT_ORANGE) : TFT_YELLOW, 0x10A3);
-            tftInstance->drawString(modeStr, 18, c2Y + 76, 1);
-
-            // Action Buttons: Delete (Red) & Restore (Amber)
             int btnY = c2Y + 98;
             int btnH = 36;
             int delW = 68;
-            int resW = sw - 36 - delW - 8; // ~128px
+            int resW = sw - 36 - delW - 8;
 
             tftInstance->fillRoundRect(18, btnY, delW, btnH, 4, 0xB800);
             tftInstance->drawRoundRect(18, btnY, delW, btnH, 4, TFT_RED);
@@ -4136,8 +4857,28 @@ void SettingsUI::drawBackup() {
             tftInstance->drawString("RESTORE", resX + resW / 2, btnY + btnH / 2, 2);
         } else {
             tftInstance->setTextDatum(MC_DATUM);
-            tftInstance->setTextColor(TFT_DARKGREY, 0x10A3);
-            tftInstance->drawString(sdMounted ? "No backups found on SD" : "SD card not detected", sw / 2, c2Y + 45, 2);
+            String msg = "No backups found on SD";
+            uint16_t msgCol = TFT_DARKGREY;
+            String btnLabel = "Scan SD Card";
+            if (s_backupRestoreFromCloud) {
+                if (!cloudPaired) {
+                    msg = "KryonCloud Not Linked";
+                    msgCol = TFT_ORANGE;
+                    btnLabel = "Retry Cloud";
+                } else if (!wifiOk) {
+                    msg = "WiFi Not Connected";
+                    msgCol = TFT_RED;
+                    btnLabel = "Retry Cloud";
+                } else {
+                    msg = "No cloud backups found";
+                    btnLabel = "Refresh Cloud";
+                }
+            } else if (!sdMounted) {
+                msg = "SD Card Not Found";
+                msgCol = TFT_ORANGE;
+            }
+            tftInstance->setTextColor(msgCol, 0x10A3);
+            tftInstance->drawString(msg, sw / 2, c2Y + 48, 2);
 
             int scanW = 160;
             int scanH = 34;
@@ -4145,7 +4886,7 @@ void SettingsUI::drawBackup() {
             tftInstance->fillRoundRect((sw - scanW) / 2, scanY, scanW, scanH, 4, TFT_BLUE);
             tftInstance->drawRoundRect((sw - scanW) / 2, scanY, scanW, scanH, 4, TFT_CYAN);
             tftInstance->setTextColor(TFT_WHITE, TFT_BLUE);
-            tftInstance->drawString("Scan SD Card", sw / 2, scanY + scanH / 2, 2);
+            tftInstance->drawString(btnLabel, sw / 2, scanY + scanH / 2, 2);
         }
     }
 
@@ -4157,43 +4898,98 @@ void SettingsUI::drawBackup() {
     tftInstance->setTextDatum(MC_DATUM);
     tftInstance->drawString("< BACK TO SETTINGS", sw / 2, footerY + footerH / 2, 2);
 
-    // Modal 1: Delete Confirmation Popup
-    if (s_backupShowDeleteConfirm && !s_backupList.empty() && s_backupSelectedIndex >= 0 && s_backupSelectedIndex < (int)s_backupList.size()) {
-        const BackupInfo& delInfo = s_backupList[s_backupSelectedIndex];
-        int mw = sw - 36;
-        int mh = (sh < 280) ? 122 : 130;
-        int mx = 18;
+    // Modal 0: Backup Location Picker (SD Card vs KryonCloud)
+    if (s_backupShowLocModal) {
+        int mw = sw - 32;
+        int mh = 148;
+        int mx = 16;
         int my = (sh - mh) / 2;
 
         tftInstance->fillRoundRect(mx, my, mw, mh, 6, 0x0000);
-        tftInstance->drawRoundRect(mx, my, mw, mh, 6, TFT_RED);
+        tftInstance->drawRoundRect(mx, my, mw, mh, 6, TFT_CYAN);
 
         tftInstance->setTextDatum(TC_DATUM);
-        tftInstance->setTextColor(TFT_RED, TFT_BLACK);
-        tftInstance->drawString("Delete Backup?", sw / 2, my + 10, 2);
-
-        tftInstance->setTextColor(TFT_WHITE, TFT_BLACK);
-        tftInstance->drawString(delInfo.dateStr, sw / 2, my + 32, 2);
-
+        tftInstance->setTextColor(TFT_CYAN, TFT_BLACK);
+        tftInstance->drawString("Select Backup Location", sw / 2, my + 10, 2);
         tftInstance->setTextColor(TFT_LIGHTGREY, TFT_BLACK);
-        tftInstance->drawString("This action cannot be undone!", sw / 2, my + 54, 1);
+        tftInstance->drawString((s_pendingBackupMode == BACKUP_MODE_DEVICE) ? "Quick Backup (Device Key)" : "Password Backup", sw / 2, my + 29, 1);
 
-        int btnW = (mw - 40) / 2;
-        int btnH = 28;
-        int btnY = my + mh - btnH - 12;
+        int optW = (mw - 36) / 2;
+        int optH = 54;
+        int optY = my + 46;
+        int sdX  = mx + 12;
+        int clX  = sdX + optW + 12;
 
-        // Button: DELETE (Red)
-        int bDelX = mx + 15;
-        tftInstance->fillRoundRect(bDelX, btnY, btnW, btnH, 4, 0xD800);
-        tftInstance->setTextColor(TFT_WHITE, 0xD800);
+        // Option 1: SD Card (always visible, shows "SD Card Not Found" if absent)
+        uint16_t sdBorder = sdMounted ? TFT_GREEN : TFT_RED;
+        tftInstance->fillRoundRect(sdX, optY, optW, optH, 5, 0x10A3);
+        tftInstance->drawRoundRect(sdX, optY, optW, optH, 5, sdBorder);
         tftInstance->setTextDatum(MC_DATUM);
-        tftInstance->drawString("DELETE", bDelX + btnW / 2, btnY + btnH / 2, 2);
+        tftInstance->setTextColor(TFT_WHITE, 0x10A3);
+        tftInstance->drawString("SD Card", sdX + optW / 2, optY + 18, 2);
+        tftInstance->setTextColor(sdMounted ? TFT_GREEN : TFT_RED, 0x10A3);
+        tftInstance->drawString(sdMounted ? "Ready" : "SD Card Not Found", sdX + optW / 2, optY + 38, 1);
 
-        // Button: CANCEL (Dark Grey)
-        int bCanX = mx + 15 + btnW + 10;
-        tftInstance->fillRoundRect(bCanX, btnY, btnW, btnH, 4, 0x39E7);
+        // Option 2: KryonCloud
+        uint16_t clBorder = cloudPaired ? TFT_CYAN : TFT_ORANGE;
+        tftInstance->fillRoundRect(clX, optY, optW, optH, 5, 0x10A3);
+        tftInstance->drawRoundRect(clX, optY, optW, optH, 5, clBorder);
+        tftInstance->setTextColor(TFT_WHITE, 0x10A3);
+        tftInstance->drawString("KryonCloud", clX + optW / 2, optY + 18, 2);
+        tftInstance->setTextColor(cloudPaired ? TFT_CYAN : TFT_ORANGE, 0x10A3);
+        tftInstance->drawString(cloudPaired ? "Account Linked" : "Not Linked", clX + optW / 2, optY + 38, 1);
+
+        // Cancel button
+        int canW = 110;
+        int canH = 26;
+        int canY = my + mh - canH - 10;
+        tftInstance->fillRoundRect((sw - canW) / 2, canY, canW, canH, 4, 0x39E7);
         tftInstance->setTextColor(TFT_WHITE, 0x39E7);
-        tftInstance->drawString("CANCEL", bCanX + btnW / 2, btnY + btnH / 2, 2);
+        tftInstance->drawString("Cancel", sw / 2, canY + canH / 2, 2);
+    }
+
+    // Modal 1: Delete Confirmation Popup
+    if (s_backupShowDeleteConfirm) {
+        String delLabel = "";
+        if (s_backupRestoreFromCloud && s_cloudSelectedIndex >= 0 && s_cloudSelectedIndex < (int)s_cloudBackupList.size()) {
+            delLabel = s_cloudBackupList[s_cloudSelectedIndex].filename;
+        } else if (!s_backupRestoreFromCloud && s_backupSelectedIndex >= 0 && s_backupSelectedIndex < (int)s_backupList.size()) {
+            delLabel = s_backupList[s_backupSelectedIndex].dateStr;
+        }
+        if (delLabel.length() > 0) {
+            int mw = sw - 36;
+            int mh = (sh < 280) ? 122 : 130;
+            int mx = 18;
+            int my = (sh - mh) / 2;
+
+            tftInstance->fillRoundRect(mx, my, mw, mh, 6, 0x0000);
+            tftInstance->drawRoundRect(mx, my, mw, mh, 6, TFT_RED);
+
+            tftInstance->setTextDatum(TC_DATUM);
+            tftInstance->setTextColor(TFT_RED, TFT_BLACK);
+            tftInstance->drawString("Delete Backup?", sw / 2, my + 10, 2);
+
+            tftInstance->setTextColor(TFT_WHITE, TFT_BLACK);
+            tftInstance->drawString(delLabel, sw / 2, my + 32, 2);
+
+            tftInstance->setTextColor(TFT_LIGHTGREY, TFT_BLACK);
+            tftInstance->drawString("This action cannot be undone!", sw / 2, my + 54, 1);
+
+            int btnW = (mw - 40) / 2;
+            int btnH = 28;
+            int btnY = my + mh - btnH - 12;
+
+            int bDelX = mx + 15;
+            tftInstance->fillRoundRect(bDelX, btnY, btnW, btnH, 4, 0xD800);
+            tftInstance->setTextColor(TFT_WHITE, 0xD800);
+            tftInstance->setTextDatum(MC_DATUM);
+            tftInstance->drawString("DELETE", bDelX + btnW / 2, btnY + btnH / 2, 2);
+
+            int bCanX = mx + 15 + btnW + 10;
+            tftInstance->fillRoundRect(bCanX, btnY, btnW, btnH, 4, 0x39E7);
+            tftInstance->setTextColor(TFT_WHITE, 0x39E7);
+            tftInstance->drawString("CANCEL", bCanX + btnW / 2, btnY + btnH / 2, 2);
+        }
     }
 
     // Modal 2: Result Popup
@@ -4236,7 +5032,115 @@ void SettingsUI::handleBackupTouch(uint16_t x, uint16_t y) {
         return;
     }
 
-    // 2. Delete Confirmation Popup active?
+    // 2. Location Picker Modal active?
+    if (s_backupShowLocModal) {
+        int mw = sw - 32;
+        int mh = 148;
+        int mx = 16;
+        int my = (sh - mh) / 2;
+        int optW = (mw - 36) / 2;
+        int optH = 54;
+        int optY = my + 46;
+        int sdX  = mx + 12;
+        int clX  = sdX + optW + 12;
+        int canW = 110, canH = 26, canY = my + mh - canH - 10;
+
+        // Cancel button
+        if (x >= (sw - canW) / 2 && x <= (sw + canW) / 2 && y >= canY && y <= canY + canH) {
+            s_backupShowLocModal = false;
+            drawBackup();
+            return;
+        }
+
+        // SD Card option
+        if (x >= sdX && x <= sdX + optW && y >= optY && y <= optY + optH) {
+            s_backupShowLocModal = false;
+            if (!FileSystem::isSDMounted() && !FileSystem::mountSD()) {
+                s_backupResultTitle = "SD Card Not Found";
+                s_backupResultMsg = "Insert SD card or use KryonCloud!";
+                s_backupResultColor = TFT_RED;
+                s_backupShowResultDialog = true;
+                drawBackup();
+                return;
+            }
+            int mw2 = sw - 48, mh2 = 60, mx2 = 24, my2 = (sh - mh2) / 2;
+            tftInstance->fillRoundRect(mx2, my2, mw2, mh2, 6, 0x10A3);
+            tftInstance->drawRoundRect(mx2, my2, mw2, mh2, 6, TFT_CYAN);
+            tftInstance->setTextDatum(MC_DATUM);
+            tftInstance->setTextColor(TFT_CYAN, 0x10A3);
+            tftInstance->drawString("Preparing Backup...", sw / 2, my2 + 20, 2);
+            tftInstance->setTextColor(TFT_LIGHTGREY, 0x10A3);
+            tftInstance->drawString("Please wait...", sw / 2, my2 + 42, 1);
+
+            if (s_pendingBackupMode == BACKUP_MODE_PASSPHRASE) {
+                String pass = MyKeyboard::getString("", "Enter Backup Password (min 4):", 32);
+                if (pass.length() >= 4) {
+                    runBackupWithProgress(BACKUP_MODE_PASSPHRASE, pass);
+                } else if (pass.length() > 0) {
+                    s_backupResultTitle = "Password Error";
+                    s_backupResultMsg = "Min 4 characters required!";
+                    s_backupResultColor = TFT_RED;
+                    s_backupShowResultDialog = true;
+                    drawBackup();
+                } else {
+                    drawBackup();
+                }
+            } else {
+                runBackupWithProgress(BACKUP_MODE_DEVICE, "");
+            }
+            return;
+        }
+
+        // KryonCloud option
+        if (x >= clX && x <= clX + optW && y >= optY && y <= optY + optH) {
+            s_backupShowLocModal = false;
+            if (!KryonCloudManager::isPaired()) {
+                s_backupResultTitle = "Cloud Not Linked";
+                s_backupResultMsg = "Link account in KryonCloud first!";
+                s_backupResultColor = TFT_ORANGE;
+                s_backupShowResultDialog = true;
+                drawBackup();
+                return;
+            }
+            if (WiFi.status() != WL_CONNECTED) {
+                s_backupResultTitle = "WiFi Required";
+                s_backupResultMsg = "Connect to WiFi for KryonCloud!";
+                s_backupResultColor = TFT_RED;
+                s_backupShowResultDialog = true;
+                drawBackup();
+                return;
+            }
+            int mw2 = sw - 48, mh2 = 60, mx2 = 24, my2 = (sh - mh2) / 2;
+            tftInstance->fillRoundRect(mx2, my2, mw2, mh2, 6, 0x10A3);
+            tftInstance->drawRoundRect(mx2, my2, mw2, mh2, 6, TFT_CYAN);
+            tftInstance->setTextDatum(MC_DATUM);
+            tftInstance->setTextColor(TFT_CYAN, 0x10A3);
+            tftInstance->drawString("Preparing Backup...", sw / 2, my2 + 20, 2);
+            tftInstance->setTextColor(TFT_LIGHTGREY, 0x10A3);
+            tftInstance->drawString("Please wait...", sw / 2, my2 + 42, 1);
+
+            if (s_pendingBackupMode == BACKUP_MODE_PASSPHRASE) {
+                String pass = MyKeyboard::getString("", "Enter Backup Password (min 4):", 32);
+                if (pass.length() >= 4) {
+                    runCloudBackupWithProgress(BACKUP_MODE_PASSPHRASE, pass);
+                } else if (pass.length() > 0) {
+                    s_backupResultTitle = "Password Error";
+                    s_backupResultMsg = "Min 4 characters required!";
+                    s_backupResultColor = TFT_RED;
+                    s_backupShowResultDialog = true;
+                    drawBackup();
+                } else {
+                    drawBackup();
+                }
+            } else {
+                runCloudBackupWithProgress(BACKUP_MODE_DEVICE, "");
+            }
+            return;
+        }
+        return;
+    }
+
+    // 3. Delete Confirmation Popup active?
     if (s_backupShowDeleteConfirm) {
         int mw = sw - 36;
         int mh = (sh < 280) ? 122 : 130;
@@ -4249,29 +5153,37 @@ void SettingsUI::handleBackupTouch(uint16_t x, uint16_t y) {
         int bDelX = mx + 15;
         int bCanX = mx + 15 + btnW + 10;
 
-        // Check DELETE button
         if (x >= bDelX && x <= bDelX + btnW && y >= btnY && y <= btnY + btnH) {
             s_backupShowDeleteConfirm = false;
-            if (s_backupSelectedIndex >= 0 && s_backupSelectedIndex < (int)s_backupList.size()) {
-                String pathToDelete = s_backupList[s_backupSelectedIndex].fullPath;
-                bool ok = BackupManager::deleteBackup(pathToDelete);
-                if (ok) {
-                    s_backupResultTitle = "Backup Deleted";
-                    s_backupResultMsg = "Backup file removed from SD.";
-                    s_backupResultColor = TFT_GREEN;
-                } else {
-                    s_backupResultTitle = "Delete Failed";
-                    s_backupResultMsg = "Could not delete backup file!";
-                    s_backupResultColor = TFT_RED;
+            bool ok = false;
+            if (s_backupRestoreFromCloud) {
+                if (s_cloudSelectedIndex >= 0 && s_cloudSelectedIndex < (int)s_cloudBackupList.size()) {
+                    const CloudFileItem& delItem = s_cloudBackupList[s_cloudSelectedIndex];
+                    ok = KryonCloudManager::deleteCloudFile(delItem.path, "device");
+                    if (!ok && delItem.filename.length() > 0) {
+                        ok = KryonCloudManager::deleteCloudFile("backups/" + delItem.filename, "device");
+                    }
+                    if (!ok && delItem.downloadUrl.length() > 0 && delItem.downloadUrl != "null") {
+                        ok = KryonCloudManager::deleteCloudFile(delItem.downloadUrl, "device");
+                    }
+                    s_backupCloudScanned = false;
                 }
-                s_backupShowResultDialog = true;
-                s_backupScanned = false; // Refresh list
+                s_backupResultTitle = ok ? "Cloud Backup Deleted" : "Delete Failed";
+                s_backupResultMsg = ok ? "Removed from KryonCloud." : "Could not delete cloud file!";
+            } else {
+                if (s_backupSelectedIndex >= 0 && s_backupSelectedIndex < (int)s_backupList.size()) {
+                    ok = BackupManager::deleteBackup(s_backupList[s_backupSelectedIndex].fullPath);
+                    s_backupScanned = false;
+                }
+                s_backupResultTitle = ok ? "Backup Deleted" : "Delete Failed";
+                s_backupResultMsg = ok ? "Backup file removed from SD." : "Could not delete backup file!";
             }
+            s_backupResultColor = ok ? TFT_GREEN : TFT_RED;
+            s_backupShowResultDialog = true;
             drawBackup();
             return;
         }
 
-        // Check CANCEL button
         if (x >= bCanX && x <= bCanX + btnW && y >= btnY && y <= btnY + btnH) {
             s_backupShowDeleteConfirm = false;
             drawBackup();
@@ -4280,111 +5192,106 @@ void SettingsUI::handleBackupTouch(uint16_t x, uint16_t y) {
         return;
     }
 
-    // 3. Footer: BACK
+    // 4. Footer: BACK
     int footerH = (sh < 280) ? 26 : 28;
     int footerY = sh - footerH - 6;
     if (y >= footerY) {
+        freeCloudPsramBuffer();
         currentState = 1; // STATE_SETTINGS
         s_backupScanned = false;
         return;
     }
 
+    auto checkRestoreSourcePills = [&](int c2Y) -> bool {
+        int pillW = (sw < 260) ? 54 : 64;
+        int pillH = 17;
+        int clX = sw - 16 - pillW;
+        int sdX = clX - 4 - pillW;
+        int py  = c2Y + 4;
+        if (y >= py - 3 && y <= py + pillH + 3) {
+            if (x >= sdX && x < clX) {
+                s_backupRestoreFromCloud = false;
+                s_backupScanned = false;
+                drawBackup();
+                return true;
+            } else if (x >= clX && x <= clX + pillW) {
+                s_backupRestoreFromCloud = true;
+                s_backupCloudScanned = false;
+                drawBackup();
+                return true;
+            }
+        }
+        return false;
+    };
+
     if (sh < 280) {
         // Landscape (320x240)
         int c1Y = 38;
-        int btnW = (sw - 20 - 24) / 2; // 138 px
+        int btnW = (sw - 20 - 24) / 2;
         int btnH = 30;
         int btnY = c1Y + 28;
         int b1X = 18;
         int b2X = 18 + btnW + 12;
 
-        // Card 1 Button A: Quick Backup
         if (x >= b1X && x <= b1X + btnW && y >= btnY && y <= btnY + btnH) {
-            runBackupWithProgress(BACKUP_MODE_DEVICE, "");
+            s_pendingBackupMode = BACKUP_MODE_DEVICE;
+            s_backupShowLocModal = true;
+            drawBackup();
             return;
         }
-
-        // Card 1 Button B: Password Backup -> On-Screen Keyboard
         if (x >= b2X && x <= b2X + btnW && y >= btnY && y <= btnY + btnH) {
-            String pass = MyKeyboard::getString("", "Enter Backup Password (min 4):", 32);
-            if (pass.length() >= 4) {
-                runBackupWithProgress(BACKUP_MODE_PASSPHRASE, pass);
-            } else if (pass.length() > 0) {
-                s_backupResultTitle = "Password Error";
-                s_backupResultMsg = "Min 4 characters required!";
-                s_backupResultColor = TFT_RED;
-                s_backupShowResultDialog = true;
-                drawBackup();
-            } else {
-                drawBackup();
-            }
+            s_pendingBackupMode = BACKUP_MODE_PASSPHRASE;
+            s_backupShowLocModal = true;
+            drawBackup();
             return;
         }
 
         int c2Y = 112;
+        if (checkRestoreSourcePills(c2Y)) return;
+
         int selY = c2Y + 24;
         int selH = 26;
+        bool hasItems = s_backupRestoreFromCloud ? !s_cloudBackupList.empty() : !s_backupList.empty();
 
-        // Card 2 Selector [<] Button
-        if (x >= 14 && x <= 48 && y >= selY - 4 && y <= selY + selH + 4) {
-            if (s_backupSelectedIndex > 0) {
-                s_backupSelectedIndex--;
-            } else if (!s_backupList.empty()) {
-                s_backupSelectedIndex = (int)s_backupList.size() - 1;
-            }
-            drawBackup();
-            return;
-        }
+        if (hasItems) {
+            int& idxRef = s_backupRestoreFromCloud ? s_cloudSelectedIndex : s_backupSelectedIndex;
+            int cnt = s_backupRestoreFromCloud ? (int)s_cloudBackupList.size() : (int)s_backupList.size();
 
-        // Card 2 Selector [>] Button
-        if (x >= 270 && x <= 306 && y >= selY - 4 && y <= selY + selH + 4) {
-            if (s_backupSelectedIndex + 1 < (int)s_backupList.size()) {
-                s_backupSelectedIndex++;
-            } else if (!s_backupList.empty()) {
-                s_backupSelectedIndex = 0;
-            }
-            drawBackup();
-            return;
-        }
-
-        // Card 2 Center Selector Display tap (advances selection)
-        if (x >= 50 && x <= 268 && y >= selY - 4 && y <= selY + selH + 4) {
-            if (s_backupList.size() > 1) {
-                s_backupSelectedIndex = (s_backupSelectedIndex + 1) % s_backupList.size();
+            if (x >= 14 && x <= 48 && y >= selY - 4 && y <= selY + selH + 4) {
+                idxRef = (idxRef > 0) ? (idxRef - 1) : (cnt - 1);
                 drawBackup();
+                return;
             }
-            return;
-        }
+            if (x >= sw - 50 && x <= sw - 14 && y >= selY - 4 && y <= selY + selH + 4) {
+                idxRef = (idxRef + 1 < cnt) ? (idxRef + 1) : 0;
+                drawBackup();
+                return;
+            }
+            if (x >= 50 && x <= sw - 52 && y >= selY - 4 && y <= selY + selH + 4) {
+                if (cnt > 1) {
+                    idxRef = (idxRef + 1) % cnt;
+                    drawBackup();
+                }
+                return;
+            }
 
-        // Card 2 Actions: Delete & Restore
-        if (!s_backupList.empty()) {
-            int delX = 142;
-            int delY = c2Y + 56;
-            int delW = 50;
-            int delH = 28;
-
-            // Delete Button tap -> open confirmation modal
+            int delX = sw - 174, delY = c2Y + 56, delW = 50, delH = 28;
             if (x >= delX && x <= delX + delW && y >= delY && y <= delY + delH) {
                 s_backupShowDeleteConfirm = true;
                 drawBackup();
                 return;
             }
 
-            // Restore Button tap
-            int resX = 198;
-            int resY = c2Y + 56;
-            int resW = 104;
-            int resH = 28;
+            int resX = sw - 118, resY = c2Y + 56, resW = 100, resH = 28;
             if (x >= resX && x <= resX + resW && y >= resY && y <= resY + resH) {
-                if (s_backupSelectedIndex >= 0 && s_backupSelectedIndex < (int)s_backupList.size()) {
+                if (s_backupRestoreFromCloud) {
+                    runCloudRestoreWithProgress(s_cloudBackupList[s_cloudSelectedIndex]);
+                } else {
                     const BackupInfo& chosen = s_backupList[s_backupSelectedIndex];
                     if (chosen.mode == BACKUP_MODE_PASSPHRASE) {
                         String pass = MyKeyboard::getString("", "Enter Restore Password:", 32);
-                        if (pass.length() > 0) {
-                            runRestoreWithProgress(chosen.fullPath, pass);
-                        } else {
-                            drawBackup();
-                        }
+                        if (pass.length() > 0) runRestoreWithProgress(chosen.fullPath, pass);
+                        else drawBackup();
                     } else {
                         runRestoreWithProgress(chosen.fullPath, "");
                     }
@@ -4392,12 +5299,10 @@ void SettingsUI::handleBackupTouch(uint16_t x, uint16_t y) {
                 return;
             }
         } else {
-            int scanW = 140;
-            int scanX = (sw - scanW) / 2;
-            int scanY = c2Y + 56;
-            int scanH = 28;
+            int scanW = 140, scanX = (sw - scanW) / 2, scanY = c2Y + 56, scanH = 28;
             if (x >= scanX && x <= scanX + scanW && y >= scanY && y <= scanY + scanH) {
-                s_backupScanned = false;
+                if (s_backupRestoreFromCloud) s_backupCloudScanned = false;
+                else s_backupScanned = false;
                 drawBackup();
                 return;
             }
@@ -4409,91 +5314,64 @@ void SettingsUI::handleBackupTouch(uint16_t x, uint16_t y) {
         int btnH = 28;
         int btnY = c1Y + 44;
 
-        // Card 1 Button A: Quick
         if (x >= 18 && x <= 18 + btnW && y >= btnY && y <= btnY + btnH) {
-            runBackupWithProgress(BACKUP_MODE_DEVICE, "");
+            s_pendingBackupMode = BACKUP_MODE_DEVICE;
+            s_backupShowLocModal = true;
+            drawBackup();
             return;
         }
-
-        // Card 1 Button B: Password
         int b2X = 18 + btnW + 8;
         if (x >= b2X && x <= b2X + btnW && y >= btnY && y <= btnY + btnH) {
-            String pass = MyKeyboard::getString("", "Enter Backup Password (min 4):", 32);
-            if (pass.length() >= 4) {
-                runBackupWithProgress(BACKUP_MODE_PASSPHRASE, pass);
-            } else if (pass.length() > 0) {
-                s_backupResultTitle = "Password Error";
-                s_backupResultMsg = "Min 4 characters required!";
-                s_backupResultColor = TFT_RED;
-                s_backupShowResultDialog = true;
-                drawBackup();
-            } else {
-                drawBackup();
-            }
+            s_pendingBackupMode = BACKUP_MODE_PASSPHRASE;
+            s_backupShowLocModal = true;
+            drawBackup();
             return;
         }
 
         int c2Y = 132;
+        if (checkRestoreSourcePills(c2Y)) return;
+
         int selY = c2Y + 26;
         int selH = 28;
+        bool hasItems = s_backupRestoreFromCloud ? !s_cloudBackupList.empty() : !s_backupList.empty();
 
-        // Card 2 Selector [<] Button
-        if (x >= 12 && x <= 44 && y >= selY - 4 && y <= selY + selH + 4) {
-            if (s_backupSelectedIndex > 0) {
-                s_backupSelectedIndex--;
-            } else if (!s_backupList.empty()) {
-                s_backupSelectedIndex = (int)s_backupList.size() - 1;
-            }
-            drawBackup();
-            return;
-        }
+        if (hasItems) {
+            int& idxRef = s_backupRestoreFromCloud ? s_cloudSelectedIndex : s_backupSelectedIndex;
+            int cnt = s_backupRestoreFromCloud ? (int)s_cloudBackupList.size() : (int)s_backupList.size();
 
-        // Card 2 Selector [>] Button
-        if (x >= 194 && x <= 228 && y >= selY - 4 && y <= selY + selH + 4) {
-            if (s_backupSelectedIndex + 1 < (int)s_backupList.size()) {
-                s_backupSelectedIndex++;
-            } else if (!s_backupList.empty()) {
-                s_backupSelectedIndex = 0;
-            }
-            drawBackup();
-            return;
-        }
-
-        // Card 2 Center Selector Display tap
-        if (x >= 45 && x <= 193 && y >= selY - 4 && y <= selY + selH + 4) {
-            if (s_backupList.size() > 1) {
-                s_backupSelectedIndex = (s_backupSelectedIndex + 1) % s_backupList.size();
+            if (x >= 12 && x <= 44 && y >= selY - 4 && y <= selY + selH + 4) {
+                idxRef = (idxRef > 0) ? (idxRef - 1) : (cnt - 1);
                 drawBackup();
+                return;
             }
-            return;
-        }
+            if (x >= sw - 46 && x <= sw - 12 && y >= selY - 4 && y <= selY + selH + 4) {
+                idxRef = (idxRef + 1 < cnt) ? (idxRef + 1) : 0;
+                drawBackup();
+                return;
+            }
+            if (x >= 45 && x <= sw - 47 && y >= selY - 4 && y <= selY + selH + 4) {
+                if (cnt > 1) {
+                    idxRef = (idxRef + 1) % cnt;
+                    drawBackup();
+                }
+                return;
+            }
 
-        // Card 2 Action Buttons: Delete & Restore
-        if (!s_backupList.empty()) {
-            int btnY = c2Y + 98;
-            int btnH = 36;
-            int delW = 68;
-            int resW = sw - 36 - delW - 8;
-            int resX = 18 + delW + 8;
-
-            // Delete button tap -> open confirmation modal
+            int btnY = c2Y + 98, btnH = 36, delW = 68, resW = sw - 36 - delW - 8, resX = 18 + delW + 8;
             if (x >= 18 && x <= 18 + delW && y >= btnY && y <= btnY + btnH) {
                 s_backupShowDeleteConfirm = true;
                 drawBackup();
                 return;
             }
-
-            // Restore button tap
             if (x >= resX && x <= resX + resW && y >= btnY && y <= btnY + btnH) {
-                if (s_backupSelectedIndex >= 0 && s_backupSelectedIndex < (int)s_backupList.size()) {
+                if (s_backupRestoreFromCloud) {
+                    runCloudRestoreWithProgress(s_cloudBackupList[s_cloudSelectedIndex]);
+                } else {
                     const BackupInfo& chosen = s_backupList[s_backupSelectedIndex];
                     if (chosen.mode == BACKUP_MODE_PASSPHRASE) {
                         String pass = MyKeyboard::getString("", "Enter Restore Password:", 32);
-                        if (pass.length() > 0) {
-                            runRestoreWithProgress(chosen.fullPath, pass);
-                        } else {
-                            drawBackup();
-                        }
+                        if (pass.length() > 0) runRestoreWithProgress(chosen.fullPath, pass);
+                        else drawBackup();
                     } else {
                         runRestoreWithProgress(chosen.fullPath, "");
                     }
@@ -4501,12 +5379,10 @@ void SettingsUI::handleBackupTouch(uint16_t x, uint16_t y) {
                 return;
             }
         } else {
-            int scanW = 160;
-            int scanH = 34;
-            int scanY = c2Y + 80;
-            int scanX = (sw - scanW) / 2;
+            int scanW = 160, scanH = 34, scanY = c2Y + 80, scanX = (sw - scanW) / 2;
             if (x >= scanX && x <= scanX + scanW && y >= scanY && y <= scanY + scanH) {
-                s_backupScanned = false;
+                if (s_backupRestoreFromCloud) s_backupCloudScanned = false;
+                else s_backupScanned = false;
                 drawBackup();
                 return;
             }
@@ -4521,62 +5397,79 @@ void SettingsUI::feedBackupKeyboard(char c) {
         return;
     }
 
-    if (s_backupShowDeleteConfirm) {
-        if (c == 13 || c == 10 || c == 'y' || c == 'Y') { // Confirm delete
-            s_backupShowDeleteConfirm = false;
-            if (s_backupSelectedIndex >= 0 && s_backupSelectedIndex < (int)s_backupList.size()) {
-                String pathToDelete = s_backupList[s_backupSelectedIndex].fullPath;
-                bool ok = BackupManager::deleteBackup(pathToDelete);
-                if (ok) {
-                    s_backupResultTitle = "Backup Deleted";
-                    s_backupResultMsg = "Backup file removed from SD.";
-                    s_backupResultColor = TFT_GREEN;
-                } else {
-                    s_backupResultTitle = "Delete Failed";
-                    s_backupResultMsg = "Could not delete backup file!";
-                    s_backupResultColor = TFT_RED;
-                }
-                s_backupShowResultDialog = true;
-                s_backupScanned = false;
-            }
+    if (s_backupShowLocModal) {
+        if (c == 27 || c == 8 || c == 'q' || c == 'Q') {
+            s_backupShowLocModal = false;
             drawBackup();
-        } else if (c == 27 || c == 8 || c == 'n' || c == 'N') { // Cancel delete
+        }
+        return;
+    }
+
+    if (s_backupShowDeleteConfirm) {
+        if (c == 13 || c == 10 || c == 'y' || c == 'Y') {
+            s_backupShowDeleteConfirm = false;
+            bool ok = false;
+            if (s_backupRestoreFromCloud) {
+                if (s_cloudSelectedIndex >= 0 && s_cloudSelectedIndex < (int)s_cloudBackupList.size()) {
+                    const CloudFileItem& delItem = s_cloudBackupList[s_cloudSelectedIndex];
+                    ok = KryonCloudManager::deleteCloudFile(delItem.path, "device");
+                    if (!ok && delItem.filename.length() > 0) {
+                        ok = KryonCloudManager::deleteCloudFile("backups/" + delItem.filename, "device");
+                    }
+                    if (!ok && delItem.downloadUrl.length() > 0 && delItem.downloadUrl != "null") {
+                        ok = KryonCloudManager::deleteCloudFile(delItem.downloadUrl, "device");
+                    }
+                    s_backupCloudScanned = false;
+                }
+                s_backupResultTitle = ok ? "Cloud Backup Deleted" : "Delete Failed";
+                s_backupResultMsg = ok ? "Removed from KryonCloud." : "Could not delete cloud file!";
+            } else {
+                if (s_backupSelectedIndex >= 0 && s_backupSelectedIndex < (int)s_backupList.size()) {
+                    ok = BackupManager::deleteBackup(s_backupList[s_backupSelectedIndex].fullPath);
+                    s_backupScanned = false;
+                }
+                s_backupResultTitle = ok ? "Backup Deleted" : "Delete Failed";
+                s_backupResultMsg = ok ? "Backup file removed from SD." : "Could not delete backup file!";
+            }
+            s_backupResultColor = ok ? TFT_GREEN : TFT_RED;
+            s_backupShowResultDialog = true;
+            drawBackup();
+        } else if (c == 27 || c == 8 || c == 'n' || c == 'N') {
             s_backupShowDeleteConfirm = false;
             drawBackup();
         }
         return;
     }
 
-    if (c == 'w' || c == 'W' || c == 'a' || c == 'A' || c == 19) { // Previous backup
-        if (s_backupSelectedIndex > 0) {
-            s_backupSelectedIndex--;
-            drawBackup();
-        }
-    } else if (c == 's' || c == 'S' || c == 'd' || c == 'D' || c == 20) { // Next backup
-        if (s_backupSelectedIndex + 1 < (int)s_backupList.size()) {
-            s_backupSelectedIndex++;
-            drawBackup();
-        }
-    } else if (c == 127 || c == 'x' || c == 'X') { // Delete shortcut
-        if (!s_backupList.empty() && s_backupSelectedIndex >= 0 && s_backupSelectedIndex < (int)s_backupList.size()) {
+    int& idxRef = s_backupRestoreFromCloud ? s_cloudSelectedIndex : s_backupSelectedIndex;
+    int cnt = s_backupRestoreFromCloud ? (int)s_cloudBackupList.size() : (int)s_backupList.size();
+
+    if (c == 'w' || c == 'W' || c == 'a' || c == 'A' || c == 19) {
+        if (idxRef > 0) { idxRef--; drawBackup(); }
+    } else if (c == 's' || c == 'S' || c == 'd' || c == 'D' || c == 20) {
+        if (idxRef + 1 < cnt) { idxRef++; drawBackup(); }
+    } else if (c == 127 || c == 'x' || c == 'X') {
+        if (cnt > 0 && idxRef >= 0 && idxRef < cnt) {
             s_backupShowDeleteConfirm = true;
             drawBackup();
         }
-    } else if (c == 13 || c == 10) { // Enter key -> Restore selected
-        if (!s_backupList.empty() && s_backupSelectedIndex >= 0 && s_backupSelectedIndex < (int)s_backupList.size()) {
-            const BackupInfo& chosen = s_backupList[s_backupSelectedIndex];
-            if (chosen.mode == BACKUP_MODE_PASSPHRASE) {
-                String pass = MyKeyboard::getString("", "Enter Restore Password:", 32);
-                if (pass.length() > 0) {
-                    runRestoreWithProgress(chosen.fullPath, pass);
-                } else {
-                    drawBackup();
-                }
+    } else if (c == 13 || c == 10) {
+        if (cnt > 0 && idxRef >= 0 && idxRef < cnt) {
+            if (s_backupRestoreFromCloud) {
+                runCloudRestoreWithProgress(s_cloudBackupList[s_cloudSelectedIndex]);
             } else {
-                runRestoreWithProgress(chosen.fullPath, "");
+                const BackupInfo& chosen = s_backupList[s_backupSelectedIndex];
+                if (chosen.mode == BACKUP_MODE_PASSPHRASE) {
+                    String pass = MyKeyboard::getString("", "Enter Restore Password:", 32);
+                    if (pass.length() > 0) runRestoreWithProgress(chosen.fullPath, pass);
+                    else drawBackup();
+                } else {
+                    runRestoreWithProgress(chosen.fullPath, "");
+                }
             }
         }
-    } else if (c == 27 || c == 8 || c == 'q' || c == 'Q') { // ESC / Back / Quit
+    } else if (c == 27 || c == 8 || c == 'q' || c == 'Q') {
+        freeCloudPsramBuffer();
         extern int currentState;
         currentState = 1; // STATE_SETTINGS
         s_backupScanned = false;

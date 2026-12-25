@@ -3,11 +3,11 @@
 <h1>KryonOS</h1>
 
 <p>
-  <strong>A GUI JavaScript OS for ESP32</strong>
+  <strong>A multi-runtime GUI OS for ESP32</strong>
 </p>
 
 <p>
-  An open-source GUI operating system and JavaScript app platform for ESP32 and ESP32-S3, with graphics, hardware APIs, file management, an App Store, and cloud services.
+  An open-source multi-runtime GUI operating system and app platform (WAMR WebAssembly &amp; JavaScript) for ESP32 and ESP32-S3, with graphics, hardware APIs, file management, an App Store, and cloud services.
 </p>
 
 <p align="center">
@@ -72,7 +72,7 @@ Flash KryonOS directly to your supported ESP32 device from your browser. No manu
 </p>
 </div>
 <hr>
-<p>KryonOS is an <strong>open-source</strong>, lightweight, high-performance <strong>GUI Operating System and JavaScript App Runtime</strong> designed specifically for the ESP32 and ESP32-S3 microcontrollers. It provides a complete desktop-like experience on embedded devices, featuring an integrated JS engine (Duktape) for executing standalone JavaScript applications, double-buffered graphics for smooth 2D/3D rendering, KryonCloud services, on-device AI streaming, an App Store, file management, and direct hardware API access.</p>
+<p>KryonOS is an <strong>open-source</strong>, lightweight, high-performance <strong>multi-runtime GUI Operating System (WAMR WebAssembly &amp; JavaScript)</strong> designed specifically for the ESP32 and ESP32-S3 microcontrollers. It provides a complete desktop-like experience on embedded devices, featuring WAMR for running standalone WebAssembly apps (<code>.wasm</code> / <code>.aot</code>) written in C, C++, Rust, and other languages, an integrated JS engine (Duktape) for JavaScript applications, the KryonEMU emulation engine, double-buffered graphics for smooth 2D/3D rendering, customizable Home Launchers, a built-in lightweight Web Browser, KryonCloud services, on-device AI streaming, a unified App Store, file management, and direct hardware API access.</p>
 
 
 <table align="center">
@@ -107,7 +107,11 @@ Flash KryonOS directly to your supported ESP32 device from your browser. No manu
 <h2>Features</h2>
 
 <ul>
-  <li><strong>JavaScript App Runtime (API Level 3):</strong> Execute interactive, standalone JavaScript applications natively on ESP32 using the optimized Duktape ECMAScript engine, with expanded hardware integration and new JavaScript APIs.</li>
+  <li><strong>WAMR App Runtime (WebAssembly Micro Runtime):</strong> Develop and run high-performance standalone applications built in <strong>C, C++, Rust, Zig, AssemblyScript</strong>, and other WebAssembly-supported languages, supporting both Fast Interpreter (<code>.wasm</code>) and Xtensa AOT (<code>.aot</code>) modules.</li>
+  <li><strong>JavaScript App Runtime (API Level 4):</strong> Execute interactive, standalone JavaScript applications natively on ESP32 using the optimized Duktape ECMAScript engine, with expanded hardware integration and new JavaScript APIs.</li>
+  <li><strong>KryonEMU Engine:</strong> Built-in multi-system emulation engine supporting <strong>Game Boy (DMG/CGB)</strong> and native <strong>J2ME (CLDC 1.1 / MIDP 2.0)</strong> games and applications.</li>
+  <li><strong>Custom UI Home Launcher:</strong> Redesigned AndroidGrid Home Launcher featuring smooth page scrolling, <code>64×64</code> Raw RGB565 icons, and support for custom <code>.wasm</code> Home Launchers via the Launcher Role API.</li>
+  <li><strong>Built-in Lightweight Web Browser:</strong> Core WAMR-powered web browser with SD Card / LittleFS data storage, FrogFind search, and proxy support.</li>
 
   <li><strong>LilyGO T-Deck Plus Support:</strong> Dedicated hardware profile with support for the ST7789 display, GT911 touch controller, physical keyboard, trackball, MicroSD card, battery monitoring, and peripheral power management.</li>
 
@@ -121,7 +125,7 @@ Flash KryonOS directly to your supported ESP32 device from your browser. No manu
 
   <li><strong>Advanced Image Rendering:</strong> Native PNG, JPEG, and BMP image decoding and rendering, enabling image-based applications, viewers, and graphical interfaces.</li>
 
-  <li><strong>Secure MicroSD Backup &amp; Disaster Recovery:</strong> Complete internal storage backup and restoration with AES-256-CBC encryption, HMAC-SHA256 integrity verification, device-locked protection, and passphrase-protected backups.</li>
+  <li><strong>SD Card &amp; KryonCloud Backup &amp; Restore:</strong> Complete internal storage backup and restoration with AES-256-CBC encryption, HMAC-SHA256 integrity verification, 4-tier smart staging (SD Card, PSRAM, LittleFS, or direct cloud streaming), and KryonCloud backup sync.</li>
 
   <li><strong>Expanded Hardware JavaScript APIs:</strong> Dedicated JavaScript interfaces for Trackball, Keyboard, Speaker, and Device functionality, enabling applications to interact directly with supported hardware.</li>
 
@@ -141,7 +145,9 @@ Flash KryonOS directly to your supported ESP32 device from your browser. No manu
 
   <li><strong>Rich UI &amp; Graphics Framework:</strong> Built-in graphics library with double-buffering, mini-sprite support, and improved rendering performance for responsive, flicker-free interfaces.</li>
 
-  <li><strong>App Store &amp; Cloud Marketplace:</strong> Browse, download, and install JavaScript applications and games dynamically over Wi-Fi, with improved package integrity verification and API compatibility checks.</li>
+  <li><strong>Kryon Store (Unified WAMR &amp; JS Marketplace):</strong> Browse, download, install, and batch-update WAMR (<code>.wasm</code>/<code>.aot</code>) and JavaScript applications dynamically over Wi-Fi, with Smart Storage management (LFS/SD auto-routing) and package integrity verification.</li>
+  <li><strong>KryonCloud (KryonAI, KryonBeam &amp; KryonDrive):</strong> Redesigned cloud suite with clean AI chat streaming, bubble-style KryonBeam messaging, and KryonDrive file management with File Picker uploads.</li>
+  <li><strong>Upgraded On-Screen Keyboard:</strong> Smooth multi-screen text input with horizontal cursor scrolling and full touch-based cursor control.</li>
 
   <li><strong>File Management &amp; Multi-Bus Storage:</strong> Integrated file explorer and text editor with LittleFS internal storage and external MicroSD/SD_MMC support.</li>
 
@@ -208,6 +214,83 @@ Flash KryonOS directly to your supported ESP32 device from your browser. No manu
   <p><strong>Multi-Board Architecture:</strong> For pinout tables and build configurations across all supported boards, see the <strong><a href="Documentation/Hardware_Architecture.md">Hardware Architecture Guide</a></strong>.</p>
 </blockquote>
 <hr>
+
+<h2>Runtime Performance Benchmarks</h2>
+
+<p>Tested on <strong>LilyGO T-Deck Plus</strong> (<strong>ESP32-S3 N16R8</strong>, 16MB Flash, 8MB Octal PSRAM). All WebAssembly (<code>.wasm</code>) and AOT (<code>.aot</code>) benchmark applications were written in C.</p>
+
+<p>Both <strong>WAMR</strong> and <strong>JavaScript</strong> share the same API level support across KryonOS - the primary difference is execution performance.</p>
+
+<table border="1" cellpadding="6" cellspacing="0">
+  <thead>
+    <tr>
+      <th>Test</th>
+      <th>WAMR Interpreter (<code>.wasm</code>)</th>
+      <th>WAMR AOT (<code>.aot</code>)</th>
+      <th>JavaScript (Duktape)</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>FastMath FPU</strong></td>
+      <td>741</td>
+      <td>927</td>
+      <td>157</td>
+    </tr>
+    <tr>
+      <td><strong>2D Graphics</strong></td>
+      <td>1,459</td>
+      <td>1,490</td>
+      <td>909</td>
+    </tr>
+    <tr>
+      <td><strong>Solid 3D Cube</strong></td>
+      <td>15,000 (100 FPS)</td>
+      <td>15,000 (100 FPS)</td>
+      <td>14,850 (99 FPS)</td>
+    </tr>
+    <tr>
+      <td><strong>Multi-Cube 9x</strong></td>
+      <td>13,650 (91 FPS)</td>
+      <td>13,800 (92 FPS)</td>
+      <td>14,850 (99 FPS)</td>
+    </tr>
+    <tr>
+      <td><strong>Complex 3D</strong></td>
+      <td>7,400 (37 FPS)</td>
+      <td>11,200 (56 FPS)</td>
+      <td>1,600 (8 FPS)</td>
+    </tr>
+    <tr>
+      <td><strong>Total Score</strong></td>
+      <td><strong>38,250</strong></td>
+      <td><strong>42,417</strong></td>
+      <td><strong>32,366</strong></td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>Understanding the 3D Benchmarks</h3>
+<ul>
+  <li><strong>Solid 3D Cube:</strong> A simple 3D cube rendering test.</li>
+  <li><strong>Multi-Cube 9x:</strong> The same cube rendering test, but with nine cubes.</li>
+  <li><strong>Complex 3D:</strong> A more demanding 3D workload.</li>
+</ul>
+
+<p>The results show particularly significant improvements in computationally intensive workloads. For example, in the <strong>Complex 3D</strong> benchmark:</p>
+<ul>
+  <li><strong>WAMR Interpreter (<code>.wasm</code>):</strong> 37 FPS</li>
+  <li><strong>WAMR AOT (<code>.aot</code>):</strong> 56 FPS</li>
+  <li><strong>JavaScript (Duktape):</strong> 8 FPS</li>
+</ul>
+
+<p><strong>Why Non-AOT (<code>.wasm</code>) is Preferred for Larger Apps:</strong></p>
+<ul>
+  <li><strong>PSRAM vs. Internal IRAM:</strong> Non-AOT <code>.wasm</code> bytecode and WAMR Fast Interpreter buffers run in <strong>8 MB PSRAM</strong>, making it ideal for large apps, UI/network apps, and most high-performance tasks. By contrast, <code>.aot</code> native machine code must load into limited ESP32 <strong>Internal IRAM</strong> (keeping <code>.aot</code> binaries under <strong>45 KB</strong>).</li>
+  <li><strong>Bundle Both for Best Compatibility:</strong> It is recommended to use <strong>WebAssembly (<code>.wasm</code> or <code>.aot</code>)</strong> for 3D, physics, emulators, and compute-heavy apps (and compile both <code>.wasm</code> and <code>.aot</code> when using AOT so KryonOS can fall back to <code>.wasm</code> if free Internal RAM is low), while using <strong>JS</strong> for lightweight apps and quick scripts.</li>
+</ul>
+
+<hr>
 <h2>How to Flash</h2>
 
 <h3>Option 1: Using Precompiled Binaries</h3>
@@ -250,6 +333,14 @@ pio run -e lilygo-t-hmi -t upload        # LilyGO T-HMI
     <td>Connect your device to access KryonCloud services</td>
   </tr>
     <tr>
+    <td><a href="Documentation/WAMR-Docs/README.md"><strong>WAMR Docs</strong></a></td>
+    <td>Build and run C, C++, and WebAssembly apps on KryonOS.</td>
+  </tr>
+  <tr>
+    <td><a href="Documentation/KryonEMU_Engine_Guide.md"><strong>KryonEMU Engine Docs</strong></a></td>
+    <td>Game Boy &amp; J2ME emulation architecture and <a href="Documentation/WAMR-Docs/WAMR_KryonEMU_Engine_Guide.md">WAMR KryonEMU API</a>.</td>
+  </tr>
+  <tr>
     <td><a href="Documentation/App_Development_Guide.md"><strong>App Development Guide</strong></a></td>
     <td>Build applications for KryonOS.</td>
   </tr>
@@ -313,8 +404,8 @@ Areas where contributions are especially useful include:
   <li>New board support</li>
   <li>Display and touch drivers</li>
   <li>Hardware integrations</li>
-  <li>JavaScript APIs</li>
-  <li>JavaScript applications for KryonOS</li>
+  <li>WAMR &amp; JavaScript APIs</li>
+  <li>WAMR &amp; JavaScript applications for KryonOS</li>
   <li>Graphics and 3D engine improvements</li>
   <li>Bug fixes</li>
   <li>Documentation</li>
@@ -359,7 +450,7 @@ Areas where contributions are especially useful include:
 <hr>
 
 <h2>Star the Project</h2>
-<p>If you like KryonOS or find this project useful, please consider giving our repository a <strong>Star on GitHub</strong>! Every star boosts project visibility, helps grow the embedded JavaScript community, and motivates ongoing development.</p>
+<p>If you like KryonOS or find this project useful, please consider giving our repository a <strong>Star on GitHub</strong>! Every star boosts project visibility, helps grow the embedded WAMR &amp; JavaScript community, and motivates ongoing development.</p>
 <p>&rarr; <a href="https://github.com/Haris16-code/KryonOS">Star KryonOS on GitHub</a></p>
 
 <hr>

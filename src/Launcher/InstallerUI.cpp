@@ -3,7 +3,9 @@
 #include "../Kernel/Core/HarixKernel.h"
 #include "LauncherUI.h"
 #include "../Hal/Boards/Board.h"
+#include "../Settings/TouchDriver.h"
 #include <ArduinoJson.h>
+#include <esp_task_wdt.h>
 
 // External state variable
 extern int currentState;
@@ -13,6 +15,7 @@ FileEntry InstallerUI::files[200];
 int InstallerUI::fileCount = 0;
 String InstallerUI::currentPath = "/";
 String InstallerUI::autoInstallPath = "";
+int InstallerUI::overrideInstallTarget = 0;
 int InstallerUI::scrollOffset = 0;
 int InstallerUI::selectedIndex = 0;
 String InstallerUI::selectedFile = "";
@@ -650,7 +653,7 @@ void InstallerUI::drawActionDialog() {
     String filename = selectedFile.substring(selectedFile.lastIndexOf('/') + 1);
     tftInstance->drawString(filename, sw / 2, boxY + 28, 2);
     
-    bool isJS = filename.endsWith(".js");
+    bool isJS = filename.endsWith(".js") || filename.endsWith(".wasm") || filename.endsWith(".aot");
     int btnY = boxY + boxH - 45;
     int btnH = 30;
 
@@ -741,20 +744,16 @@ void InstallerUI::drawInstallProgress(int current, int total) {
 
 void InstallerUI::performInstall(const String& srcFolder, const String& appName, bool overwrite) {
     bool defaultSD = isDefaultInstallSD();
+    if (overrideInstallTarget == 1) defaultSD = true;
+    else if (overrideInstallTarget == 2) defaultSD = false;
     if (defaultSD && !FileSystem::exists("/sd/")) defaultSD = false;
     
     String destBase = defaultSD ? "/sd/apps/" : "/local/apps/";
     String destFolder = destBase + appName + "/";
     
     if (overwrite) {
-        // Delete existing app folder files first
-        FileEntry existingFiles[50];
-        int existingCount = FileSystem::listDirectory(destFolder.c_str(), existingFiles, 50);
-        for (int i = 0; i < existingCount; i++) {
-            if (!existingFiles[i].isDir) {
-                FileSystem::deleteFile(existingFiles[i].path.c_str());
-            }
-        }
+        // Delete existing app folder recursively
+        FileSystem::rmdir((destBase + appName).c_str(), true);
     }
     
     // Ensure apps directory exists
@@ -765,12 +764,23 @@ void InstallerUI::performInstall(const String& srcFolder, const String& appName,
     
     // Copy entire folder with progress callback
     installResultOk = FileSystem::copyDirectory(srcFolder.c_str(), destFolder.c_str(), installProgressCallback);
+
+    // If moved from LFS to SD during update, remove old LFS copy
+    if (installResultOk && overrideInstallTarget == 1 && defaultSD) {
+        String oldLocal = "/local/apps/" + appName;
+        if (FileSystem::exists(oldLocal.c_str())) {
+            FileSystem::rmdir(oldLocal.c_str(), true);
+        }
+    }
+    overrideInstallTarget = 0;
     
-    // Cleanup AppStore temporary download
+    // Cleanup AppStore temporary download (recursively including assets/)
     if (srcFolder.indexOf("tmp_download") != -1) {
-        FileSystem::deleteFile((srcFolder + "app.json").c_str());
-        FileSystem::deleteFile((srcFolder + "main.js").c_str());
-        FileSystem::rmdir(srcFolder.c_str());
+        String cleanSrc = srcFolder;
+        if (cleanSrc.endsWith("/") && cleanSrc.length() > 1) {
+            cleanSrc = cleanSrc.substring(0, cleanSrc.length() - 1);
+        }
+        FileSystem::rmdir(cleanSrc.c_str(), true);
     }
     
     needsRescan = true; // Refresh list after install
@@ -843,7 +853,7 @@ void InstallerUI::handleTouch(uint16_t x, uint16_t y) {
         int16_t sw = tftInstance->width();
         int16_t sh = tftInstance->height();
         String filename = selectedFile.substring(selectedFile.lastIndexOf('/') + 1);
-        bool isJS = filename.endsWith(".js");
+        bool isJS = filename.endsWith(".js") || filename.endsWith(".wasm") || filename.endsWith(".aot");
 
         if (installState == 1) { // Overwrite Prompt
             int boxW = min(280, sw - 24);
@@ -869,6 +879,8 @@ void InstallerUI::handleTouch(uint16_t x, uint16_t y) {
                     if (selectedFile.indexOf("tmp_download") != -1) {
                         FileSystem::deleteFile((selectedFile + "app.json").c_str());
                         FileSystem::deleteFile((selectedFile + "main.js").c_str());
+                        FileSystem::deleteFile((selectedFile + "main.wasm").c_str());
+                        FileSystem::deleteFile((selectedFile + "main.aot").c_str());
                         FileSystem::rmdir(selectedFile.c_str());
                         extern int currentState;
                         currentState = 13;
@@ -936,6 +948,8 @@ void InstallerUI::handleTouch(uint16_t x, uint16_t y) {
                     if (selectedFile.indexOf("tmp_download") != -1) {
                         FileSystem::deleteFile((selectedFile + "app.json").c_str());
                         FileSystem::deleteFile((selectedFile + "main.js").c_str());
+                        FileSystem::deleteFile((selectedFile + "main.wasm").c_str());
+                        FileSystem::deleteFile((selectedFile + "main.aot").c_str());
                         FileSystem::rmdir(selectedFile.c_str());
                         extern int currentState;
                         currentState = 13; // Return to App Store instead of staying in Installer
@@ -983,6 +997,8 @@ void InstallerUI::handleTouch(uint16_t x, uint16_t y) {
                     if (selectedFile.indexOf("tmp_download") != -1) {
                         FileSystem::deleteFile((selectedFile + "app.json").c_str());
                         FileSystem::deleteFile((selectedFile + "main.js").c_str());
+                        FileSystem::deleteFile((selectedFile + "main.wasm").c_str());
+                        FileSystem::deleteFile((selectedFile + "main.aot").c_str());
                         FileSystem::rmdir(selectedFile.c_str());
                         extern int currentState;
                         currentState = 13;
@@ -1020,11 +1036,19 @@ void InstallerUI::handleTouch(uint16_t x, uint16_t y) {
                     tftInstance->setTextDatum(TL_DATUM);
                     
                     HarixKernel::runFile(selectedFile.c_str());
-                    
-                    tftInstance->fillRoundRect(sw - 40, 0, 40, 30, 5, TFT_RED);
-                    tftInstance->setTextColor(TFT_WHITE, TFT_RED);
-                    tftInstance->setTextDatum(MC_DATUM);
-                    tftInstance->drawString("X", sw - 20, 15, 2);
+
+                    if (HarixKernel::consumeExplicitExit()) {
+                        extern int lastState;
+                        uint16_t ftx = 0, fty = 0;
+                        while (TouchDriver::getTouch(&ftx, &fty)) { delay(10); esp_task_wdt_reset(); }
+                        currentState = 3; // STATE_INSTALLER
+                        lastState = -1;
+                    } else {
+                        tftInstance->fillRoundRect(sw - 40, 0, 40, 30, 5, TFT_RED);
+                        tftInstance->setTextColor(TFT_WHITE, TFT_RED);
+                        tftInstance->setTextDatum(MC_DATUM);
+                        tftInstance->drawString("X", sw - 20, 15, 2);
+                    }
                 } else if (x >= btnInstX && x <= btnInstX + btnW) { // Install clicked
                     bool defaultSD = isDefaultInstallSD();
                     if (defaultSD && !FileSystem::exists("/sd/")) defaultSD = false;
@@ -1126,21 +1150,52 @@ void InstallerUI::handleTouch(uint16_t x, uint16_t y) {
                     return;
                 }
                 
-                // Check syntax of main.js
-                String mainJsPath = currentAppMeta.folderPath;
-                if (!mainJsPath.endsWith("/")) mainJsPath += "/";
-                mainJsPath += "main.js";
+                // Check syntax of main entry (.js) or binary header (.wasm / .aot)
+                String appDir = currentAppMeta.folderPath;
+                if (!appDir.endsWith("/")) appDir += "/";
+                String mainEntry = "main.js";
+                String metaJsonPath = appDir + "app.json";
+                if (FileSystem::exists(metaJsonPath.c_str())) {
+                    String parsedMain = FileSystem::parseJsonValue(FileSystem::readTextFile(metaJsonPath.c_str()), "main");
+                    if (parsedMain.length() > 0) mainEntry = parsedMain;
+                }
+                String mainEntryPath = appDir + mainEntry;
                 
-                if (FileSystem::exists(mainJsPath.c_str())) {
-                    String content = FileSystem::readTextFile(mainJsPath.c_str());
-                    syntaxErrorMessage = HarixKernel::checkSyntax(content.c_str());
-                    if (syntaxErrorMessage.length() > 0) {
-                        installSyntaxError = true;
-                        installResultOk = false;
-                        installState = 2;
-                        showActionDialog = true;
-                        drawActionDialog();
-                        return;
+                if (FileSystem::exists(mainEntryPath.c_str())) {
+                    String lowerEntry = mainEntry;
+                    lowerEntry.toLowerCase();
+                    if (lowerEntry.endsWith(".wasm") || lowerEntry.endsWith(".aot")) {
+                        FSLockGuard lock;
+                        File f = FileSystem::openFile(mainEntryPath.c_str(), "r");
+                        uint8_t magic[4] = {0};
+                        size_t n = f ? f.read(magic, 4) : 0;
+                        if (f) f.close();
+                        bool validMagic = (n == 4) && (
+                            (lowerEntry.endsWith(".wasm") && magic[0] == 0x00 && magic[1] == 'a' && magic[2] == 's' && magic[3] == 'm') ||
+                            (lowerEntry.endsWith(".aot")  && magic[0] == 0x00 && magic[1] == 'a' && magic[2] == 'o' && magic[3] == 't')
+                        );
+                        if (!validMagic) {
+                            installSyntaxError = true;
+                            syntaxErrorMessage = lowerEntry.endsWith(".wasm")
+                                ? "Invalid .wasm binary header!"
+                                : "Invalid .aot binary header!";
+                            installResultOk = false;
+                            installState = 2;
+                            showActionDialog = true;
+                            drawActionDialog();
+                            return;
+                        }
+                    } else {
+                        String content = FileSystem::readTextFile(mainEntryPath.c_str());
+                        syntaxErrorMessage = HarixKernel::checkSyntax(content.c_str());
+                        if (syntaxErrorMessage.length() > 0) {
+                            installSyntaxError = true;
+                            installResultOk = false;
+                            installState = 2;
+                            showActionDialog = true;
+                            drawActionDialog();
+                            return;
+                        }
                     }
                 }
                 

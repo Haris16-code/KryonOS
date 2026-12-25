@@ -12,6 +12,10 @@
     {
       "title": "Factory Reset & Recovery",
       "url": "https://raw.githubusercontent.com/Haris16-code/KryonOS/refs/heads/main/help/categories/08-troubleshooting-and-faqs/03-factory-reset-and-recovery.json"
+    },
+    {
+      "title": "WASM, AOT & IRAM Recovery",
+      "url": "https://raw.githubusercontent.com/Haris16-code/KryonOS/refs/heads/main/help/categories/08-troubleshooting-and-faqs/04-wasm-aot-and-iram-recovery.json"
     }
   ]
 }

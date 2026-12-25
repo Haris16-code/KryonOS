@@ -1,0 +1,4 @@
+{
+  "title": "Backup & Restore Guide",
+  "content": "Keep your WiFi credentials, settings, and LittleFS apps safe in Settings -> Backup & Restore:\n\n- Quick Backup: Uses your device's hardware key (fastest, restores onto the same board).\n- Password Backup: Uses a passphrase you choose (portable across boards).\n- Locations: Choose SD Card or KryonCloud when creating or restoring a backup. If no SD card is inserted, KryonCloud backups still work seamlessly."
+}

@@ -1,0 +1,11 @@
+{
+    "name": "3D Torus Knot (AOT)",
+    "packageName": "com.kryonos.torusknot.aot",
+    "version": "1.0.0",
+    "author": "KryonOS Team",
+    "description": "Real-time rotating 3D Torus Knot (p=2, q=3) rendered with Kryon3D and live FPS meter compiled to WAMR Xtensa AOT.",
+    "type": "Application",
+    "category": "Graphics",
+    "api_level": 4,
+    "main": "main.aot"
+}

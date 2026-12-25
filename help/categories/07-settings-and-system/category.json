@@ -16,6 +16,14 @@
     {
       "title": "Privacy & Telemetry",
       "url": "https://raw.githubusercontent.com/Haris16-code/KryonOS/refs/heads/main/help/categories/07-settings-and-system/04-telemetry-and-stars-cache.json"
+    },
+    {
+      "title": "Built-in Web Browser",
+      "url": "https://raw.githubusercontent.com/Haris16-code/KryonOS/refs/heads/main/help/categories/07-settings-and-system/05-web-browser-system-app.json"
+    },
+    {
+      "title": "Backup & Restore Guide",
+      "url": "https://raw.githubusercontent.com/Haris16-code/KryonOS/refs/heads/main/help/categories/07-settings-and-system/06-backup-and-restore-guide.json"
     }
   ]
 }

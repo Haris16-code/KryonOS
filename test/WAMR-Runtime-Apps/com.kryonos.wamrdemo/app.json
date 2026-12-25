@@ -1,0 +1,12 @@
+{
+    "name": "WAMR Demo",
+    "packageName": "com.kryonos.wamrdemo",
+    "version": "1.0.0",
+    "author": "KryonOS Team",
+    "description": "Sample WebAssembly Micro Runtime (WAMR) app demonstrating double-buffered graphics, touch drawing, keyboard input, and audio.",
+    "type": "Application",
+    "category": "Tools",
+    "api_level": 4,
+    "main": "main.wasm",
+    "changelog": "Initial WAMR demo app for KryonOS v4.0.0."
+}

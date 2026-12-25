@@ -113,8 +113,29 @@ void FilePickerDialog::scanDirectory(const String& path, const FilePickerOptions
     for (size_t f = 0; f < files.size(); f++) items.push_back(files[f]);
 }
 
+static String fitTextEnd(TFT_eSPI* tft, const String& s, int maxPx, uint8_t font) {
+    if (tft->textWidth(s.c_str(), font) <= maxPx) return s;
+    String out = s;
+    while (out.length() > 1 && tft->textWidth((out + "..").c_str(), font) > maxPx) {
+        out.remove(out.length() - 1);
+    }
+    return out + "..";
+}
+
+static String fitPathStart(TFT_eSPI* tft, const String& s, int maxPx, uint8_t font) {
+    if (tft->textWidth(s.c_str(), font) <= maxPx) return s;
+    String out = s;
+    while (out.length() > 1 && tft->textWidth((".." + out).c_str(), font) > maxPx) {
+        out.remove(0, 1);
+    }
+    return ".." + out;
+}
+
 void FilePickerDialog::render(TFT_eSPI* tft, const String& currentPath, const std::vector<DialogItem>& items, int page, int selectedIdx, const FilePickerOptions& options) {
     if (!tft) return;
+
+    uint8_t prevDatum = tft->getTextDatum();
+    tft->setTextDatum(TL_DATUM);
 
     int sw = tft->width();
     int sh = tft->height();
@@ -134,25 +155,26 @@ void FilePickerDialog::render(TFT_eSPI* tft, const String& currentPath, const st
     // Drive Switcher Button [ /sd ] or [ /local ]
     if (options.allowDrives) {
         bool isSD = currentPath.startsWith("/sd");
+        const char* drvLbl = isSD ? "SD" : "FLASH";
         tft->fillRoundRect(32, 4, 52, 22, 3, C_PANEL_ALT);
         tft->drawRoundRect(32, 4, 52, 22, 3, C_BORDER);
         tft->setTextColor(C_CYAN, C_PANEL_ALT);
-        tft->drawString(isSD ? "SD" : "FLASH", 38, 7, 2);
+        int dw = tft->textWidth(drvLbl, 2);
+        tft->drawString(drvLbl, 32 + (52 - dw) / 2, 7, 2);
     }
 
     // Title
     tft->setTextColor(C_WHITE, C_PANEL);
-    String titleText = options.title;
-    if (titleText.length() > 16) titleText = titleText.substring(0, 14) + "..";
-    tft->drawString(titleText.c_str(), options.allowDrives ? 88 : 34, 7, 2);
+    int titleX = options.allowDrives ? 90 : 34;
+    String titleText = fitTextEnd(tft, options.title, sw - titleX - 6, 2);
+    tft->drawString(titleText.c_str(), titleX, 7, 2);
 
     // Current Path Bar (y: 32..50)
     tft->fillRect(4, 32, sw - 8, 20, C_PANEL_ALT);
     tft->drawRoundRect(4, 32, sw - 8, 20, 3, C_BORDER);
     tft->setTextColor(C_YELLOW, C_PANEL_ALT);
-    String pathDisp = currentPath;
-    if (pathDisp.length() > 32) pathDisp = ".." + pathDisp.substring(pathDisp.length() - 30);
-    tft->drawString(pathDisp.c_str(), 8, 36, 1);
+    String pathDisp = fitPathStart(tft, currentPath, sw - 16, 1);
+    tft->drawString(pathDisp.c_str(), 8, 38, 1);
 
     // 3. File List (dynamic height & itemsPerPage based on screenH)
     int actH = (sh < 280) ? 30 : 36;
@@ -192,11 +214,12 @@ void FilePickerDialog::render(TFT_eSPI* tft, const String& currentPath, const st
             // Icon & Name
             if (it.isDir) {
                 tft->setTextColor(C_YELLOW, rowBg);
-                tft->drawString(it.name == ".." ? "<DIR> .." : ("<DIR> " + it.name).c_str(), 10, textY, 2);
+                String dirStr = (it.name == "..") ? "<DIR> .." : ("<DIR> " + it.name);
+                dirStr = fitTextEnd(tft, dirStr, sw - 20, 2);
+                tft->drawString(dirStr.c_str(), 10, textY, 2);
             } else {
                 tft->setTextColor(C_CYAN, rowBg);
-                String fName = it.name;
-                if (fName.length() > 22) fName = fName.substring(0, 20) + "..";
+                String fName = fitTextEnd(tft, it.name, sw - 64, 2);
                 tft->drawString(fName.c_str(), 10, textY, 2);
 
                 // File Size
@@ -209,29 +232,33 @@ void FilePickerDialog::render(TFT_eSPI* tft, const String& currentPath, const st
                     sizeStr = String(it.sizeBytes) + "B";
                 }
                 tft->setTextColor(C_GRAY, rowBg);
-                tft->drawString(sizeStr.c_str(), sw - 48, textY + 3, 1);
+                int szW = tft->textWidth(sizeStr.c_str(), 1);
+                tft->drawString(sizeStr.c_str(), sw - 10 - szW, textY + 4, 1);
             }
         }
     }
 
     // 4. Pagination Bar
     int navTextY = navY + (navH - 16) / 2;
-    // [ ▲ Prev ]
+    // [ < Up ]
     tft->fillRoundRect(4, navY, 68, navH, 3, (page > 0) ? C_PANEL_ALT : C_PANEL);
     tft->drawRoundRect(4, navY, 68, navH, 3, C_BORDER);
     tft->setTextColor((page > 0) ? C_WHITE : C_GRAY, (page > 0) ? C_PANEL_ALT : C_PANEL);
-    tft->drawString("< Up", 18, navTextY, 2);
+    int upW = tft->textWidth("< Up", 2);
+    tft->drawString("< Up", 4 + (68 - upW) / 2, navTextY, 2);
 
     // Page indicator
     tft->setTextColor(C_GRAY, C_BG);
     String pageStr = String(page + 1) + " / " + String(totalPages);
-    tft->drawString(pageStr.c_str(), (sw / 2) - 16, navTextY, 2);
+    int pgW = tft->textWidth(pageStr.c_str(), 2);
+    tft->drawString(pageStr.c_str(), (sw - pgW) / 2, navTextY, 2);
 
-    // [ ▼ Next ]
+    // [ Down > ]
     tft->fillRoundRect(sw - 72, navY, 68, navH, 3, (page < totalPages - 1) ? C_PANEL_ALT : C_PANEL);
     tft->drawRoundRect(sw - 72, navY, 68, navH, 3, C_BORDER);
     tft->setTextColor((page < totalPages - 1) ? C_WHITE : C_GRAY, (page < totalPages - 1) ? C_PANEL_ALT : C_PANEL);
-    tft->drawString("Down >", sw - 62, navTextY, 2);
+    int dnW = tft->textWidth("Down >", 2);
+    tft->drawString("Down >", (sw - 72) + (68 - dnW) / 2, navTextY, 2);
 
     // 5. Action Bar
     int actTextY = actY + (actH - 16) / 2;
@@ -239,14 +266,16 @@ void FilePickerDialog::render(TFT_eSPI* tft, const String& currentPath, const st
     tft->fillRoundRect(4, actY, 70, actH, 4, C_PANEL_ALT);
     tft->drawRoundRect(4, actY, 70, actH, 4, C_BORDER);
     tft->setTextColor(C_WHITE, C_PANEL_ALT);
-    tft->drawString("Cancel", 14, actTextY, 2);
+    int canW = tft->textWidth("Cancel", 2);
+    tft->drawString("Cancel", 4 + (70 - canW) / 2, actTextY, 2);
 
     // Optional [ + Folder ] (for directory picker)
     if (options.showCreate && options.isDirectoryPicker) {
         tft->fillRoundRect(78, actY, 72, actH, 4, C_PURPLE);
         tft->drawRoundRect(78, actY, 72, actH, 4, C_WHITE);
         tft->setTextColor(C_WHITE, C_PURPLE);
-        tft->drawString("+ Dir", 94, actTextY, 2);
+        int dirW = tft->textWidth("+ Dir", 2);
+        tft->drawString("+ Dir", 78 + (72 - dirW) / 2, actTextY, 2);
     }
 
     // [ Select / Choose ]
@@ -257,7 +286,12 @@ void FilePickerDialog::render(TFT_eSPI* tft, const String& currentPath, const st
     tft->fillRoundRect(selBtnX, actY, selBtnW, actH, 4, canSelect ? C_GREEN : C_GRAY);
     tft->drawRoundRect(selBtnX, actY, selBtnW, actH, 4, C_WHITE);
     tft->setTextColor(canSelect ? C_BLACK : C_DARKGRAY, canSelect ? C_GREEN : C_GRAY);
-    tft->drawString(options.isDirectoryPicker ? "Select Folder" : "Select", selBtnX + (selBtnW / 4), actTextY, 2);
+    const char* selLbl = options.isDirectoryPicker ? "Select Folder" : "Select";
+    String selFit = fitTextEnd(tft, selLbl, selBtnW - 8, 2);
+    int selW = tft->textWidth(selFit.c_str(), 2);
+    tft->drawString(selFit.c_str(), selBtnX + (selBtnW - selW) / 2, actTextY, 2);
+
+    tft->setTextDatum(prevDatum);
 }
 
 String FilePickerDialog::show(TFT_eSPI* tft, const FilePickerOptions& options) {
@@ -309,13 +343,17 @@ String FilePickerDialog::show(TFT_eSPI* tft, const FilePickerOptions& options) {
     }
 
     uint32_t lastTouchTime = 0;
+    bool wasTouched = false;
 
     // 3. Modal FreeRTOS Loop
     while (isOpen) {
         esp_task_wdt_reset();
 
         bool isTouched = TouchDriver::getTouch(&tx, &ty);
-        if (isTouched && (millis() - lastTouchTime > 200)) {
+        bool tapEdge = (isTouched && !wasTouched);
+        wasTouched = isTouched;
+
+        if (tapEdge && (millis() - lastTouchTime > 150)) {
             lastTouchTime = millis();
 
             // A. Top-Left [ X ] Close Button (x: 4..30, y: 4..28)

@@ -15,6 +15,144 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
+## [4.0.0] - 2026-11-20
+
+### Added
+- **AndroidGrid Home Launcher, `app.json` Icons & `icon_to_rgb565.py` (`src/Launcher/LauncherUI.cpp`, `src/Launcher/SystemIcons.h`, `tools/icon_to_rgb565.py`, `src/main.cpp`)**:
+  - Remade the built-in KryonOS Home (`LauncherUI`, with `LauncherUI_legacy_backup.*` `.bak` backups) using a responsive **AndroidGrid** layout across `480×320`, `320×240`, `240×320`, and `240×135` displays, `64×64` Raw RGB565 (`.raw`/`K565` `.bin`) icons downscaled once on load (`downscaleRgb565Box`) into a 32-slot PSRAM LRU cache, transparent `0x0000` corner blitting (`blitIconTransparent`), and multi-line word-wrapped app labels.
+  - Added a matching `drawMatchingTopBar()` with 1 Hz `LauncherUI::updateStatusBar()` updates, a compact `<` • • • `>` footer, a 2-slot PSRAM page-sprite compositor (`s_pageSpr[2]`) with `180ms` cubic ease-out touch-swipe animations, trackball-only selector highlighting (`s_showSelector`), and renamed `"Files"` to **`"App Installer"`**.
+  - Added `"icon"` and `"iconBg"` hex color support in `app.json` (with automatic OS squircle monogram and accent-color fallbacks), `tools/icon_to_rgb565.py`, and updated `Documentation/App_Development_Guide.md` & `Documentation/WAMR-Docs/WAMR_App_Development_Guide.md`.
+- **Core Built-in Web Browser System App (`src/Launcher/SystemApps/Browser/`, `src/Runtime/wamr/WAMRRuntime.cpp`, `tools/wasm_to_header.py`)**:
+  - Embedded `com.kryonos.proxybrowser.wasm` (`BROWSER_WASM`, `64×64` `BROWSER_ICON_RGB565`, `BROWSER_ICON_BG`) in `PROGMEM` and placed **`Web Browser`** right after `KryonCloud` in `LauncherUI`.
+  - Added `WAMRRuntime::runBuffer()` / `runBufferImpl()` to execute `PROGMEM` `.wasm` binaries directly in PSRAM with full WAMR memory cleanup on exit, SD-first `/sd/browser_data/` (or `/local/browser_data/`) writable sandboxes and override support, and `tools/wasm_to_header.py` for header regeneration.
+- **SD Card & KryonCloud Backup & Restore with 4-Tier Staging (`src/Settings/SettingsUI.cpp`, `src/FileSystem/BackupManager.cpp`, `src/Kernel/Services/KryonCloud/KryonCloudManager.cpp`)**:
+  - Added a **Select Backup Location** modal (`SD Card` vs `KryonCloud`) for **Quick Backup** and **Password Backup** (always showing `SD Card` with `"SD Card Not Found"` when unmounted, and verifying `KryonCloudManager::isPaired()` + WiFi), plus an **`SD Card | Cloud`** restore switcher with `LATEST` badge, cloud `.kbf` listing, passphrase prompt, and cloud delete (with `BackupManager_legacy_backup.*` and `SettingsUI_legacy_backup.cpp.bak` `.bak` backups).
+  - Added a live **KryonCloud Drive upload progress bar** (`CloudUploadProgressCb`, `ProgressStream`, `uploadCloudStream()`, `uploadCloudBuffer()`) and **4-tier smart staging** (`SD Card` → `≥8 MB PSRAM` → `LittleFS` → `Direct Stream` via `BackupKbfStream`), freeing PSRAM buffers immediately on completion or exit.
+- **KryonCloud UI Redesign (`src/Kernel/Services/KryonCloud/KryonCloudUI.h/.cpp`, `src/main.cpp`)**:
+  - Redesigned KryonCloud with an offscreen PSRAM `TFT_eSprite` compositor (`s_cloudSprite`, freed on exit), ease-out scroll inertia, `handleTouchMove()` / `handleTouchRelease()` / `handleKey()` integration, `formatHandle()` (`@` prepended only when missing), and fixed TopNav/Exit touch routing from `Home` (`KryonCloudUI_legacy_backup.*` `.bak` backups).
+  - Removed **Backup & Restore** buttons from **KryonDrive**, moved **`Device`** first (`storageScopeDevice = true`), and added a **`FilePickerDialog` Upload** button with live **`Uploading to Drive`** / **`Downloading File`** progress bars.
+  - Upgraded **KryonBeam** (`Mesh Chat`) with left/right chat bubbles, 1-tap reply target selection, and a persistent bottom compose bar (`To` + `Message` + `Send`).
+  - Upgraded **KryonAI** with chat conversation bubbles, clickable quick-prompt chips, a plain-text `systemPrompt` (disabling markdown), and `stripMarkdownForDisplay()` fallback.
+- **Upgraded On-Screen Keyboard (`src/Keyboard/MyKeyboard.h/.cpp`)**:
+  - Added cursor tracking (`cursorPos`) and `textWidth()`-based horizontal auto-scroll (`viewStart`) so long text stays inside the input box and always follows the cursor, plus direct touch-in-box tap/drag cursor placement for non-trackball devices and `<` / `>` cursor arrows.
+  - Switched to zero-flicker `TFT_eSprite` rendering across `480×320`, `320×240`, `240×320`, and `240×135` screens with a wider 10-column QWERTY + `123/Sym` layout, `CLR`, hold-to-repeat `DEL`, `maxLen` counter, key highlight feedback, and `MyKeyboard_legacy_backup.*` `.bak` backups.
+- **Kryon Store v2 — Unified JS & WAMR App Store (`src/Launcher/AppStoreUI.cpp`, `src/Launcher/InstallerUI.cpp`, `src/main.cpp`)**:
+  - Updated `AppStoreUI` to support the `KryonOS-AppStore` v2 registry schema (`runtimes.wamr.categories` loaded first, followed by `runtimes.js.categories`, `baseUrl` + relative `meta`/`app` resolution, `api_level`/`api` filtering, and multi-file `files[]` manifests).
+  - Added the **Unified Browse Screen** with `All | WAMR | JS` runtime filter pills, horizontally scrollable category pills, vector Search & Refresh buttons, `[WASM]`/`[AOT]`/`[JS]` badges, package sizes, direct `[Install]`/`[Open]`/`[Update]` actions, and **`[Explore] | [Updates (N)] | [My]`** tabs.
+  - Added **`Update All (N)`** batch updating (`performUpdateAll()`), **App Detail** view (`About`, word-wrapped `What's new`, `Package contents`, `Uninstall`), and **Multi-File Download Modal** with live byte/file progress, drawn verification checkmarks, `[ Cancel ]`, and exact `size` + `SHA-256` verification per file.
+  - Added smooth touch-drag swipe scrolling and proportional touch scrollbars on both Browse and Detail screens, recursive `tmp_download/` cleanup in `InstallerUI`, PSRAM-backed `AppStoreItem` catalog + `SpiRamAllocator` for `ArduinoJson` with reused `WiFiClientSecure` sessions to prevent `TLS -32512` Internal DRAM exhaustion, excluded `STATE_APP_STORE` from `updateSystemTopBarRealTime()`, and kept the display awake (`kryon_notifyLauncherActivity()`) during downloads and updates.
+  - Added **Smart Storage Management (`checkStorageForApp`, `checkStorageForUpdateAll`, `InstallerUI::overrideInstallTarget`)** for both installs and updates (including `Update All`): checks free space on the active target (`LittleFS` vs `SD`), blocks with a clear `Low Storage` error when space is insufficient, and prompts **`[ Yes (SD) ] / [ No ]`** to install or move & update onto the SD card when LittleFS is low and an SD card with sufficient space is mounted.
+- **Programmatic App Exit API (`System.exit()` & `kryon_exit()`)**:
+  - Added `System.exit()` in the Duktape JS runtime (`src/Runtime/JSBindings.cpp`) using the clean `"OS_EXIT"` unwind path in `HarixKernel::checkJSError()`, preserving the existing top-right `[X]` touch exit trigger.
+  - Added `kryon_exit()` (`"kryon":"exit"`) in `sdk/kryon_wasm.h`, `src/Runtime/wamr/kryon-bindings/WAMRBindings_System.cpp`, and `src/Runtime/wamr/WAMRRuntime.cpp` so `.wasm` and `.aot` apps can immediately exit cleanly via `WAMRRuntime::requestExit()` + `wasm_runtime_set_exception(..., "OS_EXIT")` without triggering an exception dialog.
+- **KryonOS v4.0.0 Architecture & API Level 4 Release**:
+  - Promoted firmware version to **`4.0.0`** and `KRYONOS_API_LEVEL` to **`4`** across all board configurations, build flags, and developer documentation.
+  - Consolidated high-performance C++ batch rendering pipelines, hybrid tiered memory architecture, and 60+ FPS hardware acceleration.
+- **WebAssembly Micro Runtime (WAMR) Dual-Runtime Integration (`src/Runtime/wamr/`)**:
+  - Integrated **WAMR** alongside Duktape JavaScript with both **non-AOT Fast Interpreter (`.wasm`)** and **Xtensa Ahead-of-Time (`.aot`)** execution modes (`WASM_ENABLE_FAST_INTERP=1`, `WASM_ENABLE_AOT=1`) routed automatically in `HarixKernel::runFile()`.
+  - Added `WAMRRuntime` with an 8-byte aligned Hybrid SRAM + Octal PSRAM allocator (`heap_caps_aligned_alloc`), `pthread_create()` execution wrapper for ESP-IDF `pthread_self()` compatibility, native Xtensa ABI bridge (`invokeNative_xtensa_gcc.S`), and `src/Runtime/BindingBridge.h` for linear-memory safety and single-source dual-runtime bindings.
+  - Added comprehensive host bindings in `src/Runtime/wamr/kryon-bindings/` (`WAMRBindings_Hardware`, `WAMRBindings_Display`, `WAMRBindings_System`, `WAMRBindings_Engines`) covering Display/Sprites, Kryon3D, Audio, Sandboxed FileSystem, Touch/Keyboard/Trackball, GPIO/PWM/I2C/Crypto, WiFi/HTTP/WebSocket, KryonCloud AI, LocalAI, Bluetooth/BLE HID, GPS, and KryonEMU, plus guest C/C++ SDK `sdk/kryon_wasm.h`.
+  - Updated `LauncherUI`, `InstallerUI`, and `AppStoreUI` to support `"main": "main.wasm"` / `"main": "main.aot"` packages, standalone `.wasm`/`.aot` launching, and `\0asm`/`\0aot` header validation.
+  - Added WAMR developer documentation suite under `Documentation/WAMR-Docs/` (`README.md`, `WAMR_App_Development_Guide.md`, `WAMR_API_Guide.md`, `WAMR_Kryon3D_Engine_Guide.md`, `WAMR_KryonEMU_Engine_Guide.md`).
+  - Added **AOT IRAM Recovery & `.wasm` Fallback UI** in `WAMRRuntime` (`showAotIramRecoveryScreen`): when an `.aot` app fails `MALLOC_CAP_EXEC` allocation due to fragmented IRAM, KryonOS displays free IRAM vs. app size with one-tap **`Run .wasm`** fallback (when sibling `.wasm` is present) and **`Restart OS`** (`ESP.restart()`).
+  - Enabled `-D WASM_ENABLE_CALL_INDIRECT_OVERLONG=1` in `platformio.ini` so WAMR loads `wasi-sdk` C++ binaries using overlong LEB128 `call_indirect` table indices (`0x80 0x00`).
+  - Added **128 KB Chunked Web Uploads (`/api/upload_chunk`)** with 3× retry and a **32 KB PSRAM write buffer** in `WebManager.cpp` / `filemanager_html.h` for reliable multi-megabyte `.wasm`/`.wad` uploads to SD/LittleFS.
+  - Integrated **KryonOS Permission Manager** into WAMR (`JSBindings::checkStoragePath`, `JSBindings::setTFT`, `WAMRBindings::checkSandboxPath`, and `WAMRBindings_Engines.cpp` GPS checks `w_gps_hasFix`/`w_gps_getStatus`), giving `.wasm`/`.aot` apps the same **Storage Permission** and **Location Permission** modals, session/persisted caching, and `FileSystem::isSystemPath()` protection as JS apps.
+  - Added **Custom Home Launcher (WAMR `.wasm` Only)** support:
+    - Added `WAMRBindings_Home.cpp` and `sdk/kryon_wasm.h` host APIs (`sysAppsList` including built-in System Apps `sys.appstore`, `sys.installer`, `sys.kryoncloud`, `sys.helpcenter`, `sys.webserver`, `sys.settings`; `sysAppsLaunch`, `sysAppsUninstall`, `sysAppsInfo`, `sysWidgetsList`, `sysWidgetsGetData`, `sysWidgetsOnClick`, `sysRoleRequest`) restricted to `.wasm` apps declaring `"role": "home_launcher"`.
+    - Added NVS Role Registry (`default_home_id`), OS Boot Loading Bar with `WAMRBindings::precacheAppsList()`, launcher screen-timeout sleep/wake (`kryon_pollLauncherTimeout`), automatic fallback to built-in `LauncherUI`, and boot-time **Safe Mode** escape hatch.
+    - Reorganized Settings into **Settings → Apps → Manage Apps** and **Settings → Apps → Default apps → Home app** (with name, description, and confirmation prompt).
+    - Added customizable reference CoverFlow/FocusDeck launcher `test/WAMR-Runtime-Apps/com.kryonos.home.wasm` (with persisted theme, layout, system-app filter, widgets, and animation speed settings).
+  - Fixed `FilePickerDialog` text clipping/overflow (`TL_DATUM` reset and pixel-width truncation), added top-left `[X]` OS exit overlay for JS apps (`JSBindings.cpp`), and guarded `BluetoothEngine::enable()` against `osi_alarm_new` Internal DRAM OOM panics.
+  - Added WAMR sample apps in `test/WAMR-Runtime-Apps/` (`com.kryonos.wamrdemo`, `com.kryonos.cube3d.wasm`, `com.kryonos.cube3d.aot`, `com.kryonos.flappybird.wasm`, `com.kryonos.benchmark.wasm`, `com.kryonos.benchmark.aot`, `com.kryonos.physicsdrop.aot`, `com.kryonos.emulator.aot`, `com.kryonos.bubbleshooter.aot`, `com.kryonos.torusknot.aot`, `com.kryonos.doom.wasm`, `com.kryonos.web.browser` powered by LiteHTML + Gumbo, `com.kryonos.antivirus.wasm`, `com.kryonos.left2die.wasm`, `com.kryonos.helixjump.wasm` with Kryon3D + Store + Settings + WAV audio, and `com.kryonos.proxybrowser.wasm` with Heroku multi-user parallel `proxy-node/Heroku`) and `com.kryonos.torusknot` in `test/JS-Runtime-Apps/`.
+- **KryonEMU Native Retro Console & J2ME Emulation Engine (`KryonEmu` & `System.emu`)**:
+  - Integrated full C++ hardware-accelerated retro console emulation engine into KryonOS firmware with Duktape JavaScript and WAMR bindings across 10 functional categories.
+  - Implemented embedded Game Boy (DMG/CGB) core powered by Peanut-GB and 4-channel sound synthesizer (`minigb_apu`), delivering 59.73 FPS synchronized audio and video.
+  - **Added Native J2ME (CLDC 1.1 / MIDP 2.0) Core (`"j2me"`)** in `src/Emulator/Cores/J2ME/` powered by `nano_j2me` (`NJ_MAX_HEAP=2097152` 2 MB PSRAM Java heap, 16-byte aligned PSRAM allocator `kryon_j2me_port.cpp`, PSRAM `malloc`/`calloc`/`realloc` routing in `nj_internal.h`, strip-buffered `TFT_eSPI::pushImage` blitting, touch/pointer input via `setPointer`, and RMS RecordStore persistence in `/sd/emu/j2me/rms/`).
+  - Extended WAMR KryonEMU bindings (`WAMRBindings_Engines.cpp`, `sdk/kryon_wasm.h`) with `emuGetCores`, `emuGetState`, `emuLoadWithOptions`, `emuLoadBufferWithOptions`, and `emuSetPointer`, and rebuilt `test/WAMR-Runtime-Apps/com.kryonos.j2me.emulator` as a 6.5 KB thin-client launcher with 1:1 `320x212`, `240x212`, `Fit 240x320`, `176x208`, and `128x160` screen presets.
+  - Features battery-backed cartridge save RAM (`.sav`) auto-flushing, multi-slot instant save states (`.state`), circular PSRAM rewind, memory bus read/write, GameShark/Game Genie cheat engine, custom DMG RGB565 palettes, and CRT/LCD post-processing filters.
+  - Optimized full-screen display blitting (`renderFrameToDisplay`) with fixed-point horizontal scaling, duplicate-scanline `memcpy` reuse, ST7789 big-endian RGB565 byte swapping (`setSwapBytes(true)`), and pure-black (`0x0000`) blank area pillarbox borders.
+  - Added full-featured `com.kryonos.emulator` frontend app with clean anti-aliased Font 2/Font 1 ROM browser, duplicate path filtering, simultaneous zero-latency Keyboard + Trackball + Touchscreen input aggregation, opposite-axis D-Pad cancellation, and in-game quick pause menu.
+  - Added complete developer documentation in `Documentation/KryonEMU_Engine_Guide.md` and `Documentation/JS_API_Guide.md`.
+- **Kryon3D Native Batch Scene Pipeline (`Kryon3D.drawScene`, `Kryon3D.flush3D`)**:
+  - Added `Kryon3D.drawScene(wallsArray, doorsArray, billboardsArray, [maxDistSq])` to both global `Kryon3D` and `System.graphics3d`, accepting flat numeric arrays or zero-copy TypedArrays (`Float32Array`: `walls` stride 5 `[x, y, z, color, faceMask]`, `doors` stride 4 `[x, y, z, color]`, `billboards` stride 6 `[x, y, z, w, h, color]`) and performing proximity culling, frustum rejection, 6-face normal culling, lighting, distance fog, and depth-sorted rasterization in a single C++ pass with zero per-object JS-to-C++ call overhead.
+  - Added direct memory buffer inspection (`duk_get_buffer_data`) inside `js_3d_drawScene` for `Float32Array` input parameters, bypassing 1,500+ `duk_get_prop_index` hash lookups per frame and dropping data transfer time to $< 0.5\text{ ms}$.
+  - Added `Kryon3D.flush3D()` (`JSBindings::flush3DQueue()`) to explicitly flush the back-to-front depth-sorted 3D triangle render queue, plus automatic flushing before any 2D `System` drawing call (`fillRect`, `drawString`, `drawLine`, etc.) or `Kryon3D.render()`.
+  - Added optional `faceMask` parameter to `Kryon3D.drawCube(cx, cy, cz, sx, sy, sz, rx, ry, rz, color, enableLighting, [faceMask])` (`0x01=Front(-Z)`, `0x02=Back(+Z)`, `0x04=Left(-X)`, `0x08=Right(+X)`, `0x10=Top(+Y)`, `0x20=Bottom(-Y)`, default `0x3F`) to pre-cull occluded interior faces between adjacent blocks.
+  - Added split ceiling/floor viewport clear to `Kryon3D.clear(ceilColor, [floorColor])`, clearing strictly within `(vpX, vpY, vpW, vpH)` without erasing 2D HUD panels below the 3D viewport.
+  - Added partial-height SPI DMA transfer support to `Kryon3D.render(destX, destY, [pushHeight])` (`Kryon3D.flush`), allowing games to push only the active 3D viewport rows when the 2D HUD has not changed.
+  - **Kryon3D Advanced Pipeline Upgrade (`src/Hal/Graphics/Kryon3DEngine.h/.cpp`)**: Unified JS (`JSBindings.cpp`) and WAMR (`WAMRBindings_Display.cpp`, `sdk/kryon_wasm.h`) onto a shared C++ 3D engine adding 16-bit PSRAM Z-buffering (`enableZBuffer`), near-plane 3D triangle clipping (`setClipPlanes`), perspective UV texture mapping (`loadTexture`, `createTexture`, `freeTexture`, `bindTexture`, `fillTexturedTriangle`, `drawTexturedCube`), Gouraud shading & 4 dynamic point lights (`setShadingMode`, `setPointLight`), PSRAM-cached keyframe-animated meshes (`createMesh`, `drawModel`, `freeMesh`), skyboxes (`drawSkybox`, `drawSkyGradient`), and C++ AABB raycasting (`raycastAABB`).
+
+### Changed
+- **Pipelined Async Display Push (`JSBindings.cpp`, Universal Dual-Core Support)**:
+  - `Kryon3D.render()` and `System.pushSprite()` now copy the finished frame to a backbuffer (PSRAM preferred, internal SRAM fallback) while a dedicated Core-0 FreeRTOS worker task (`gfxPush`) streams pixels to the panel over SPI concurrently while Core-1 JavaScript computes the next frame. Frame time becomes `max(game_compute, push) + copy` instead of `game_compute + push`.
+  - Active across all dual-core KryonOS targets (LilyGO T-Deck, ESP32-S3 DevKitC-1 N16R8, M5Stack Cardputer, ESP32 CYD 2.8", LilyGO T-HMI) via `#if !defined(CONFIG_FREERTOS_UNICORE)`.
+  - Zero DMA descriptor conflicts and zero PSRAM bus contention: uses standard SPI burst register transactions (`startWrite()`, `pushImage()`, `endWrite()`).
+  - Automatic graceful fallback: any direct-to-panel draw, notification render, sprite delete, `Kryon3D.end()`, and app exit wait for the in-flight frame first. If memory allocation fails on memory-constrained targets, it transparently falls back to synchronous `pushSprite()`.
+- **High-Speed 80 MHz Burst SPI Streaming (`JSBindings.cpp` & `platformio.ini`)**:
+  - Boosted SPI bus frequency to 80 MHz (`SPI_FREQUENCY=80000000`), reducing full 320x240 frame blitting time to ~15ms.
+  - Wrapped `Kryon3D.render()` and `System.pushSprite()` in optimized burst transaction boundaries (`startWrite()` / `endWrite()`) with partial-height clipping support, completely avoiding PSRAM DMA descriptor faults and hardware bus locks on shared SPI peripherals.
+- **Throttled `System.delay()` & Non-Blocking Subsystem Polling (`JSBindings.cpp`)**:
+  - Gated background polling in `js_delay()` with active-state flags (`!g_activeWebSockets.empty()`, `HTTPServerEngine::isRunning()`, `BluetoothEngine::isEnabled()`, `GPSEngine::isRunning()`).
+  - Guarded `NotificationManager::updateAndRender()` with `hasActiveNotification()`, eliminating redundant display idle waits when zero notifications are queued.
+- **Universal Non-Blocking Touch Rate Limiter (`TouchDriver.cpp`)**:
+  - Implemented a 16ms hardware touch gate (60 Hz rate limit) with cached `{ rawX, rawY, touched }` coordinates.
+  - Eliminates redundant I2C transactions on GT911 (T-Deck) and software bitbang oversampling delays on XPT2046 (CYD, DevKitC-1, T-HMI).
+- **Fast $O(1)$ Tiered SRAM + Octal PSRAM Allocator (`HarixKernel.cpp`)**:
+  - Eliminated high-overhead `heap_caps_get_free_size()` linked-list traversals and FreeRTOS spinlock loops on every memory allocation and reallocation.
+  - Implemented an $O(1)$ fast internal SRAM allocation path for hot Duktape VM structures ($\le 4096$ bytes) with periodic cache synchronization, and $O(1)$ capability-preserving `realloc()`, saving 12–18 ms of CPU overhead per frame.
+- **Uncapped 60 FPS Game Loop Pacing (`flappybird/main.js`)**:
+  - Replaced artificial FreeRTOS tick sleep delays with non-blocking timeslice yields (`System.delay(0)`), allowing the game loop to track the maximum framerate delivered by the display pipeline.
+- **Kryon3D C++ Rasterization, Camera Caching & Painter's Depth Sorting (`JSBindings.cpp`)**:
+  - Cached orthonormal camera basis vectors (`s_camFwdX/Y/Z`, `s_camRightX/Y/Z`, `s_camUpX/Y/Z`) and projection focal scale (`s_projScale`) in `updateCameraBasis()`, eliminating 4,680+ redundant `sqrtf()` and `tanf()` calculations per frame inside `project3DToScreen()`.
+  - Added axis-aligned fast path (`rx == 0 && ry == 0 && rz == 0`) in `queueCubeInternal()` with zero trigonometry, zero cross-products, and instant camera-axis visibility checks (`camZ < z0`, `camZ > z1`, `camX < x0`, `camX > x1`, `camY > y1`, `camY < y0`).
+  - Added near-plane (`KRYON3D_NEAR_Z = 0.08f`) geometric triangle clipping (`clipAndQueueTriangle3D()`) and 2D screen-space bounding-box frustum rejection (`enqueueProjectedTri()`), preventing perspective blow-up when walking close to walls or doors.
+  - Implemented a 1,536-triangle Painter's Algorithm depth-sorting queue (`s_renderQueue3D`) sorted back-to-front by view-space depth (`zSum`) and clipped to the active 3D viewport via `sprite3D->setViewport(vpX, vpY, vpW, vpH, false)`.
+  - Wired distance fog parameters (`fogEnabled`, `fogColor`, `fogNear`, `fogFar`) directly into `shadeColor()` for smooth hardware RGB565 fog blending.
+- **ST7789 80 MHz SPI Display Clock Across All Board Targets**:
+  - Increased `SPI_FREQUENCY` from `40000000` (40 MHz) to `80000000` (80 MHz) across both LilyGo T-Deck Plus (`t_deck.ini`) and ESP32-S3 DevKitC-1 N16R8 (`platformio.ini`), cutting full-frame DMA transfer time from ~31 ms to ~15.5 ms (and ~2.8 ms for partial 3D viewport transfers).
+- **KryonOS DOOM (`test/com.kryonos.doom`, v2.2.0) 60+ FPS Overhaul**:
+  - Precomputed 4-bit exposed wall face masks (`wallFaceMask`) and flat typed scene buffers (`LevelMesh.flatWalls = new Float32Array(...)`) on level load, eliminating interior faces between adjacent wall blocks and top/bottom wall faces.
+  - Replaced per-frame dynamic array allocations (`[]`) with static `Float32Array` scratch buffers (`STATIC_DOORS_RAW` and `STATIC_BILLBOARDS_RAW`), completely eliminating GC heap thrashing.
+  - Migrated level and sprite rendering to `G3D.drawScene()` with split ceiling/floor `G3D.clear(PAL[C_INK], PAL[C_DKGRAY])` and viewport-only DMA pushes (`G3D.render(0, 0, VIEW_H)`) on frames where the HUD is clean.
+
+### Fixed
+- **KryonCloud Backup Download (`HTTP 404`), Progress Bar & Delete Fix (`src/Kernel/Services/KryonCloud/KryonCloudManager.cpp`, `src/Settings/SettingsUI.cpp`)**:
+  - Updated `downloadCloudFile()` and `deleteCloudFile()` to normalize `shared/`/`device/` prefixes and accept direct `downloadUrl` / `/api/` paths, added live `Downloading Cloud (XX%)` progress bars and loading dialogs on storage selection, and added multi-path fallbacks for cloud restore and delete.
+- **App Exit `[X]` Confirmation Touch Drain (`src/Launcher/LauncherUI.cpp`)**:
+  - Drained `TouchDriver::getTouch()` with a `60ms` release debounce after drawing the red `[X]` button in `runApp()` so tapping the top-right corner of JS/WAMR apps pauses on `[X]` instead of immediately returning to Home.
+- **Manage Apps Filtering & Uninstall Home Rescan (`src/Settings/SettingsUI.cpp`, `src/Launcher/LauncherUI.cpp`)**:
+  - Added `LauncherUI::requestRescan()` to Manage Apps **Uninstall** and **Move**, cleared `s_iconCache` / `s_pageCachePage` in `LauncherUI::scanLocalApps()`, and updated `SettingsUI::drawManageApps()` to scan up to 50 entries per directory using `ArduinoJson` while filtering out unsupported/non-app folders.
+- **Web Browser `Proxy Error` & Cloud Backup `IntegerDivideByZero` Panic (`src/Launcher/SystemApps/Browser/BrowserApp.cpp`, `src/FileSystem/BackupManager.cpp`)**:
+  - Moved the built-in browser sandbox out of `/local/system/` (blocked by `FileSystem::isSystemPath()`) to `/sd/browser_data/` / `/local/browser_data/`.
+  - Added a pre-flight LittleFS free-space check in `BackupManager::createBackup()` to prevent `lfs_alloc` `IntegerDivideByZero` panics when LittleFS lacks space for temporary staging.
+- **Non-Blocking Async `AudioEngine::playWav()` & PSRAM WAV Cache (`src/Hal/Audio/AudioEngine.cpp`)**:
+  - Offloaded SD-to-PSRAM WAV loading onto Core 0's `KryonAudioTask` (with `vTaskDelay(1)` chunk yielding and `s_stop_requested` abort checks) so `playWav()` returns immediately without stalling Core 1 UI/WAMR threads.
+  - Preserved the last PSRAM-buffered WAV (`s_cached_wav_path` / `s_cached_wav_len`) across `stop()` calls for instant 0 ms replay of repeated menu music and game SFX.
+- **Kryon3D `PNGdec` ESP32-S3 SIMD Alignment (`src/Hal/Graphics/Kryon3DEngine.cpp`)**:
+  - Updated `s_pngLineCb()` to decode scanlines into an `alignas(16)` stack buffer before `memcpy` into `s_pngDst`, preventing ESP32-S3 PIE SIMD `ee.vst.128.ip` from truncating 8-byte-aligned PSRAM pointers and corrupting `multi_heap` headers (`0xabba1234`).
+- **Xtensa AOT `l32r` Relocation (`src/Runtime/wamr/iwasm/aot/arch/aot_reloc_xtensa.c`)**:
+  - Replaced strict-aliasing-violating `int8[]` pointer casts in `put_imm16_to_addr()` with 32-bit aligned bitmask/shift operations so GCC `-Os`/`-O2` no longer elides `offset != 3` `l32r` immediate patching.
+- **FilePickerDialog Touch Debounce (`src/FileSystem/Dialogs/FilePickerDialog.cpp`)**:
+  - Added rising-edge touch detection (`!wasTouched`) to prevent accidental double-taps when opening `.wad` or file-picker dialogs.
+- **Audio & SPI Contention in `com.kryonos.emulator.aot`**:
+  - Paced `STATE_PLAYING` input polling to 60 Hz (`kryon_delay(16)`) and committed `kryon_emuSetInputMask()` only on state changes to keep Core-1 I2S audio noise-free.
+  - Staggered monster `lineOfSight()` DDA checks across 4 frame phases (`E_LOS` cache + `aiLosTick`) with squared-distance (`distSq`) pre-filtering, bound `FastMath` and `System.millis` references at startup, and raised target frame rate cap to `DOOM_FPS = 65`.
+
+### Fixed
+- **KryonEMU Joypad Matrix (`0xFF00`), RGB565 Endianness & Path Sanitization (`peanut_gb.h`, `KryonEmuEngine.cpp`)**:
+  - Fixed active-low joypad register inversion (`~gbButtons`), masked `IO_JOYP` (`0xFF00`) writes to `(val & 0x30) | 0xC0` so games writing high bits in the read-only lower nibble (`0x2F` / `0x1F`) properly read button states, added dynamic `0xFF00` read evaluation in `__gb_read`, and triggered hardware Joypad Interrupt (`IF |= 0x10`) on button press transitions.
+  - Fixed ST7789 RGB565 byte ordering (`setSwapBytes(true)`) and replaced non-black bezel borders with pure black (`0x0000`) across both PSRAM full-frame and line-buffer renderers.
+  - Added `sanitizeRomPath()` in C++ and absolute-path detection in `com.kryonos.emulator` to prevent doubled `/sd/roms/gb//sd/roms/gb/...` paths when scanning directories via `FileSystem.listDir()`.
+- **LilyGO T-Deck & M5Stack Cardputer Ultra-Low-Latency Input Polling (`BoardConfig.cpp`)**:
+  - Fixed `hasKeyInput()` on LilyGO T-Deck consuming and dropping I2C keyboard bytes from the ESP32-C3 slave (`0x55`) by caching polled bytes in `s_pendingKbRaw`, reduced I2C poll interval from 20 ms to 4 ms, and prioritized keyboard polling ahead of trackball checks in `getKeyInput()`.
+  - Separated trackball ISR counters for key navigation (`s_tb_kb_up/down/left/right`) from raw state queries (`s_tb_up/down/left/right`) so calling `Keyboard.getEvent()` and `Trackball.getState()` in the same frame loop never steals movement pulses.
+  - Implemented `hasKeyInput()` and `clearKeyboardBuffer()` matrix caching (`s_pendingCardputerKey`) on M5Stack Cardputer and reduced matrix debounce interval to 45 ms.
+- **Kryon3D Wall Occlusion & Perspective Blow-up**: Fixed distant walls and sprites drawing on top of nearer walls due to unsorted immediate-mode triangle submission, and fixed giant corrupted triangles when the camera clipped through near-plane wall vertices.
+- **KryonOS DOOM Texture & Door Color Mapping (`p27.js`)**: Expanded `TEX_PRIMARY_COL` to cover all 27 texture IDs (`0..26`) and fixed door color lookup to read `d.kind` so keycard-locked doors render in their proper Blue, Red, and Yellow colors.
+
+---
+
 ## [3.0.0] - 2026-10-02
 
 ### Added
@@ -358,6 +496,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
   - Package integrity verification now displays `Installation Blocked: Hash Not Found in store.` when a repository catalog entry is missing a SHA-256 hash.
 
 ### Fixed
+- **KryonEMU LilyGO T-Deck Audio & Control Stability**:
+  - Fixed audio hardware streaming initialization by calling `emuInitAudioHardware(AUDIO_SAMPLE_RATE)` inside `KryonEmuEngine::load()`, ensuring I2S raw streaming is armed when ROMs are loaded from SD or internal storage.
+  - Architected dual-core decoupled I2S streaming pipeline (`AudioEngine::pushRawStream`) with a lock-free 10 KB circular ring buffer: Core 1 pushes non-blocking audio in $< 20\ \mu\text{s}$, while the dedicated Core 0 `audioTask` feeds I2S DMA continuously, eliminating all audio starvation clicks and 60 Hz buzz caused by synchronous 153 KB SPI display blits.
+  - Enabled ESP32-S3 hardware Audio PLL (`.use_apll = true`) and synchronized I2S master clock to exact 32,731 Hz ($548 \text{ samples} \times 59.7275 \text{ FPS} = 32730.67\text{ Hz}$), eliminating clock drift and buffer underruns.
+  - Replaced aggressive makeup gain with clean zero-clip mono downmixing and a gentle 10 kHz 1st-order IIR low-pass filter to smooth harsh square-wave aliasing.
+  - Added in-game volume cycling control (100%, 80%, 60%, 40%, 20%, MUTE) in the `com.kryonos.emulator` quick menu.
+  - Resolved trackball and keyboard input conflict in `com.kryonos.emulator` where trackball center click simultaneously triggered keyboard `ENTER` (`BTN_START`), cleanly mapping trackball click exclusively to `BTN_A` and physical Enter/'N' to `BTN_START`.
+  - Tuned trackball rolling threshold to respond crisply on single ticks and eliminated dropped direction inputs.
 - **JavaScript Engine RAM & Display Buffer Deallocation**:
   - Fixed heap retention and frame buffer memory leak on JavaScript app termination by explicitly deleting `tftSprite` and `sprite3D` buffers in `JSBindings::cleanup()`, immediately freeing up to 153.6 KB of RAM and resetting all display caches.
 - **CVE Fixes / Security Vulnerability Resolution**:

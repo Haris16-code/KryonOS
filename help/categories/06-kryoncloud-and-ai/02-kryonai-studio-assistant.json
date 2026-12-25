@@ -1,4 +1,4 @@
 {
-  "title": "KryonAI Studio Assistant",
-  "content": "KryonAI allows on-device AI conversations:\n\n- Open KryonCloud -> KryonAI Studio tab.\n- Tap the input prompt bar to type questions with the on-screen keyboard.\n- Answers stream live directly to your screen via TLS-secured SSE connection.\n- JavaScript apps can also access AI capabilities via the KryonAI runtime API."
+  "title": "KryonAI Chat Assistant",
+  "content": "Chat with KryonAI directly on your device from KryonCloud -> AI:\n\n- Quick Prompts: Tap any starter chip when the chat is empty, or tap [ Ask KryonAI... ] at the bottom to type your own question.\n- Clean Answers: Responses stream live into chat bubbles in clean plain text without markdown clutter.\n- Quotas & Clear: Your remaining daily AI requests appear at the top right alongside the Clear button."
 }

@@ -16,6 +16,10 @@
     {
       "title": "Managing & Deleting Apps",
       "url": "https://raw.githubusercontent.com/Haris16-code/KryonOS/refs/heads/main/help/categories/04-app-store-and-apps/04-managing-and-deleting-apps.json"
+    },
+    {
+      "title": "Custom Home Launchers",
+      "url": "https://raw.githubusercontent.com/Haris16-code/KryonOS/refs/heads/main/help/categories/04-app-store-and-apps/05-custom-home-launchers.json"
     }
   ]
 }

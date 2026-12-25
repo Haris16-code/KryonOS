@@ -1,0 +1,11 @@
+{
+    "name": "3D Torus Knot (JS)",
+    "packageName": "com.kryonos.torusknot",
+    "version": "1.0.0",
+    "author": "KryonOS Team",
+    "description": "True 3D rotating Trefoil Torus Knot (Z-sorted + angular momentum physics + live FPS meter) in Duktape JS.",
+    "type": "Application",
+    "category": "Graphics",
+    "api_level": 4,
+    "main": "main.js"
+}

@@ -1,0 +1,12 @@
+{
+    "name": "Flappy Bird (WAMR)",
+    "packageName": "com.kryonos.flappybird.wasm",
+    "version": "4.0.0",
+    "author": "KryonOS Games",
+    "description": "High-framerate 60+ FPS Flappy Bird arcade game compiled to WebAssembly (.wasm) for WAMR Fast Interpreter with double-buffered graphics, parallax scenery, skins, medals, sound FX, and persistent high score.",
+    "type": "Game",
+    "category": "Games",
+    "api_level": 4,
+    "main": "main.wasm",
+    "changelog": "WAMR non-AOT (.wasm) edition of KryonOS Flappy Bird."
+}

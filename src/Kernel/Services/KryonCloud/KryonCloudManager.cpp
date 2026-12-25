@@ -4,6 +4,7 @@
 #include "../Network/TLSHelper.h"
 #include "../../../Hal/Crypto/CryptoEngine.h"
 #include <esp_random.h>
+#include <esp_task_wdt.h>
 #include "mbedtls/sha256.h"
 
 const char* KryonCloudManager::BASE_URL = "https://kryonos.harislab.tech";
@@ -471,15 +472,23 @@ bool KryonCloudManager::fetchStorageManifest(std::vector<CloudFileItem>& sharedF
     return false;
 }
 
-bool KryonCloudManager::downloadCloudFile(const String& remotePath, const String& localPath, const String& scope) {
+bool KryonCloudManager::downloadCloudFile(const String& remotePath, const String& localPath,
+                                          const String& scope, CloudUploadProgressCb progress) {
     if (!isPaired() || !isConnected()) return false;
 
-    String cleanSubpath = remotePath;
-    if (cleanSubpath.startsWith("/")) cleanSubpath = cleanSubpath.substring(1);
-    if (cleanSubpath.startsWith("shared/")) cleanSubpath = cleanSubpath.substring(7);
-    if (cleanSubpath.startsWith("device/")) cleanSubpath = cleanSubpath.substring(7);
+    String url;
+    if (remotePath.startsWith("http://") || remotePath.startsWith("https://")) {
+        url = remotePath;
+    } else if (remotePath.startsWith("/api/")) {
+        url = String(BASE_URL) + remotePath;
+    } else {
+        String cleanSubpath = remotePath;
+        if (cleanSubpath.startsWith("/")) cleanSubpath = cleanSubpath.substring(1);
+        if (cleanSubpath.startsWith("shared/")) cleanSubpath = cleanSubpath.substring(7);
+        if (cleanSubpath.startsWith("device/")) cleanSubpath = cleanSubpath.substring(7);
+        url = String(BASE_URL) + "/api/services/storage/" + scope + "/" + cleanSubpath;
+    }
 
-    String url = String(BASE_URL) + "/api/services/storage/" + scope + "/" + cleanSubpath;
     WiFiClientSecure client;
     TLSHelper::configureTLS(client, url);
 
@@ -489,18 +498,24 @@ bool KryonCloudManager::downloadCloudFile(const String& remotePath, const String
     
     const char* headerKeys[] = {"X-Checksum-SHA256", "Content-Length"};
     http.collectHeaders(headerKeys, 2);
-    http.setTimeout(15000);
+    http.setTimeout(30000);
 
     vTaskDelay(pdMS_TO_TICKS(1));
     int httpCode = http.GET();
 
     if (httpCode != 200) {
-        Serial.printf("[KryonCloud] Download failed: HTTP %d\n", httpCode);
+        Serial.printf("[KryonCloud] Download failed: HTTP %d (%s)\n", httpCode, url.c_str());
         http.end();
         return false;
     }
 
     String expectedSha = http.header("X-Checksum-SHA256");
+    int hdrLen = http.getSize();
+    if (hdrLen <= 0) {
+        String cl = http.header("Content-Length");
+        if (cl.length() > 0) hdrLen = cl.toInt();
+    }
+    size_t expectedTotal = (hdrLen > 0) ? (size_t)hdrLen : 0;
     String tmpPath = localPath + ".tmp";
 
     File tmpFile = FileSystem::openFile(tmpPath.c_str(), FILE_WRITE);
@@ -515,21 +530,30 @@ bool KryonCloudManager::downloadCloudFile(const String& remotePath, const String
     mbedtls_sha256_starts(&sha_ctx, 0);
 
     WiFiClient* stream = http.getStreamPtr();
-    uint8_t buffer[512];
-    int totalBytes = 0;
+    uint8_t buffer[2048];
+    size_t totalBytes = 0;
+    size_t lastReported = 0;
     unsigned long lastReadTime = millis();
+    if (progress) progress(0, expectedTotal);
 
     while (http.connected() || stream->available()) {
         size_t availableBytes = stream->available();
         if (availableBytes > 0) {
             size_t readSize = (availableBytes > sizeof(buffer)) ? sizeof(buffer) : availableBytes;
             int bytesRead = stream->readBytes(buffer, readSize);
-            
-            tmpFile.write(buffer, bytesRead);
-            mbedtls_sha256_update(&sha_ctx, buffer, bytesRead);
-            totalBytes += bytesRead;
-            lastReadTime = millis();
+            if (bytesRead > 0) {
+                tmpFile.write(buffer, bytesRead);
+                mbedtls_sha256_update(&sha_ctx, buffer, bytesRead);
+                totalBytes += (size_t)bytesRead;
+                lastReadTime = millis();
+                if (progress && (totalBytes - lastReported >= 4096 || (expectedTotal > 0 && totalBytes >= expectedTotal))) {
+                    lastReported = totalBytes;
+                    progress(totalBytes, expectedTotal);
+                }
+                esp_task_wdt_reset();
+            }
         } else {
+            if (expectedTotal > 0 && totalBytes >= expectedTotal) break;
             if (millis() - lastReadTime > 15000) {
                 Serial.println("[KryonCloud] Stream stall timeout");
                 break;
@@ -537,6 +561,7 @@ bool KryonCloudManager::downloadCloudFile(const String& remotePath, const String
             vTaskDelay(pdMS_TO_TICKS(1)); // TWDT yield
         }
     }
+    if (progress) progress(totalBytes, expectedTotal > 0 ? expectedTotal : totalBytes);
 
     tmpFile.close();
     http.end();
@@ -564,14 +589,70 @@ bool KryonCloudManager::downloadCloudFile(const String& remotePath, const String
     }
 }
 
-bool KryonCloudManager::uploadCloudFile(const String& localPath, const String& remotePath, const String& scope) {
-    if (!isPaired() || !isConnected()) return false;
+namespace {
+class ProgressStream : public Stream {
+public:
+    ProgressStream(Stream& inner, size_t total, CloudUploadProgressCb cb)
+        : _inner(inner), _total(total), _sent(0), _lastReported(0), _cb(cb) {}
 
-    File localFile = FileSystem::openFile(localPath.c_str(), FILE_READ);
-    if (!localFile) {
-        Serial.printf("[KryonCloud] Local file %s not found\n", localPath.c_str());
-        return false;
+    int available() override { return _inner.available(); }
+    int read() override {
+        int b = _inner.read();
+        if (b >= 0) advance(1);
+        return b;
     }
+    int peek() override { return _inner.peek(); }
+    size_t readBytes(char* buffer, size_t length) override {
+        size_t n = _inner.readBytes(buffer, length);
+        if (n > 0) advance(n);
+        return n;
+    }
+    size_t write(uint8_t) override { return 0; }
+
+private:
+    Stream& _inner;
+    size_t _total;
+    size_t _sent;
+    size_t _lastReported;
+    CloudUploadProgressCb _cb;
+
+    void advance(size_t n) {
+        _sent += n;
+        if (_cb && (_sent - _lastReported >= 4096 || _sent >= _total)) {
+            _lastReported = _sent;
+            _cb(_sent, _total);
+        }
+        esp_task_wdt_reset();
+    }
+};
+
+class MemoryStream : public Stream {
+public:
+    MemoryStream(const uint8_t* data, size_t len) : _data(data), _len(len), _pos(0) {}
+    int available() override { return (_pos < _len) ? (int)(_len - _pos) : 0; }
+    int read() override { return (_pos < _len) ? (int)_data[_pos++] : -1; }
+    int peek() override { return (_pos < _len) ? (int)_data[_pos] : -1; }
+    size_t readBytes(char* buffer, size_t length) override {
+        size_t rem = (_pos < _len) ? (_len - _pos) : 0;
+        size_t toCopy = (length < rem) ? length : rem;
+        if (toCopy > 0) {
+            memcpy(buffer, _data + _pos, toCopy);
+            _pos += toCopy;
+        }
+        return toCopy;
+    }
+    size_t write(uint8_t) override { return 0; }
+
+private:
+    const uint8_t* _data;
+    size_t _len;
+    size_t _pos;
+};
+} // namespace
+
+bool KryonCloudManager::uploadCloudStream(Stream& stream, size_t totalSize, const String& remotePath,
+                                          const String& scope, CloudUploadProgressCb progress) {
+    if (!isPaired() || !isConnected() || totalSize == 0) return false;
 
     String url = String(BASE_URL) + "/api/services/storage/upload";
     WiFiClientSecure client;
@@ -583,36 +664,73 @@ bool KryonCloudManager::uploadCloudFile(const String& localPath, const String& r
     http.addHeader("X-Device-Credential", cachedToken);
     http.addHeader("X-Target-Path", remotePath);
     http.addHeader("X-Target-Scope", scope);
-    http.setTimeout(20000);
+    http.setTimeout(60000);
+
+    ProgressStream wrapped(stream, totalSize, progress);
+    if (progress) progress(0, totalSize);
 
     vTaskDelay(pdMS_TO_TICKS(1));
-    int httpCode = http.sendRequest("POST", &localFile, localFile.size());
-    localFile.close();
+    int httpCode = http.sendRequest("POST", &wrapped, totalSize);
     http.end();
 
     return (httpCode == 200);
 }
 
+bool KryonCloudManager::uploadCloudBuffer(const uint8_t* data, size_t len, const String& remotePath,
+                                          const String& scope, CloudUploadProgressCb progress) {
+    if (!data || len == 0) return false;
+    MemoryStream mem(data, len);
+    return uploadCloudStream(mem, len, remotePath, scope, progress);
+}
+
+bool KryonCloudManager::uploadCloudFile(const String& localPath, const String& remotePath,
+                                        const String& scope, CloudUploadProgressCb progress) {
+    if (!isPaired() || !isConnected()) return false;
+
+    File localFile = FileSystem::openFile(localPath.c_str(), FILE_READ);
+    if (!localFile) {
+        Serial.printf("[KryonCloud] Local file %s not found\n", localPath.c_str());
+        return false;
+    }
+
+    size_t fsz = localFile.size();
+    bool ok = uploadCloudStream(localFile, fsz, remotePath, scope, progress);
+    localFile.close();
+    return ok;
+}
+
 bool KryonCloudManager::deleteCloudFile(const String& remotePath, const String& scope) {
     if (!isPaired() || !isConnected()) return false;
 
-    String cleanPath = remotePath;
-    if (cleanPath.startsWith("/")) cleanPath = cleanPath.substring(1);
+    String url;
+    if (remotePath.startsWith("http://") || remotePath.startsWith("https://")) {
+        url = remotePath;
+    } else if (remotePath.startsWith("/api/")) {
+        url = String(BASE_URL) + remotePath;
+    } else {
+        String cleanPath = remotePath;
+        if (cleanPath.startsWith("/")) cleanPath = cleanPath.substring(1);
+        if (cleanPath.startsWith("shared/")) cleanPath = cleanPath.substring(7);
+        if (cleanPath.startsWith("device/")) cleanPath = cleanPath.substring(7);
+        url = String(BASE_URL) + "/api/services/storage/" + scope + "/" + cleanPath;
+    }
 
-    String url = String(BASE_URL) + "/api/services/storage/" + scope + "/" + cleanPath;
     WiFiClientSecure client;
     TLSHelper::configureTLS(client, url);
 
     HTTPClient http;
     http.begin(client, url);
     http.addHeader("X-Device-Credential", cachedToken);
-    http.setTimeout(8000);
+    http.setTimeout(12000);
 
     vTaskDelay(pdMS_TO_TICKS(1));
     int httpCode = http.sendRequest("DELETE");
+    if (httpCode != 200 && httpCode != 204) {
+        Serial.printf("[KryonCloud] Delete failed: HTTP %d (%s)\n", httpCode, url.c_str());
+    }
     http.end();
 
-    return (httpCode == 200);
+    return (httpCode == 200 || httpCode == 204);
 }
 
 bool KryonCloudManager::createCloudFolder(const String& folderPath, const String& scope) {

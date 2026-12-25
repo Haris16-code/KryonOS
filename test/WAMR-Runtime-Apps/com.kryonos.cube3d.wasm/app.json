@@ -1,0 +1,12 @@
+{
+    "name": "3D Cube (WASM)",
+    "packageName": "com.kryonos.cube3d.wasm",
+    "version": "1.0.0",
+    "author": "KryonOS Team",
+    "description": "High-performance 3D rotating cube with live FPS counter running on WAMR Fast Interpreter (.wasm).",
+    "type": "Application",
+    "category": "Games",
+    "api_level": 4,
+    "main": "main.wasm",
+    "changelog": "Initial 3D Cube FPS benchmark for WAMR non-AOT (.wasm)."
+}

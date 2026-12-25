@@ -126,13 +126,25 @@ static String getLegacyDeviceFingerprint() {
     return CryptoEngine::bytesToHex(hash, 8); // 16 hex chars
 }
 
-BackupResult BackupManager::createBackup(BackupMode mode, const String& passphrase, BackupProgressCb progress) {
-    if (!FileSystem::isSDMounted()) {
-        if (!FileSystem::mountSD()) return BACKUP_ERR_NO_SD;
+BackupResult BackupManager::createBackup(BackupMode mode, const String& passphrase,
+                                         BackupProgressCb progress,
+                                         const String& destDir, String* outCreatedPath) {
+    bool useLocal = destDir.startsWith("/local");
+    String fsDir = destDir;
+    if (useLocal) {
+        fsDir = destDir.substring(6); // strip "/local"
+        if (fsDir.length() == 0) fsDir = "/tmp_download";
+    } else {
+        if (!FileSystem::isSDMounted()) {
+            if (!FileSystem::mountSD()) return BACKUP_ERR_NO_SD;
+        }
+        if (fsDir.startsWith("/sd")) fsDir = fsDir.substring(3);
+        if (fsDir.length() == 0) fsDir = "/backups";
     }
+    fs::FS& targetFS = useLocal ? (fs::FS&)LittleFS : (fs::FS&)SD;
 
-    if (!SD.exists("/backups")) {
-        SD.mkdir("/backups");
+    if (!targetFS.exists(fsDir.c_str())) {
+        targetFS.mkdir(fsDir.c_str());
     }
 
     std::vector<String> files;
@@ -234,20 +246,31 @@ BackupResult BackupManager::createBackup(BackupMode mode, const String& passphra
     uint8_t manifestHmac[32];
     computeManifestHmac(k_mac, MAGIC_HEADER, manifestLen, (const uint8_t*)manifestJson.c_str(), manifestHmac);
 
+    if (useLocal) {
+        size_t totalArchiveBytes = 12 + 4 + 32 + manifestLen + currentOffset;
+        size_t freeLfs = (LittleFS.totalBytes() > LittleFS.usedBytes())
+                             ? (LittleFS.totalBytes() - LittleFS.usedBytes())
+                             : 0;
+        if (freeLfs < totalArchiveBytes + 32768) {
+            return BACKUP_ERR_INSUFFICIENT_STORAGE;
+        }
+    }
+
     // Generate output file names
-    char filenameBuf[64];
+    char baseName[48];
     if (now > 100000) {
         struct tm timeinfo;
         localtime_r(&now, &timeinfo);
-        strftime(filenameBuf, sizeof(filenameBuf), "/backups/kryon_backup_%Y%m%d_%H%M%S.kbf", &timeinfo);
+        strftime(baseName, sizeof(baseName), "kryon_backup_%Y%m%d_%H%M%S.kbf", &timeinfo);
     } else {
-        snprintf(filenameBuf, sizeof(filenameBuf), "/backups/kryon_backup_%lu.kbf", (unsigned long)millis());
+        snprintf(baseName, sizeof(baseName), "kryon_backup_%lu.kbf", (unsigned long)millis());
     }
+    String finalFsPath = fsDir + "/" + String(baseName);
+    String tmpFsPath   = fsDir + "/kryon_backup.tmp";
 
-    const char* tmpPath = "/backups/kryon_backup.tmp";
-    if (SD.exists(tmpPath)) SD.remove(tmpPath);
+    if (targetFS.exists(tmpFsPath.c_str())) targetFS.remove(tmpFsPath.c_str());
 
-    File out = SD.open(tmpPath, FILE_WRITE);
+    File out = targetFS.open(tmpFsPath.c_str(), FILE_WRITE);
     if (!out) return BACKUP_ERR_SD_WRITE;
 
     // 1. Magic Identifier (12 bytes)
@@ -264,7 +287,7 @@ BackupResult BackupManager::createBackup(BackupMode mode, const String& passphra
     uint8_t* streamBuffer = allocStreamBuffer(streamBufSize);
     if (!streamBuffer) {
         out.close();
-        SD.remove(tmpPath);
+        targetFS.remove(tmpFsPath.c_str());
         return BACKUP_ERR_INSUFFICIENT_STORAGE;
     }
 
@@ -296,7 +319,7 @@ BackupResult BackupManager::createBackup(BackupMode mode, const String& passphra
             if (!CryptoEngine::aesCbcEncryptRaw(plain.data(), fileSize, k_enc, iv, cipher)) {
                 freeStreamBuffer(streamBuffer);
                 out.close();
-                SD.remove(tmpPath);
+                targetFS.remove(tmpFsPath.c_str());
                 return BACKUP_ERR_FILE_INTEGRITY;
             }
 
@@ -343,15 +366,381 @@ BackupResult BackupManager::createBackup(BackupMode mode, const String& passphra
     freeStreamBuffer(streamBuffer);
     out.close();
 
-    if (SD.exists(filenameBuf)) SD.remove(filenameBuf);
-    SD.rename(tmpPath, filenameBuf);
+    if (targetFS.exists(finalFsPath.c_str())) targetFS.remove(finalFsPath.c_str());
+    targetFS.rename(tmpFsPath.c_str(), finalFsPath.c_str());
 
-    // Also update "kryon_backup_latest.kbf" pointer
-    const char* latestPath = "/backups/kryon_backup_latest.kbf";
-    if (SD.exists(latestPath)) SD.remove(latestPath);
-    FileSystem::copyFile(filenameBuf, latestPath);
+    if (outCreatedPath) {
+        *outCreatedPath = useLocal ? ("/local" + finalFsPath) : ("/sd" + finalFsPath);
+    }
+
+    // Also update "kryon_backup_latest.kbf" pointer on SD backups
+    if (!useLocal && fsDir == "/backups") {
+        const char* latestPath = "/backups/kryon_backup_latest.kbf";
+        if (SD.exists(latestPath)) SD.remove(latestPath);
+        FileSystem::copyFile(finalFsPath.c_str(), latestPath);
+    }
 
     if (progress) progress(totalFiles, totalFiles, "Done!");
+    return BACKUP_SUCCESS;
+}
+
+// ============================================================================
+// BackupKbfStream (Direct Stream & PSRAM Buffer Builder)
+// ============================================================================
+struct BackupKbfStreamImpl {
+    std::vector<String> files;
+    std::vector<size_t> origSizes;
+    std::vector<bool>   isEncList;
+    uint8_t k_enc[32];
+    uint8_t k_mac[32];
+
+    std::vector<uint8_t> headerBuf;
+    size_t headerPos = 0;
+
+    int fileIdx = 0;
+    bool fileOpened = false;
+    bool inTrailer = false;
+
+    // Encrypted entry buffer
+    std::vector<uint8_t> encBuf;
+    size_t encPos = 0;
+
+    // Plaintext entry state
+    File inFile;
+    size_t remPlain = 0;
+    mbedtls_sha256_context shaCtx;
+    bool shaInit = false;
+    uint8_t tailHash[32];
+    size_t tailPos = 0;
+
+    BackupProgressCb progress;
+};
+
+BackupKbfStream::BackupKbfStream() : _impl(nullptr), _totalSize(0) {}
+
+BackupKbfStream::~BackupKbfStream() {
+    if (_impl) {
+        BackupKbfStreamImpl* st = (BackupKbfStreamImpl*)_impl;
+        if (st->inFile) st->inFile.close();
+        if (st->shaInit) mbedtls_sha256_free(&st->shaCtx);
+        delete st;
+        _impl = nullptr;
+    }
+}
+
+bool BackupKbfStream::begin(BackupMode mode, const String& passphrase, BackupResult& outErr,
+                            BackupProgressCb progress) {
+    if (_impl) {
+        delete (BackupKbfStreamImpl*)_impl;
+        _impl = nullptr;
+    }
+    _totalSize = 0;
+    _filename = "";
+
+    BackupKbfStreamImpl* st = new BackupKbfStreamImpl();
+    if (!st) {
+        outErr = BACKUP_ERR_INSUFFICIENT_STORAGE;
+        return false;
+    }
+    st->progress = progress;
+
+    collectFilesRecursive(LittleFS, "/", st->files);
+    if (st->files.empty()) {
+        delete st;
+        outErr = BACKUP_ERR_NO_FILES;
+        return false;
+    }
+
+    uint8_t masterKey[32];
+    uint8_t salt[16] = {0};
+    String saltHex = "";
+
+    if (mode == BACKUP_MODE_DEVICE) {
+        if (!CryptoEngine::getDeviceKey(masterKey)) {
+            delete st;
+            outErr = BACKUP_ERR_KEY_DERIVATION;
+            return false;
+        }
+    } else {
+        esp_fill_random(salt, sizeof(salt));
+        saltHex = CryptoEngine::bytesToHex(salt, sizeof(salt));
+        if (!CryptoEngine::pbkdf2HmacSha256(passphrase, salt, sizeof(salt), 10000, masterKey)) {
+            delete st;
+            outErr = BACKUP_ERR_KEY_DERIVATION;
+            return false;
+        }
+    }
+
+    CryptoEngine::deriveBackupSubkeys(masterKey, st->k_enc, st->k_mac);
+
+    JsonDocument doc;
+    doc["version"] = 1;
+    doc["mode"] = (mode == BACKUP_MODE_DEVICE) ? "device" : "passphrase";
+    if (mode == BACKUP_MODE_PASSPHRASE) doc["salt"] = saltHex;
+
+    time_t now = time(nullptr);
+    doc["timestamp"] = (uint32_t)now;
+    char dateBuf[32];
+    if (now > 100000) {
+        struct tm timeinfo;
+        localtime_r(&now, &timeinfo);
+        strftime(dateBuf, sizeof(dateBuf), "%Y-%m-%d %H:%M:%S", &timeinfo);
+    } else {
+        snprintf(dateBuf, sizeof(dateBuf), "KryonOS Boot Session");
+    }
+    doc["date_str"] = dateBuf;
+
+#if defined(LILYGO_T_DECK) || defined(BOARD_HAS_KEYBOARD)
+    doc["board"] = "LilyGO T-Deck Plus";
+#elif defined(CYD_ESP32_2432S028R)
+    doc["board"] = "ESP32-2432S028R";
+#else
+    doc["board"] = "ESP32";
+#endif
+    doc["os_version"] = "3.0.0";
+    doc["api_level"] = 3;
+    doc["device_fingerprint"] = getDeviceFingerprint();
+    doc["file_count"] = (int)st->files.size();
+
+    size_t totalUncompressed = 0;
+    size_t currentOffset = 0;
+    JsonArray entries = doc["entries"].to<JsonArray>();
+
+    st->origSizes.reserve(st->files.size());
+    st->isEncList.reserve(st->files.size());
+
+    for (const String& path : st->files) {
+        JsonObject entry = entries.add<JsonObject>();
+        entry["path"] = path;
+        bool isEnc = path.startsWith("system/") || FileSystem::isSystemPath(("/" + path).c_str());
+        entry["enc"] = isEnc;
+
+        File f = LittleFS.open("/" + path, "r");
+        size_t origSize = f ? f.size() : 0;
+        if (f) f.close();
+
+        st->origSizes.push_back(origSize);
+        st->isEncList.push_back(isEnc);
+        entry["orig_size"] = origSize;
+        totalUncompressed += origSize;
+
+        size_t storedSpan = isEnc ? (16 + origSize + (16 - (origSize % 16)) + 32) : (origSize + 32);
+        if (isEnc) entry["ciphertext_size"] = origSize + (16 - (origSize % 16));
+        entry["stored_span"] = storedSpan;
+        entry["offset"] = currentOffset;
+        currentOffset += storedSpan;
+    }
+    doc["total_uncompressed_bytes"] = totalUncompressed;
+
+    String manifestJson;
+    serializeJson(doc, manifestJson);
+    uint32_t manifestLen = manifestJson.length();
+    uint8_t manifestHmac[32];
+    computeManifestHmac(st->k_mac, MAGIC_HEADER, manifestLen, (const uint8_t*)manifestJson.c_str(), manifestHmac);
+
+    st->headerBuf.resize(12 + 4 + 32 + manifestLen);
+    memcpy(st->headerBuf.data(), MAGIC_HEADER, 12);
+    memcpy(st->headerBuf.data() + 12, &manifestLen, 4);
+    memcpy(st->headerBuf.data() + 16, manifestHmac, 32);
+    memcpy(st->headerBuf.data() + 48, manifestJson.c_str(), manifestLen);
+
+    char baseName[48];
+    if (now > 100000) {
+        struct tm timeinfo;
+        localtime_r(&now, &timeinfo);
+        strftime(baseName, sizeof(baseName), "kryon_backup_%Y%m%d_%H%M%S.kbf", &timeinfo);
+    } else {
+        snprintf(baseName, sizeof(baseName), "kryon_backup_%lu.kbf", (unsigned long)millis());
+    }
+    _filename = String(baseName);
+    _totalSize = st->headerBuf.size() + currentOffset;
+    _impl = st;
+    outErr = BACKUP_SUCCESS;
+    return true;
+}
+
+int BackupKbfStream::available() {
+    if (!_impl) return 0;
+    BackupKbfStreamImpl* st = (BackupKbfStreamImpl*)_impl;
+    if (st->headerPos < st->headerBuf.size()) return (int)(st->headerBuf.size() - st->headerPos);
+    if (st->fileIdx < (int)st->files.size()) return 1;
+    return 0;
+}
+
+int BackupKbfStream::read() {
+    uint8_t b = 0;
+    return (readBytes((char*)&b, 1) == 1) ? (int)b : -1;
+}
+
+int BackupKbfStream::peek() {
+    return -1;
+}
+
+size_t BackupKbfStream::readBytes(char* buffer, size_t length) {
+    if (!_impl || !buffer || length == 0) return 0;
+    BackupKbfStreamImpl* st = (BackupKbfStreamImpl*)_impl;
+    size_t written = 0;
+
+    while (written < length) {
+        esp_task_wdt_reset();
+        if (st->headerPos < st->headerBuf.size()) {
+            size_t avail = st->headerBuf.size() - st->headerPos;
+            size_t n = std::min(avail, length - written);
+            memcpy(buffer + written, st->headerBuf.data() + st->headerPos, n);
+            st->headerPos += n;
+            written += n;
+            continue;
+        }
+
+        if (st->fileIdx >= (int)st->files.size()) break;
+
+        if (!st->fileOpened) {
+            if (st->progress) st->progress(st->fileIdx, (int)st->files.size(), st->files[st->fileIdx]);
+            const String& path = st->files[st->fileIdx];
+            size_t origSize = st->origSizes[st->fileIdx];
+            bool isEnc = st->isEncList[st->fileIdx];
+
+            if (isEnc) {
+                std::vector<uint8_t> plain(origSize);
+                File in = LittleFS.open("/" + path, "r");
+                if (in && origSize > 0) {
+                    size_t rd = in.read(plain.data(), origSize);
+                    if (rd < origSize) memset(plain.data() + rd, 0, origSize - rd);
+                }
+                if (in) in.close();
+
+                uint8_t iv[16];
+                esp_fill_random(iv, 16);
+                std::vector<uint8_t> cipher;
+                CryptoEngine::aesCbcEncryptRaw(plain.data(), origSize, st->k_enc, iv, cipher);
+
+                uint8_t fileHmac[32];
+                mbedtls_md_context_t mdCtx;
+                mbedtls_md_init(&mdCtx);
+                mbedtls_md_setup(&mdCtx, mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), 1);
+                mbedtls_md_hmac_starts(&mdCtx, st->k_mac, 32);
+                mbedtls_md_hmac_update(&mdCtx, iv, 16);
+                mbedtls_md_hmac_update(&mdCtx, cipher.data(), cipher.size());
+                mbedtls_md_hmac_finish(&mdCtx, fileHmac);
+                mbedtls_md_free(&mdCtx);
+
+                st->encBuf.resize(16 + cipher.size() + 32);
+                memcpy(st->encBuf.data(), iv, 16);
+                memcpy(st->encBuf.data() + 16, cipher.data(), cipher.size());
+                memcpy(st->encBuf.data() + 16 + cipher.size(), fileHmac, 32);
+                st->encPos = 0;
+            } else {
+                st->inFile = LittleFS.open("/" + path, "r");
+                st->remPlain = origSize;
+                mbedtls_sha256_init(&st->shaCtx);
+                mbedtls_sha256_starts(&st->shaCtx, 0);
+                st->shaInit = true;
+                st->inTrailer = false;
+                st->tailPos = 0;
+            }
+            st->fileOpened = true;
+        }
+
+        if (st->isEncList[st->fileIdx]) {
+            size_t avail = st->encBuf.size() - st->encPos;
+            size_t n = std::min(avail, length - written);
+            if (n > 0) {
+                memcpy(buffer + written, st->encBuf.data() + st->encPos, n);
+                st->encPos += n;
+                written += n;
+            }
+            if (st->encPos >= st->encBuf.size()) {
+                std::vector<uint8_t>().swap(st->encBuf);
+                st->fileOpened = false;
+                st->fileIdx++;
+            }
+        } else {
+            if (!st->inTrailer) {
+                if (st->remPlain > 0) {
+                    size_t n = std::min(st->remPlain, length - written);
+                    size_t rd = st->inFile ? st->inFile.read((uint8_t*)(buffer + written), n) : 0;
+                    if (rd < n) memset(buffer + written + rd, 0, n - rd);
+                    mbedtls_sha256_update(&st->shaCtx, (const uint8_t*)(buffer + written), n);
+                    st->remPlain -= n;
+                    written += n;
+                }
+                if (st->remPlain == 0) {
+                    if (st->inFile) st->inFile.close();
+                    mbedtls_sha256_finish(&st->shaCtx, st->tailHash);
+                    mbedtls_sha256_free(&st->shaCtx);
+                    st->shaInit = false;
+                    st->inTrailer = true;
+                    st->tailPos = 0;
+                }
+            } else {
+                size_t avail = 32 - st->tailPos;
+                size_t n = std::min(avail, length - written);
+                if (n > 0) {
+                    memcpy(buffer + written, st->tailHash + st->tailPos, n);
+                    st->tailPos += n;
+                    written += n;
+                }
+                if (st->tailPos >= 32) {
+                    st->fileOpened = false;
+                    st->inTrailer = false;
+                    st->fileIdx++;
+                }
+            }
+        }
+    }
+    return written;
+}
+
+BackupResult BackupManager::estimateBackupSize(BackupMode mode, size_t& outArchiveBytes) {
+    outArchiveBytes = 0;
+    std::vector<String> files;
+    collectFilesRecursive(LittleFS, "/", files);
+    if (files.empty()) return BACKUP_ERR_NO_FILES;
+
+    size_t payloadBytes = 0;
+    for (const String& path : files) {
+        bool isEnc = path.startsWith("system/") || FileSystem::isSystemPath(("/" + path).c_str());
+        File f = LittleFS.open("/" + path, "r");
+        size_t origSize = f ? f.size() : 0;
+        if (f) f.close();
+        payloadBytes += isEnc ? (16 + origSize + (16 - (origSize % 16)) + 32) : (origSize + 32);
+    }
+    // Conservative manifest estimate: ~160B per entry + 512B base header/HMAC
+    (void)mode;
+    outArchiveBytes = 512 + files.size() * 160 + payloadBytes;
+    return BACKUP_SUCCESS;
+}
+
+BackupResult BackupManager::createBackupToBuffer(BackupMode mode, const String& passphrase,
+                                                 uint8_t** outBuf, size_t* outSize,
+                                                 String* outFilename, BackupProgressCb progress) {
+    if (!outBuf || !outSize) return BACKUP_ERR_INSUFFICIENT_STORAGE;
+    *outBuf = nullptr;
+    *outSize = 0;
+
+    BackupKbfStream stream;
+    BackupResult err = BACKUP_SUCCESS;
+    if (!stream.begin(mode, passphrase, err, progress)) return err;
+
+    size_t total = stream.totalSize();
+    uint8_t* buf = (uint8_t*)heap_caps_malloc(total, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!buf) return BACKUP_ERR_INSUFFICIENT_STORAGE;
+
+    size_t off = 0;
+    while (off < total) {
+        size_t chunk = std::min((size_t)4096, total - off);
+        size_t n = stream.readBytes((char*)(buf + off), chunk);
+        if (n == 0) {
+            free(buf);
+            return BACKUP_ERR_FILE_INTEGRITY;
+        }
+        off += n;
+    }
+
+    *outBuf = buf;
+    *outSize = total;
+    if (outFilename) *outFilename = stream.filename();
+    if (progress) progress(1, 1, "Done!");
     return BACKUP_SUCCESS;
 }
 
@@ -451,11 +840,17 @@ bool BackupManager::deleteBackup(const String& kbfPath) {
 }
 
 BackupResult BackupManager::restoreBackup(const String& kbfPath, const String& passphrase, BackupProgressCb progress) {
-    if (!FileSystem::isSDMounted()) {
-        if (!FileSystem::mountSD()) return BACKUP_ERR_NO_SD;
+    File bkp;
+    if (kbfPath.startsWith("/local/")) {
+        String rel = kbfPath.substring(6); // strip "/local"
+        bkp = LittleFS.open(rel.c_str(), "r");
+    } else {
+        if (!FileSystem::isSDMounted()) {
+            if (!FileSystem::mountSD()) return BACKUP_ERR_NO_SD;
+        }
+        String sdPath = kbfPath.startsWith("/sd/") ? kbfPath.substring(3) : kbfPath;
+        bkp = SD.open(sdPath.c_str(), "r");
     }
-
-    File bkp = SD.open(kbfPath, "r");
     if (!bkp) return BACKUP_ERR_FILE_NOT_FOUND;
 
     // 1. Read & verify Magic Header (12 bytes)

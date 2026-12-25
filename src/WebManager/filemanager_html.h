@@ -1564,40 +1564,72 @@ const char filemanager_html[] PROGMEM = R"rawliteral(
             if (progressBar) progressBar.style.width = '0%';
 
             let uploadedCount = 0;
+            const CHUNK_SIZE = 131072; // 128 KB chunks for reliable SD/LittleFS transfers
             for (let i = 0; i < entries.length; i++) {
                 const item = entries[i];
                 const file = item.file;
                 const relPath = item.relPath;
                 const destPath = getAbsolutePath(relPath);
 
-                await new Promise((resolve) => {
-                    const xhr = new XMLHttpRequest();
-                    const formData = new FormData();
-                    formData.append("data", file, destPath);
-
-                    xhr.upload.addEventListener('progress', (e) => {
-                        if (e.lengthComputable && progressBar) {
-                            const totalPct = Math.round(((i + (e.loaded / e.total)) / entries.length) * 100);
-                            progressBar.style.width = totalPct + '%';
+                let fileOk = false;
+                if (file.size > CHUNK_SIZE) {
+                    fileOk = true;
+                    const totalSize = file.size;
+                    for (let offset = 0; offset < totalSize; offset += CHUNK_SIZE) {
+                        const chunk = file.slice(offset, Math.min(offset + CHUNK_SIZE, totalSize));
+                        let chunkSent = false;
+                        for (let attempt = 0; attempt < 3 && !chunkSent; attempt++) {
+                            const status = await new Promise((resolve) => {
+                                const xhr = new XMLHttpRequest();
+                                xhr.upload.addEventListener('progress', (e) => {
+                                    if (e.lengthComputable && progressBar) {
+                                        const doneBytes = offset + e.loaded;
+                                        const totalPct = Math.round(((i + (doneBytes / totalSize)) / entries.length) * 100);
+                                        progressBar.style.width = totalPct + '%';
+                                    }
+                                });
+                                xhr.addEventListener('load', () => resolve(xhr.status));
+                                xhr.addEventListener('error', () => resolve(0));
+                                xhr.open('POST', `/api/upload_chunk?path=${encodeURIComponent(destPath)}&offset=${offset}`, true);
+                                xhr.send(chunk);
+                            });
+                            if (status === 200) {
+                                chunkSent = true;
+                            } else if (status === 401 || status === 403) {
+                                window.location.reload();
+                                return;
+                            }
                         }
-                    });
-
-                    xhr.addEventListener('load', () => {
-                        if (xhr.status === 200) {
-                            uploadedCount++;
-                        } else if (xhr.status === 401 || xhr.status === 403) {
-                            window.location.reload();
+                        if (!chunkSent) {
+                            fileOk = false;
+                            break;
                         }
-                        resolve();
-                    });
+                    }
+                } else {
+                    fileOk = await new Promise((resolve) => {
+                        const xhr = new XMLHttpRequest();
+                        const formData = new FormData();
+                        formData.append("data", file, destPath);
 
-                    xhr.addEventListener('error', () => {
-                        resolve();
-                    });
+                        xhr.upload.addEventListener('progress', (e) => {
+                            if (e.lengthComputable && progressBar) {
+                                const totalPct = Math.round(((i + (e.loaded / e.total)) / entries.length) * 100);
+                                progressBar.style.width = totalPct + '%';
+                            }
+                        });
 
-                    xhr.open('POST', '/api/upload', true);
-                    xhr.send(formData);
-                });
+                        xhr.addEventListener('load', () => {
+                            if (xhr.status === 401 || xhr.status === 403) {
+                                window.location.reload();
+                            }
+                            resolve(xhr.status === 200);
+                        });
+                        xhr.addEventListener('error', () => resolve(false));
+                        xhr.open('POST', '/api/upload', true);
+                        xhr.send(formData);
+                    });
+                }
+                if (fileOk) uploadedCount++;
             }
 
             if (progressZone) progressZone.style.display = 'none';

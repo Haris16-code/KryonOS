@@ -125,62 +125,93 @@ bool TouchDriver::getTouchRaw(uint16_t *x, uint16_t *y) {
 }
 
 bool TouchDriver::getTouch(uint16_t *x, uint16_t *y, uint16_t threshold) {
+    // 60 Hz rate limiter to eliminate bus contention and bitbang stalls
+    static uint32_t s_lastTouchMs = 0;
+    static bool s_cachedTouched = false;
+    static uint16_t s_cachedX = 0;
+    static uint16_t s_cachedY = 0;
+
+    uint32_t now = millis();
+    if (now - s_lastTouchMs < 16) {
+        if (s_cachedTouched) {
+            if (x) *x = s_cachedX;
+            if (y) *y = s_cachedY;
+        }
+        return s_cachedTouched;
+    }
+    s_lastTouchMs = now;
+
+    uint16_t tx = 0, ty = 0;
+    bool touched = false;
+
 #if defined(TARGET_T_DECK)
     // T-Deck Plus uses factory-calibrated Goodix GT911 capacitive touch.
     // Fixed hardware coordinate mapping handles upright orientation.
-    return ::getTouch(x, y);
+    touched = ::getTouch(&tx, &ty);
 #elif defined(T_CLK_PIN) && defined(T_DIN_PIN) && defined(T_DO_PIN) && defined(T_CS_PIN)
     uint16_t rawX = 0, rawY = 0;
     if (!getTouchRaw(&rawX, &rawY)) {
+        s_cachedTouched = false;
         return false;
     }
 
     if (!hasCalData || calData[1] == 0 || calData[3] == 0) {
-        *x = constrain(map(rawX, 300, 3800, 0, 240), 0, 239);
-        *y = constrain(map(rawY, 300, 3800, 0, 320), 0, 319);
-        return true;
-    }
-#endif
-#if defined(T_CLK_PIN) && defined(T_DIN_PIN) && defined(T_DO_PIN) && defined(T_CS_PIN)
-
-    uint16_t x0 = calData[0];
-    uint16_t x1 = calData[1];
-    uint16_t y0 = calData[2];
-    uint16_t y1 = calData[3];
-    uint16_t flags = calData[4];
-
-    bool rotate   = flags & 0x01;
-    bool invert_x = flags & 0x02;
-    bool invert_y = flags & 0x04;
-
-    int16_t _dispW = tftInstance ? tftInstance->width() : 320;
-    int16_t _dispH = tftInstance ? tftInstance->height() : 240;
-
-    int32_t xx, yy;
-    if (!rotate) {
-        xx = (int32_t)((int32_t)(rawX - x0) * _dispW) / (int32_t)x1;
-        yy = (int32_t)((int32_t)(rawY - y0) * _dispH) / (int32_t)y1;
+        tx = constrain(map(rawX, 300, 3800, 0, 240), 0, 239);
+        ty = constrain(map(rawY, 300, 3800, 0, 320), 0, 319);
+        touched = true;
     } else {
-        xx = (int32_t)((int32_t)(rawY - x0) * _dispW) / (int32_t)x1;
-        yy = (int32_t)((int32_t)(rawX - y0) * _dispH) / (int32_t)y1;
+        uint16_t x0 = calData[0];
+        uint16_t x1 = calData[1];
+        uint16_t y0 = calData[2];
+        uint16_t y1 = calData[3];
+        uint16_t flags = calData[4];
+
+        bool rotate   = flags & 0x01;
+        bool invert_x = flags & 0x02;
+        bool invert_y = flags & 0x04;
+
+        int16_t _dispW = tftInstance ? tftInstance->width() : 320;
+        int16_t _dispH = tftInstance ? tftInstance->height() : 240;
+
+        int32_t xx, yy;
+        if (!rotate) {
+            xx = (int32_t)((int32_t)(rawX - x0) * _dispW) / (int32_t)x1;
+            yy = (int32_t)((int32_t)(rawY - y0) * _dispH) / (int32_t)y1;
+        } else {
+            xx = (int32_t)((int32_t)(rawY - x0) * _dispW) / (int32_t)x1;
+            yy = (int32_t)((int32_t)(rawX - y0) * _dispH) / (int32_t)y1;
+        }
+
+        if (invert_x) xx = _dispW - xx;
+        if (invert_y) yy = _dispH - yy;
+
+        if (xx < 0 || xx >= _dispW || yy < 0 || yy >= _dispH) {
+            s_cachedTouched = false;
+            return false;
+        }
+
+        tx = (uint16_t)xx;
+        ty = (uint16_t)yy;
+        touched = true;
     }
-
-    if (invert_x) xx = _dispW - xx;
-    if (invert_y) yy = _dispH - yy;
-
-    if (xx < 0 || xx >= _dispW || yy < 0 || yy >= _dispH) {
+#elif defined(TOUCH_CS)
+    if (!tftInstance) {
+        s_cachedTouched = false;
         return false;
     }
-
-    *x = (uint16_t)xx;
-    *y = (uint16_t)yy;
-    return true;
-#elif defined(TOUCH_CS)
-    if (!tftInstance) return false;
-    return tftInstance->getTouch(x, y, threshold);
+    touched = tftInstance->getTouch(&tx, &ty, threshold);
 #else
-    return false;
+    touched = false;
 #endif
+
+    s_cachedTouched = touched;
+    if (touched) {
+        s_cachedX = tx;
+        s_cachedY = ty;
+        if (x) *x = tx;
+        if (y) *y = ty;
+    }
+    return touched;
 }
 
 void TouchDriver::setTouch(uint16_t *parameters) {

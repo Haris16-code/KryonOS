@@ -1,0 +1,12 @@
+{
+    "name": "GameBoy Emulator",
+    "packageName": "com.kryonos.emulator.aot",
+    "version": "1.0.0",
+    "author": "KryonOS Team",
+    "description": "Native retro console emulator frontend for KryonOS (WAMR Xtensa AOT). Supports Game Boy (.gb/.gbc) ROMs via KryonEMU Engine with 60 FPS hardware acceleration, audio, save states, and touch/keyboard/trackball controls.",
+    "type": "Application",
+    "category": "Games",
+    "api_level": 4,
+    "main": "main.aot",
+    "allowCompanionLaunch": true
+}
