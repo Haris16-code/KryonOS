@@ -28,7 +28,6 @@ static const uint32_t PRESS_MS = 150;     // long enough for the slowest screen,
 static const uint32_t ARRIVES_MS = 500;   // a permission question ignores fingers for its first 400 ms
 static const size_t MAX_LINE = 200;
 static const size_t TRANSFER_BLOCK = 64;  // tools/board_test.py has the same number
-static const int TEXT_HEIGHT = 16;        // font 2, the font of every button in the system
 
 static uint16_t s_pressX = 0, s_pressY = 0;
 static uint32_t s_pressMs = 0;            // 0: nothing is pressed or about to be
@@ -79,20 +78,20 @@ static void press(int x, int y, int ms) {
 // The text is drawn into memory and then looked for on the screen, in any colour on any other. A test can
 // so press "BACK" without knowing where a screen of this size has it, and it finds out whether the button
 // reacts at the place where the user sees it.
-static bool findText(const String &text, int *centreX, int *centreY) {
+static bool findText(const String &text, int font, int height, int *centreX, int *centreY) {
     struct Point { int16_t x, y; };
     std::vector<Point> letters, around;
     int left = INT16_MAX, right = 0;
     {
         TFT_eSprite drawn(&tft);
         drawn.setColorDepth(16);
-        int width = tft.textWidth(text, 2) + 4;
-        if (!drawn.createSprite(width, TEXT_HEIGHT)) return false;
+        int width = tft.textWidth(text, font) + 4;
+        if (!drawn.createSprite(width, height)) return false;
         drawn.fillSprite(TFT_BLACK);
         drawn.setTextDatum(TL_DATUM);
         drawn.setTextColor(TFT_WHITE, TFT_BLACK);
-        drawn.drawString(text, 0, 0, 2);
-        for (int y = 0; y < TEXT_HEIGHT; y++) {
+        drawn.drawString(text, 0, 0, font);
+        for (int y = 0; y < height; y++) {
             for (int x = 0; x < width; x++) {
                 if (drawn.readPixel(x, y) == 0) continue;
                 letters.push_back({(int16_t)x, (int16_t)y});
@@ -102,7 +101,7 @@ static bool findText(const String &text, int *centreX, int *centreY) {
         }
         if (letters.empty()) return false;
         // Three clear columns on either side: "BACK" is not found in "BACKUP"
-        for (int y = 0; y < TEXT_HEIGHT; y++) {
+        for (int y = 0; y < height; y++) {
             for (int x = left - 3; x <= right + 3; x++) {
                 bool inside = (x >= 0 && x < width);
                 if (!inside || drawn.readPixel(x, y) == 0) around.push_back({(int16_t)x, (int16_t)y});
@@ -119,10 +118,11 @@ static bool findText(const String &text, int *centreX, int *centreY) {
     const int screenW = tft.width(), screenH = tft.height();
     uint16_t *screen = (uint16_t *)allocate(screenW * screenH * sizeof(uint16_t));
     if (!screen) return false;
+    JSBindings::waitForDisplay();
     for (int y = 0; y < screenH; y++) tft.readRect(0, y, screenW, 1, screen + y * screenW);
 
     bool found = false;
-    for (int y0 = 0; y0 <= screenH - TEXT_HEIGHT && !found; y0++) {
+    for (int y0 = 0; y0 <= screenH - height && !found; y0++) {
         for (int x0 = -left; x0 + right < screenW && !found; x0++) {
             const uint16_t *corner = screen + y0 * screenW + x0;
             const uint16_t colour = corner[letters[0].y * screenW + letters[0].x];
@@ -138,7 +138,7 @@ static bool findText(const String &text, int *centreX, int *centreY) {
             }
             if (same) {
                 *centreX = x0 + (left + right) / 2;
-                *centreY = y0 + TEXT_HEIGHT / 2;
+                *centreY = y0 + height / 2;
                 found = true;
             }
         }
@@ -158,6 +158,7 @@ static void sendScreen(int x, int y, int w, int h) {
     w = constrain(w, 1, tft.width() - x);
     h = constrain(h, 1, tft.height() - y);
     std::vector<uint16_t> row(w);
+    JSBindings::waitForDisplay();
     std::vector<uint8_t> runs(w * 3);
     std::vector<char> text(w * 4 + 32);
 
@@ -391,10 +392,13 @@ static void command(String line) {
     } else if (name == "tap" && numbers >= 2) {
         press(a, b, numbers >= 3 ? c : PRESS_MS);
         answer("ok");
-    } else if (name == "press" && arguments.length() > 0) {
+    } else if ((name == "press" || name == "find") && arguments.length() > 0) {
         int x = 0, y = 0;
-        if (!findText(arguments, &x, &y)) return answer("failed: \"" + arguments + "\" is not on the screen");
-        press(x, y, PRESS_MS);
+        // Font 2 is that of every button, and the home screen has font 1
+        if (!findText(arguments, 2, 16, &x, &y) && !findText(arguments, 1, 8, &x, &y)) {
+            return answer("failed: \"" + arguments + "\" is not on the screen");
+        }
+        if (name == "press") press(x, y, PRESS_MS);
         answer("ok " + String(x) + " " + String(y));
     } else if (name == "screen") {
         if (numbers >= 4) sendScreen(a, b, c, d);
@@ -449,7 +453,10 @@ static void readCommands() {
             String line = s_line;
             s_line = "";
             line.trim();
-            if (line.length() > 0) command(line);
+            if (line.length() > 0) {
+                command(line);
+                break; // the app has its turn before the next one, however fast that comes
+            }
         } else if (s_line.length() < MAX_LINE) {
             s_line += character;
         }
@@ -496,7 +503,8 @@ void TestConsole::loop() {
     for (const auto &app : IPCManager::getRegisteredApps()) {
         if (folder.startsWith(app.appPath)) IPCManager::setCurrentAppId(app.appId);
     }
-    HarixKernel::runFile((folder + "main.js").c_str());
+    String mainFile = FileSystem::parseJsonValue(FileSystem::readTextFile((folder + "app.json").c_str()), "main");
+    HarixKernel::runFile((folder + (mainFile.length() > 0 ? mainFile : String("main.js"))).c_str());
     sendLine("[TEST] app ended\n");
     currentState = 0; // STATE_LAUNCHER
 }

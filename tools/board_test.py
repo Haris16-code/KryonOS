@@ -17,6 +17,8 @@ Suites (all of them when none is named):
     sound       tones and files are played, and what reaches the codec is recorded and measured
     microphone  com.kryonos.microphonetest: a recording is made, fetched and measured
     benchmark   com.kryonos.benchmark, only reports the scores
+    emulator    com.kryonos.emulatortest: a game's speed, its sound, and a tone after it
+    webassembly com.kryonos.benchmark.wasm and .aot run to their end
 
 The exit code is 0 when everything passed. Needs pyserial.
 """
@@ -36,7 +38,7 @@ import zlib
 import serial
 
 TESTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "test")
-APPS = os.path.join(TESTS, "JS-Runtime-Apps")
+APPS = [os.path.join(TESTS, "JS-Runtime-Apps"), os.path.join(TESTS, "WAMR-Runtime-Apps")]
 START = 30  # seconds a board may take to start
 TRANSFER_BLOCK = 64  # bytes, as in src/Kernel/Services/TestConsole.cpp
 
@@ -206,14 +208,24 @@ class Board:
                 return False
         return True
 
+    def wait_for_text(self, text, seconds):
+        """Waits until a text is on the screen, without pressing it."""
+        end = time.time() + seconds
+        while self.ask("find " + text) is None:
+            if time.time() > end:
+                return False
+            time.sleep(0.5)
+        return True
+
     def install(self, app):
         """Copies a test app to the board, only the files that differ. Returns True if there were any."""
         changed = False
-        for folder, _, files in os.walk(os.path.join(APPS, app)):
+        apps = next(folder for folder in APPS if os.path.isdir(os.path.join(folder, app)))
+        for folder, _, files in os.walk(os.path.join(apps, app)):
             for file in sorted(files):
                 with open(os.path.join(folder, file), "rb") as f:
                     data = f.read()
-                inside = os.path.relpath(os.path.join(folder, file), APPS).replace(os.sep, "/")
+                inside = os.path.relpath(os.path.join(folder, file), apps).replace(os.sep, "/")
                 changed |= self.put(data, "/local/apps/" + inside)
         return changed
 
@@ -312,7 +324,7 @@ def suite_images(board, report, save):
             if save or not passed:
                 name = re.sub(r"[^a-z0-9]+", "_", page["page"].lower()).strip("_") + ".png"
                 save_png(os.path.join(save or ".", name), picture + [[0] * len(picture[0])] * 4 + reference)
-        board.ask("tap 5 5")
+        board.ask(f"tap {board.width // 2} {board.height // 2}")
 
 
 def suite_api(board, report, save):
@@ -441,8 +453,48 @@ def suite_microphone(board, report, save):
 
 def suite_benchmark(board, report, save):
     board.run("com.kryonos.benchmark")
+    board.press("RUN ALL BENCHMARKS")
     match = board.wait_for(r"\[KryonBench\] (.*)", 120)
     report(match is not None, "KryonBench 3D", match[1] if match else "did not finish")
+
+
+def suite_emulator(board, report, save):
+    board.run("com.kryonos.emulatortest")
+    started = board.wait_for(r"\[EmulatorTest\] (\{.*started.*\})", 15)
+    for _ in range(3):  # the first second is not a full one
+        stats = started and board.wait_for(r"\[EmulatorTest\] (\{.*fps.*\})", 5)
+    fps = json.loads(stats[1])["fps"] if stats else 0
+    report(59 <= fps <= 61, "The game runs at its own speed", f"{fps:.1f} pictures in a second")
+    sound = board.sound(600) if fps else None
+    if sound:
+        rate, played, _ = sound
+        piece = played[len(played) // 2:len(played) // 2 + rate // 50]  # a short one: the frequency is not exact
+        purest = max(range(100, 5000, 50), key=lambda frequency: purity(piece, frequency, rate))
+        report(purest == 1000 and loudness(piece) > 100, "Its tone of 1000 Hz", f"{purest} Hz, level {loudness(piece):.0f}")
+    board.ask(f"tap {board.width // 2} {board.height // 2}")
+    report(board.wait_for(r"\[TEST\] app ended", 10) is not None, "It ends", "")
+    if sound:
+        rate, played, _ = board.sound(800, "tone 880 500")
+        lasts = sections(played, rate, (880,))
+        report(480 <= lasts[880] <= 520, "A tone after it has the right pitch", f"880 Hz for {lasts[880]} ms")
+
+
+def suite_webassembly(board, report, save):
+    """The same benchmark twice. Compiled for another processor, or too large for this board, it is its .wasm that runs."""
+    for app, what in (("com.kryonos.benchmark.wasm", "KryonBench 3D as .wasm"),
+                      ("com.kryonos.benchmark.aot", "KryonBench 3D, compiled")):
+        board.run(app)
+        started = board.press("RUN ALL BENCHMARKS", 8)
+        if not started and board.press("Run .wasm"):
+            print("        not enough fast memory for the compiled program, the .wasm is offered")
+            started = board.press("RUN ALL BENCHMARKS", 8)
+        done = started and board.wait_for_text("BACK TO MENU", 120)
+        if save and done:
+            save_png(os.path.join(save, app.split(".", 2)[2].replace(".", "_") + ".png"),
+                     board.screen(0, 0, board.width, board.height))
+        board.ask(f"tap {board.width - 15} 12")
+        ended = board.wait_for(r"\[TEST\] app ended", 10)
+        report(bool(done and ended), what, "" if done and ended else "does not end" if done else "did not finish")
 
 
 def suite_screens(board, report, save):
@@ -585,7 +637,9 @@ SUITES = {"screens": (suite_screens, None), "images": (suite_images, "com.kryono
           "api": (suite_api, "com.kryonos.apitest"), "crypto": (suite_crypto, "com.kryonos.cryptotest"),
           "permissions": (suite_permissions, "com.kryonos.permissiontest"),
           "sound": (suite_sound, None), "microphone": (suite_microphone, "com.kryonos.microphonetest"),
-          "benchmark": (suite_benchmark, "com.kryonos.benchmark")}
+          "benchmark": (suite_benchmark, "com.kryonos.benchmark"),
+          "emulator": (suite_emulator, "com.kryonos.emulatortest"),
+          "webassembly": (suite_webassembly, "com.kryonos.benchmark.wasm", "com.kryonos.benchmark.aot")}
 
 
 def main():
@@ -605,8 +659,9 @@ def main():
     try:
         print(board.restart())
         for name in names:
-            if SUITES[name][1]:
-                board.install(SUITES[name][1])
+            for app in SUITES[name][1:]:
+                if app:
+                    board.install(app)
         for name in names:
             print(name)
             try:

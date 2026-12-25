@@ -36,6 +36,8 @@ These applications utilize the **KryonOS API Level 3** and require **KryonOS v3.
 | `sound` | A tone, a WAV and an MP3 file come out at the right pitch and to their end, and so does the sound of a notification. Only on boards with an ES8311 codec, which sends back what it plays; no speaker is needed. It also says how much of a tone the microphone hears. |
 | `microphone` | `com.kryonos.microphonetest` records a tone that the board plays; the file has the right length and header, and after "Deny" nothing can be heard or recorded. Only on boards with a microphone. How much of the tone is heard depends on the speaker and is only reported. |
 | `benchmark` | Reports the scores of KryonBench 3D. |
+| `emulator` | `com.kryonos.emulatortest` writes a tiny Game Boy program and runs it: 59 to 61 pictures in a second, its tone of 1000 Hz reaches the codec, and a tone after it has the right pitch. |
+| `webassembly` | KryonBench 3D runs to its end as `.wasm` and as `.aot`. Where the compiled one is for another processor, or needs more fast memory than the board has free, the `.wasm` beside it runs. |
 
 Keep your fingers off the screen meanwhile: the board also reacts to them. The tool prints a note when it sees one.
 
