@@ -321,6 +321,93 @@ Flash KryonOS directly to your supported ESP32 device from your browser. No manu
   </tbody>
 </table>
 
+<h3>LCDwiki and Guition Boards</h3>
+
+<table border="1" cellpadding="6" cellspacing="0">
+  <thead>
+    <tr>
+      <th>Board</th>
+      <th>Runtime</th>
+      <th>FastMath FPU</th>
+      <th>2D Graphics</th>
+      <th>Solid 3D Cube</th>
+      <th>Multi-Cube 9x</th>
+      <th>Complex 3D</th>
+      <th>Total Score</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td rowspan="3"><strong>LCDwiki ES3C28P</strong><br>ESP32-S3, 240x320</td>
+      <td>WAMR Interpreter (<code>.wasm</code>)</td>
+      <td>740</td>
+      <td>1,048</td>
+      <td>9,900 (66 FPS)</td>
+      <td>9,900 (66 FPS)</td>
+      <td>8,200 (41 FPS)</td>
+      <td><strong>29,788</strong></td>
+    </tr>
+    <tr>
+      <td>WAMR AOT (<code>.aot</code>)</td>
+      <td>926</td>
+      <td>1,098</td>
+      <td>9,900 (66 FPS)</td>
+      <td>9,900 (66 FPS)</td>
+      <td>10,400 (52 FPS)</td>
+      <td><strong>32,224</strong></td>
+    </tr>
+    <tr>
+      <td>JavaScript (Duktape)</td>
+      <td>411</td>
+      <td>892</td>
+      <td>10,200 (68 FPS)</td>
+      <td>10,350 (69 FPS)</td>
+      <td>3,200 (16 FPS)</td>
+      <td><strong>25,053</strong></td>
+    </tr>
+    <tr>
+      <td rowspan="2"><strong>Guition JC8048W550C</strong><br>ESP32-S3, 800x480</td>
+      <td>WAMR Interpreter (<code>.wasm</code>)</td>
+      <td>732</td>
+      <td>2,557</td>
+      <td>10,950 (73 FPS)</td>
+      <td>9,450 (63 FPS)</td>
+      <td>7,200 (36 FPS)</td>
+      <td><strong>30,889</strong></td>
+    </tr>
+    <tr>
+      <td>JavaScript (Duktape)</td>
+      <td>405</td>
+      <td>1,745</td>
+      <td>11,550 (77 FPS)</td>
+      <td>12,900 (86 FPS)</td>
+      <td>2,800 (14 FPS)</td>
+      <td><strong>29,400</strong></td>
+    </tr>
+    <tr>
+      <td rowspan="2"><strong>Guition JC4880P443C</strong><br>ESP32-P4, 480x800</td>
+      <td>WAMR Interpreter (<code>.wasm</code>)</td>
+      <td>1,517</td>
+      <td>7,092</td>
+      <td>73,650 (491 FPS)</td>
+      <td>55,650 (371 FPS)</td>
+      <td>26,400 (132 FPS)</td>
+      <td><strong>164,309</strong></td>
+    </tr>
+    <tr>
+      <td>JavaScript (Duktape)</td>
+      <td>693</td>
+      <td>4,115</td>
+      <td>72,750 (485 FPS)</td>
+      <td>82,950 (553 FPS)</td>
+      <td>5,400 (27 FPS)</td>
+      <td><strong>165,908</strong></td>
+    </tr>
+  </tbody>
+</table>
+
+<p>The two Guition boards run the <code>.wasm</code> of KryonBench in place of its <code>.aot</code>. On the JC8048W550C its 55 KB of native code do not fit into the free internal RAM, so KryonOS offers the <code>.wasm</code>; smaller <code>.aot</code> apps run there. The JC4880P443C has a RISC-V processor, and an <code>.aot</code> compiled for the ESP32-S3 is replaced by the <code>.wasm</code> beside it.</p>
+
 <h3>Understanding the 3D Benchmarks</h3>
 <ul>
   <li><strong>Solid 3D Cube:</strong> A simple 3D cube rendering test.</li>
