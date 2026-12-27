@@ -10,7 +10,9 @@
 #define ENABLE_SOUND 1
 #include "Cores/GameBoy/peanut_gb.h"
 #include "Cores/GameBoy/minigb_apu.h"
+#if !defined(KRYONOS_DISABLE_J2ME)
 #include "Cores/J2ME/kryon_j2me_port.h"
+#endif
 
 namespace KryonEmu {
 
@@ -188,8 +190,10 @@ private:
 
     // Cartridge & CPU State
     struct gb_s m_gb;
+#if !defined(KRYONOS_DISABLE_J2ME)
     KryonJ2meContext m_j2meCtx;
     bool m_j2meActive;
+#endif
     RomInfo m_romInfo;
     uint16_t m_lightSensorLux;
     std::vector<CheatEntry> m_cheats;

@@ -19,8 +19,10 @@
 #include "../Kernel/TimeManager.h"
 #include "../Kernel/Services/KryonCloud/KryonCloudAI.h"
 #include "../Kernel/Services/KryonCloud/KryonCloudManager.h"
+#if !defined(KRYONOS_DISABLE_LOCAL_AI)
 #include "../LocalAI/AIBindings.h"
 #include "../LocalAI/AIEngine.h"
+#endif
 #include "../Emulator/KryonEmuBindings.h"
 #include "../Emulator/KryonEmuEngine.h"
 #include "../FileSystem/Dialogs/FilePickerDialog.h"
@@ -1933,7 +1935,9 @@ duk_ret_t JSBindings::js_delay(duk_context *ctx) {
     if (BluetoothEngine::isEnabled()) {
         BluetoothEngine::poll();
     }
+#if !defined(KRYONOS_DISABLE_LOCAL_AI)
     LocalAI::AIEngine::getInstance().poll(ctx);
+#endif
     if (GPSEngine::isRunning()) {
         js_poll_gps(ctx);
     }
@@ -2668,7 +2672,9 @@ void JSBindings::cleanup(duk_context *ctx) {
     PWMEngine::reset();
     I2CEngine::reset();
     IPCManager::clearMessageCallback();
+#if !defined(KRYONOS_DISABLE_LOCAL_AI)
     LocalAI::AIEngine::getInstance().unload();
+#endif
     HTTPServerEngine::reset(ctx);
     for (auto* ws : g_activeWebSockets) {
         if (ws) {
@@ -6762,7 +6768,9 @@ void JSBindings::init(duk_context *ctx, TFT_eSPI *tft) {
     duk_put_prop_string(ctx, -2, "Device");
 
     // --- Native Local AI Bindings (System.ai / System.localAI / LocalAI) ---
+#if !defined(KRYONOS_DISABLE_LOCAL_AI)
     LocalAI::AIBindings::registerBindings(ctx);
+#endif
 
     // --- Native Retro Console Emulator Engine (KryonEmu / System.emu) ---
     KryonEmu::KryonEmuEngine::getInstance().init(tftInstance);

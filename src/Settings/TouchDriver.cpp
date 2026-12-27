@@ -73,7 +73,7 @@ void TouchDriver::init(TFT_eSPI *tft) {
 #if defined(T_IRQ_PIN) && (T_IRQ_PIN >= 0)
     pinMode(T_IRQ_PIN, INPUT_PULLUP);
 #endif
-#elif defined(TARGET_T_DECK)
+#elif defined(TARGET_T_DECK) || defined(TARGET_CYD_35C)
     ::initTouch();
 #elif defined(TOUCH_CS)
     if (TOUCH_CS >= 0) {
@@ -114,7 +114,7 @@ bool TouchDriver::getTouchRaw(uint16_t *x, uint16_t *y) {
         return false;
     }
     return true;
-#elif defined(TARGET_T_DECK)
+#elif defined(TARGET_T_DECK) || defined(TARGET_CYD_35C)
     return ::getTouchRaw(x, y);
 #elif defined(TOUCH_CS)
     if (!tftInstance) return false;
@@ -144,9 +144,9 @@ bool TouchDriver::getTouch(uint16_t *x, uint16_t *y, uint16_t threshold) {
     uint16_t tx = 0, ty = 0;
     bool touched = false;
 
-#if defined(TARGET_T_DECK)
-    // T-Deck Plus uses factory-calibrated Goodix GT911 capacitive touch.
-    // Fixed hardware coordinate mapping handles upright orientation.
+#if defined(TARGET_T_DECK) || defined(TARGET_CYD_35C)
+    // Goodix GT911 factory-calibrated capacitive touch.
+    // Hardware-specific coordinate mapping is handled in BoardConfig.cpp.
     touched = ::getTouch(&tx, &ty);
 #elif defined(T_CLK_PIN) && defined(T_DIN_PIN) && defined(T_DO_PIN) && defined(T_CS_PIN)
     uint16_t rawX = 0, rawY = 0;
@@ -257,7 +257,18 @@ static void drawCornerArrow(TFT_eSPI *tft, uint8_t corner, uint8_t size, uint32_
 }
 
 void TouchDriver::calibrateTouch(uint16_t *parameters, uint32_t color_fg, uint32_t color_bg, uint8_t size) {
-#if (defined(T_CLK_PIN) && defined(T_DIN_PIN) && defined(T_DO_PIN) && defined(T_CS_PIN)) || defined(TARGET_T_DECK)
+#if defined(TARGET_CYD_35C)
+    // GT911 capacitive touch on ESP32-3248S035C is factory-calibrated.
+    if (parameters) {
+        parameters[0] = 0;
+        parameters[1] = tftInstance ? tftInstance->width() : 320;
+        parameters[2] = 0;
+        parameters[3] = tftInstance ? tftInstance->height() : 480;
+        parameters[4] = 0;
+    }
+    setTouch(parameters);
+    return;
+#elif (defined(T_CLK_PIN) && defined(T_DIN_PIN) && defined(T_DO_PIN) && defined(T_CS_PIN)) || defined(TARGET_T_DECK)
     if (!tftInstance) return;
 
     int16_t _width = tftInstance->width();

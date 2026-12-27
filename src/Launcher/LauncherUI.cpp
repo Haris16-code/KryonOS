@@ -713,6 +713,134 @@ void LauncherUI::drawGridPage(TFT_eSprite* spr, uint16_t* sprBuf, int sprW, int 
     }
 }
 
+#if defined(TARGET_CYD_35C)
+// Direct-to-TFT fallback for ESP32-3248S035C (no PSRAM: 320x428x2 = 274KB sprite fails to allocate)
+static void drawGridPageDirect(TFT_eSPI* dst, int topBarH, int gridW, int gridH, int page,
+                               int totalUserApps, int selIdx,
+                               const String* names, const String* iconPaths,
+                               const uint16_t* iconBgs, const bool* hasIconBgs) {
+    if (!dst) return;
+    GridMetrics m = computeMetrics(dst);
+    int totalItems = SYS_APP_COUNT + totalUserApps;
+    int start = page * m.perPage;
+
+    static const char* sysNames[SYS_APP_COUNT] = {
+        "App Store", "App Installer", "KryonCloud", "Web Browser", "Help", "WebServer", "Settings"
+    };
+
+    const uint16_t C_BG = 0x0821;
+    const uint16_t C_SEL = 0x1925;
+
+    dst->resetViewport();
+    dst->setSwapBytes(false);
+    dst->fillRect(0, topBarH, gridW, gridH, C_BG);
+
+    for (int slot = 0; slot < m.perPage; slot++) {
+        int idx = start + slot;
+        if (idx >= totalItems) break;
+
+        int col = slot % m.cols;
+        int row = slot / m.cols;
+        int cellX = m.gridStartX + col * m.cellW;
+        int cellY = topBarH + m.gridStartY + row * m.cellH;
+
+        bool isSel = s_showSelector && (idx == selIdx);
+        const char* rawLabel = (idx < SYS_APP_COUNT) ? sysNames[idx] : names[idx - SYS_APP_COUNT].c_str();
+        const String& iconPath = (idx < SYS_APP_COUNT) ? String("") : iconPaths[idx - SYS_APP_COUNT];
+
+        if (isSel) {
+            dst->fillRoundRect(cellX + 2, cellY + 1, m.cellW - 4, m.cellH - 3, 8, C_SEL);
+            dst->drawRoundRect(cellX + 2, cellY + 1, m.cellW - 4, m.cellH - 3, 8, TFT_CYAN);
+        }
+
+        int ix = cellX + (m.cellW - m.iconSize) / 2;
+        int iy = cellY + 4;
+        int cornerR = max(6, m.iconSize / 5);
+        uint16_t* iconPx = getOrLoadCachedIcon(idx, m.iconSize, iconPath);
+        if (iconPx) {
+            if (idx == 3) {
+                dst->fillRoundRect(ix, iy, m.iconSize, m.iconSize, cornerR, BROWSER_ICON_BG);
+            } else if (idx >= SYS_APP_COUNT) {
+                int uIdx = idx - SYS_APP_COUNT;
+                uint16_t accent = pickAccentColor(rawLabel);
+                if (hasIconBgs[uIdx]) {
+                    dst->fillRoundRect(ix, iy, m.iconSize, m.iconSize, cornerR, iconBgs[uIdx]);
+                } else {
+                    dst->fillRoundRect(ix, iy, m.iconSize, m.iconSize, cornerR, 0x10A3);
+                    dst->drawRoundRect(ix, iy, m.iconSize, m.iconSize, cornerR, accent);
+                }
+            }
+            dst->setSwapBytes(true);
+            dst->pushImage(ix, iy, m.iconSize, m.iconSize, iconPx, (uint16_t)0x0000);
+            dst->setSwapBytes(false);
+        } else {
+            uint16_t accent = (idx < SYS_APP_COUNT) ? TFT_GREEN : pickAccentColor(rawLabel);
+            bool hasCustomBg = (idx >= SYS_APP_COUNT) && hasIconBgs[idx - SYS_APP_COUNT];
+            uint16_t tileBg = hasCustomBg ? iconBgs[idx - SYS_APP_COUNT] : 0x10A3;
+            uint16_t borderCol = hasCustomBg ? tileBg : accent;
+            uint16_t textCol = hasCustomBg ? TFT_WHITE : accent;
+            dst->fillRoundRect(ix, iy, m.iconSize, m.iconSize, cornerR, borderCol);
+            dst->fillRoundRect(ix + 2, iy + 2, m.iconSize - 4, m.iconSize - 4, max(4, cornerR - 2), tileBg);
+            char mono[2] = { 'A', '\0' };
+            if (rawLabel[0]) {
+                char c = rawLabel[0];
+                if (c >= 'a' && c <= 'z') c = (char)(c - 32);
+                mono[0] = c;
+            }
+            dst->setTextDatum(MC_DATUM);
+            dst->setTextColor(textCol, tileBg);
+            dst->drawString(mono, ix + m.iconSize / 2, iy + m.iconSize / 2, 2);
+        }
+
+        int labelTopY = iy + m.iconSize + 3;
+        int availTextH = (cellY + m.cellH - 2) - labelTopY;
+        int lineStep = 10;
+        int maxLines = max(1, min(3, availTextH / lineStep));
+        int lineMaxChars = max(6, min(22, (m.cellW - 4) / 6));
+
+        dst->setTextDatum(TC_DATUM);
+        dst->setTextColor(isSel ? TFT_WHITE : TFT_LIGHTGREY, isSel ? C_SEL : C_BG);
+
+        const char* p = rawLabel;
+        for (int line = 0; line < maxLines && *p; line++) {
+            while (*p == ' ') p++;
+            if (!*p) break;
+
+            int take = 0;
+            int lastBreak = -1;
+            while (p[take] && take < lineMaxChars) {
+                if (p[take] == ' ' || p[take] == '-' || p[take] == '_') {
+                    lastBreak = take;
+                }
+                take++;
+            }
+
+            bool hasMore = (p[take] != '\0');
+            if (hasMore && line < maxLines - 1 && lastBreak > 0) {
+                take = (p[lastBreak] == ' ') ? lastBreak : (lastBreak + 1);
+            }
+
+            char lineBuf[24];
+            memcpy(lineBuf, p, (size_t)take);
+            lineBuf[take] = '\0';
+
+            while (take > 0 && lineBuf[take - 1] == ' ') {
+                lineBuf[--take] = '\0';
+            }
+
+            if (line == maxLines - 1 && p[take] != '\0' && take >= lineMaxChars && lineMaxChars > 1) {
+                lineBuf[lineMaxChars - 1] = '.';
+                lineBuf[lineMaxChars] = '\0';
+            }
+
+            dst->drawString(lineBuf, cellX + m.cellW / 2, labelTopY + line * lineStep, 1);
+            p += take;
+        }
+    }
+    dst->setTextDatum(TL_DATUM);
+}
+#endif
+
 static int ensurePageSprite(TFT_eSPI* tft, int page, int gridW, int gridH, int currentPg, int selIdx) {
     int wantSel = s_showSelector ? selIdx : -1;
     for (int i = 0; i < 2; i++) {
@@ -790,6 +918,14 @@ void LauncherUI::drawGridFrame(bool drawTopBar, bool drawDock) {
     }
 
     int gridH = m.sh - m.topBarH - m.dockH;
+#if defined(TARGET_CYD_35C)
+    // ESP32-3248S035C has no PSRAM; skip 274KB sprite allocation attempts and draw directly
+    if (!s_isDragging && fabsf(s_gridAnimX - (float)(-currentPage * m.sw)) < 0.5f) {
+        drawGridPageDirect(tftInstance, m.topBarH, m.sw, gridH, currentPage,
+                           appCount, selectedIndex, appNames, appIconPaths, appIconBg, appHasIconBg);
+    }
+    return;
+#endif
     if (!s_gridSprite) {
         s_gridSprite = new TFT_eSprite(tftInstance);
         if (s_gridSprite) {

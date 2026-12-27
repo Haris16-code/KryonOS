@@ -25,7 +25,11 @@ String OTAManager::getBoardTargetName() {
 #elif defined(TARGET_T_HMI)
     return "lilygo-t-hmi";
 #elif defined(TARGET_CYD)
+#if defined(TARGET_CYD_35C)
+    return "esp32-cyd-35c";
+#else
     return "esp32-cyd-28";
+#endif
 #elif defined(CONFIG_IDF_TARGET_ESP32S3) || (ARDUINO_USB_CDC_ON_BOOT == 1)
     return "esp32-s3-devkitc-1-n16r8";
 #else

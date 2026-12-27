@@ -189,11 +189,13 @@ void SettingsUI::draw() {
         tftInstance->drawString("Touch Calibrator", col1X + btnW / 2, y + btnH / 2, 2);
 
         // Row 5
+#if !defined(KRYONOS_DISABLE_OTA)
         y += btnH + rowGap;
         int fullW = sw - 20;
         tftInstance->fillRoundRect(col0X, y, fullW, btnH, 4, TFT_RED);
         tftInstance->setTextColor(TFT_WHITE, TFT_RED);
         tftInstance->drawString("System Updates", col0X + fullW / 2, y + btnH / 2, 2);
+#endif
 
         // Touch Footer
         tftInstance->drawRoundRect(5, sh - 28, sw - 10, 24, 4, TFT_WHITE);
@@ -257,11 +259,13 @@ void SettingsUI::draw() {
         tftInstance->drawString("Calibrator", col1X + btnW / 2, y + btnH / 2, 2);
 
         // Row 5
+#if !defined(KRYONOS_DISABLE_OTA)
         y += btnH + rowGap;
         int fullW = sw - 20;
         tftInstance->fillRoundRect(col0X, y, fullW, btnH, 4, TFT_RED);
         tftInstance->setTextColor(TFT_WHITE, TFT_RED);
         tftInstance->drawString("Updates", col0X + fullW / 2, y + btnH / 2, 2);
+#endif
 
         // Touch Footer
         tftInstance->drawRoundRect(5, sh - 34, sw - 10, 28, 5, TFT_WHITE);
@@ -310,11 +314,13 @@ void SettingsUI::handleTouch(uint16_t x, uint16_t y) {
     }
 
     // Row 5: System Updates (full width)
+#if !defined(KRYONOS_DISABLE_OTA)
     int r5y = yStart + 5 * (btnH + rowGap);
     if (y >= r5y && y <= r5y + btnH) {
         currentState = 12; // STATE_UPDATER_MANUAL
         return;
     }
+#endif
 
     // Bottom Nav: EXIT
     if (y >= sh - 35) {
