@@ -371,7 +371,7 @@ pio run -e lilygo-t-hmi -t upload        # LilyGO T-HMI
 </table>
 
 <p align="center">
-  <a href="https://github.com/Haris16-code/KryonOS/wiki">
+  <a href="https://kryonos.harislab.tech/docs">
     <strong>Visit the KryonOS Documentation →</strong>
   </a>
 </p>
