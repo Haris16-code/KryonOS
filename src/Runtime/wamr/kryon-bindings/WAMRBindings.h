@@ -23,6 +23,7 @@ public:
     static String getActiveFilePath();
     static TFT_eSPI* getTFT() { return s_tft; }
     static TFT_eSprite* getActiveSprite();
+    static void waitForDisplay(); // JSBindings::waitForDisplay() waits for both runtimes
     static bool checkSandboxPath(const char* rawPath, String& outResolved);
 
     // Home Launcher Role Registry (WAMR .wasm only)

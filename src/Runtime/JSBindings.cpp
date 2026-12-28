@@ -27,6 +27,7 @@
 #include "../Emulator/KryonEmuBindings.h"
 #include "../Emulator/KryonEmuEngine.h"
 #include "../FileSystem/Dialogs/FilePickerDialog.h"
+#include "wamr/kryon-bindings/WAMRBindings.h"
 #include "../Hal/Boards/Board.h"
 #include "../Hal/Bluetooth/BluetoothEngine.h"
 #include "../Hal/GPS/GPSEngine.h"
@@ -1163,6 +1164,11 @@ static void asyncPushInit() {
 static void waitDisplayIdle() {
     if (!s_asyncOK) return;
     if (xSemaphoreTake(s_pushIdle, portMAX_DELAY) == pdTRUE) xSemaphoreGive(s_pushIdle);
+}
+
+void JSBindings::waitForDisplay() {
+    waitDisplayIdle();
+    WAMRBindings::waitForDisplay();
 }
 
 // Queue a frame. Returns false if async is unavailable (caller must push synchronously).
@@ -2812,6 +2818,7 @@ static PermissionAnswer promptPermission(const char* title, const char* request,
     int btn3Y = btn2Y + btnStep;
 
     // Draw native modal dialog (centered)
+    JSBindings::waitForDisplay();
     tft->fillRoundRect(boxX, boxY, boxW, boxH, 8, TFT_DARKGREY);
     tft->drawRoundRect(boxX, boxY, boxW, boxH, 8, borderColor);
 
@@ -2922,6 +2929,7 @@ bool JSBindings::promptEnableGPSMasterSwitch() {
     int boxY = (sh - boxH) / 2;
     int cx = sw / 2;
 
+    waitForDisplay();
     tft->fillRoundRect(boxX, boxY, boxW, boxH, 8, TFT_DARKGREY);
     tft->drawRoundRect(boxX, boxY, boxW, boxH, 8, TFT_CYAN);
 
@@ -3558,6 +3566,7 @@ duk_ret_t JSBindings::js_prompt(duk_context *ctx) {
     const char *initialText = "";
     if (duk_is_string(ctx, 1)) initialText = duk_require_string(ctx, 1);
 
+    waitForDisplay();
     String result = MyKeyboard::getString(String(initialText), String(promptMsg));
     
     duk_push_string(ctx, result.c_str());
