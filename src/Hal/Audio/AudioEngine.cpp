@@ -27,6 +27,7 @@
 #define DMA_BUF_LEN         512
 
 static bool s_i2s_installed = false;
+static bool s_start_failed = false; // not tried again for every sound
 static TaskHandle_t s_audio_task_handle = nullptr;
 static SemaphoreHandle_t s_audio_mutex = nullptr;
 static uint8_t* s_raw_chunk = nullptr;
@@ -118,6 +119,7 @@ static void playOut() {
 bool AudioEngine::init() {
 #if defined(AUDIO_ENGINE_HAS_OUTPUT)
     if (s_i2s_installed) return true;
+    if (s_start_failed) return false;
 
 #if !defined(BOARD_SOUND_IN_BOARD_LAYER)
     // 1. Ensure peripheral power rail is energized
@@ -132,12 +134,16 @@ bool AudioEngine::init() {
     // Default audio config: 44.1kHz 16-bit stereo slot mode
     if (!setupI2S(44100, 16, 2)) {
         Serial.println("[AudioEngine] I2S Driver setup failed!");
+        s_start_failed = true;
         return false;
     }
 
 #if defined(BOARD_SOUND_IN_BOARD_LAYER)
     if (!initSound()) {
         Serial.println("[AudioEngine] Board sound hardware init failed!");
+        i2s_driver_uninstall(I2S_PORT);
+        s_i2s_installed = false;
+        s_start_failed = true;
         return false;
     }
 #endif
@@ -176,7 +182,7 @@ bool AudioEngine::init() {
 
 bool AudioEngine::isSupported() {
 #if defined(AUDIO_ENGINE_HAS_OUTPUT)
-    return true;
+    return !s_start_failed;
 #else
     return false;
 #endif
