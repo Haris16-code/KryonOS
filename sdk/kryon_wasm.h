@@ -243,6 +243,9 @@ KRYON_IMPORT("deviceGetName")           int32_t kryon_deviceGetName(char* outBuf
 KRYON_IMPORT("deviceHasTrackball")      int32_t kryon_deviceHasTrackball(void);
 KRYON_IMPORT("deviceHasKeyboard")       int32_t kryon_deviceHasKeyboard(void);
 KRYON_IMPORT("deviceHasSpeaker")        int32_t kryon_deviceHasSpeaker(void);
+KRYON_IMPORT("deviceHasMicrophone")     int32_t kryon_deviceHasMicrophone(void);
+KRYON_IMPORT("deviceHasRGB")            int32_t kryon_deviceHasRGB(void);
+KRYON_IMPORT("deviceSetRGB")            int32_t kryon_deviceSetRGB(int32_t r, int32_t g, int32_t b);
 KRYON_IMPORT("deviceHasTouch")          int32_t kryon_deviceHasTouch(void);
 KRYON_IMPORT("deviceHasBattery")        int32_t kryon_deviceHasBattery(void);
 KRYON_IMPORT("deviceGetBatteryPercent") int32_t kryon_deviceGetBatteryPercent(void);
@@ -250,6 +253,12 @@ KRYON_IMPORT("deviceGetBatteryVoltage") float   kryon_deviceGetBatteryVoltage(vo
 KRYON_IMPORT("deviceIsCharging")        int32_t kryon_deviceIsCharging(void);
 KRYON_IMPORT("deviceSetBrightness")     void    kryon_deviceSetBrightness(int32_t lvl);
 KRYON_IMPORT("deviceGetBrightness")     int32_t kryon_deviceGetBrightness(void);
+
+KRYON_IMPORT("micIsAvailable")          int32_t kryon_micIsAvailable(void);
+KRYON_IMPORT("micGetLevel")             int32_t kryon_micGetLevel(void);
+KRYON_IMPORT("micRecord")               int32_t kryon_micRecord(const char* path, int32_t seconds);
+KRYON_IMPORT("micIsRecording")          int32_t kryon_micIsRecording(void);
+KRYON_IMPORT("micStop")                 void    kryon_micStop(void);
 
 KRYON_IMPORT("mathSin")         float kryon_mathSin(float x);
 KRYON_IMPORT("mathCos")         float kryon_mathCos(float x);

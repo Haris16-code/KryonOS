@@ -97,3 +97,20 @@ pio run -e lilygo-t-hmi
 ```powershell
 pio run -e esp32-cyd-28
 ```
+
+### Build for LCDwiki ES3C28P (ESP32-S3, 240x320 SPI, FT6336, ES8311 + Mic, RGB LED):
+```powershell
+pio run -e lcdwiki-es3c28p
+```
+
+### Build for Guition JC8048W550C (ESP32-S3, 800x480 16-bit RGB, GT911, I2S Audio):
+```powershell
+pio run -e guition-jc8048w550c
+```
+
+### Build for Guition JC4880P443C (ESP32-P4 RISC-V, 480x800 MIPI-DSI, GT911, ES8311 + Mic, SDMMC):
+Uses `pioarduino/platform-espressif32` (Arduino Core 3). Use a separate `PLATFORMIO_CORE_DIR` so it does not collide with `espressif32 @ 7.1.3`:
+```powershell
+$env:PLATFORMIO_CORE_DIR = "$env:USERPROFILE\.platformio-p4"
+pio run -e guition-jc4880p443c
+```

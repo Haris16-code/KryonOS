@@ -6,6 +6,7 @@
 #include "../Hal/I2C/I2CEngine.h"
 #include "../Hal/Crypto/CryptoEngine.h"
 #include "../Hal/Audio/AudioEngine.h"
+#include "../Hal/Microphone/Microphone.h"
 #include "../Hal/Graphics/ImageRenderer.h"
 #include "../Hal/Graphics/Kryon3DEngine.h"
 #include "../Kernel/Services/NotificationManager.h"
@@ -2242,7 +2243,7 @@ duk_ret_t JSBindings::js_net_get(duk_context *ctx) {
         return 1;
     }
 
-    HttpResponse res = NetworkClient::request("GET", url, "", headers, timeoutMs);
+    HttpResponse res = KryonHttpClient::request("GET", url, "", headers, timeoutMs);
     duk_push_object(ctx);
     duk_push_int(ctx, res.status); duk_put_prop_string(ctx, -2, "status");
     duk_push_string(ctx, res.body.c_str()); duk_put_prop_string(ctx, -2, "body");
@@ -2273,7 +2274,7 @@ duk_ret_t JSBindings::js_net_post(duk_context *ctx) {
         return 1;
     }
 
-    HttpResponse res = NetworkClient::request("POST", url, body, headers, timeoutMs);
+    HttpResponse res = KryonHttpClient::request("POST", url, body, headers, timeoutMs);
     duk_push_object(ctx);
     duk_push_int(ctx, res.status); duk_put_prop_string(ctx, -2, "status");
     duk_push_string(ctx, res.body.c_str()); duk_put_prop_string(ctx, -2, "body");
@@ -2304,7 +2305,7 @@ duk_ret_t JSBindings::js_net_put(duk_context *ctx) {
         return 1;
     }
 
-    HttpResponse res = NetworkClient::request("PUT", url, body, headers, timeoutMs);
+    HttpResponse res = KryonHttpClient::request("PUT", url, body, headers, timeoutMs);
     duk_push_object(ctx);
     duk_push_int(ctx, res.status); duk_put_prop_string(ctx, -2, "status");
     duk_push_string(ctx, res.body.c_str()); duk_put_prop_string(ctx, -2, "body");
@@ -2330,7 +2331,7 @@ duk_ret_t JSBindings::js_net_delete(duk_context *ctx) {
         return 1;
     }
 
-    HttpResponse res = NetworkClient::request("DELETE", url, "", headers, timeoutMs);
+    HttpResponse res = KryonHttpClient::request("DELETE", url, "", headers, timeoutMs);
     duk_push_object(ctx);
     duk_push_int(ctx, res.status); duk_put_prop_string(ctx, -2, "status");
     duk_push_string(ctx, res.body.c_str()); duk_put_prop_string(ctx, -2, "body");
@@ -2386,7 +2387,7 @@ duk_ret_t JSBindings::js_net_request(duk_context *ctx) {
         return 1;
     }
 
-    HttpResponse res = NetworkClient::request(method, url, body, headers, timeoutMs);
+    HttpResponse res = KryonHttpClient::request(method, url, body, headers, timeoutMs);
     duk_push_object(ctx);
     duk_push_int(ctx, res.status); duk_put_prop_string(ctx, -2, "status");
     duk_push_string(ctx, res.body.c_str()); duk_put_prop_string(ctx, -2, "body");
@@ -2422,7 +2423,7 @@ duk_ret_t JSBindings::js_net_downloadFile(duk_context *ctx) {
         };
     }
 
-    bool success = NetworkClient::downloadFile(url, destPath, progressCb, timeoutMs);
+    bool success = KryonHttpClient::downloadFile(url, destPath, progressCb, timeoutMs);
     duk_push_boolean(ctx, success);
     return 1;
 }
@@ -4073,6 +4074,136 @@ duk_ret_t JSBindings::js_speaker_isMuted(duk_context *ctx) {
 }
 
 // =====================================================
+// Microphone Bindings
+// =====================================================
+
+static std::vector<String> s_sessionMicPackages;
+static bool s_microphoneDenied = false;
+
+static bool isMicPermissionPersisted(const String& pkg) {
+    if (pkg.length() == 0) return false;
+    String path = "/local/system/app_permissions.json";
+    if (!FileSystem::exists(path.c_str())) return false;
+    String content = FileSystem::readTextFile(path.c_str());
+    if (content.length() == 0) return false;
+    JsonDocument doc;
+    if (deserializeJson(doc, content)) return false;
+    JsonArray arr = doc[pkg].as<JsonArray>();
+    if (arr.isNull()) return false;
+    for (JsonVariant v : arr) {
+        if (v.as<String>() == "microphone") return true;
+    }
+    return false;
+}
+
+static void persistMicPermission(const String& pkg) {
+    if (pkg.length() == 0) return;
+    String path = "/local/system/app_permissions.json";
+    JsonDocument doc;
+    if (FileSystem::exists(path.c_str())) {
+        String existing = FileSystem::readTextFile(path.c_str());
+        deserializeJson(doc, existing);
+    }
+    JsonArray arr = doc[pkg].to<JsonArray>();
+    bool found = false;
+    for (JsonVariant v : arr) {
+        if (v.as<String>() == "microphone") { found = true; break; }
+    }
+    if (!found) arr.add("microphone");
+    String out;
+    serializeJson(doc, out);
+    FileSystem::writeTextFile(path.c_str(), out.c_str());
+}
+
+bool JSBindings::checkMicrophonePermission() {
+    String pkg = getAppPackageName();
+    for (const auto& p : s_sessionMicPackages) {
+        if (p == pkg) return true;
+    }
+    if (isMicPermissionPersisted(pkg)) return true;
+
+    TFT_eSPI* tft = JSBindings::getTFT();
+    if (!tft) return false;
+    int sw = tft->width(), sh = tft->height();
+    int boxW = 240, boxH = 165;
+    int boxX = (sw - boxW) / 2, boxY = (sh - boxH) / 2, cx = sw / 2;
+
+    tft->fillRoundRect(boxX, boxY, boxW, boxH, 8, TFT_DARKGREY);
+    tft->drawRoundRect(boxX, boxY, boxW, boxH, 8, TFT_YELLOW);
+    tft->setTextDatum(MC_DATUM);
+    tft->setTextColor(TFT_WHITE, TFT_DARKGREY);
+    tft->drawString("Microphone Permission", cx, boxY + 20, 2);
+    tft->setTextColor(TFT_LIGHTGREY, TFT_DARKGREY);
+    tft->drawString("Allow app to use the", cx, boxY + 46, 2);
+    tft->drawString("microphone?", cx, boxY + 64, 2);
+
+    int btnW = 100, btnH = 26, row1Y = boxY + 86, row2Y = boxY + 122;
+    int btn1X = boxX + 12, btn2X = boxX + boxW - btnW - 12;
+    tft->fillRoundRect(btn1X, row1Y, btnW, btnH, 4, TFT_GREEN);
+    tft->setTextColor(TFT_BLACK, TFT_GREEN);
+    tft->drawString("Allow Once", btn1X + btnW / 2, row1Y + btnH / 2, 2);
+    tft->fillRoundRect(btn2X, row1Y, btnW, btnH, 4, TFT_CYAN);
+    tft->setTextColor(TFT_BLACK, TFT_CYAN);
+    tft->drawString("Always Allow", btn2X + btnW / 2, row1Y + btnH / 2, 2);
+    tft->fillRoundRect(boxX + 40, row2Y, boxW - 80, btnH, 4, TFT_RED);
+    tft->setTextColor(TFT_WHITE, TFT_RED);
+    tft->drawString("Deny", cx, row2Y + btnH / 2, 2);
+
+    uint16_t tx = 0, ty = 0;
+    while (TouchDriver::getTouch(&tx, &ty)) { delay(10); esp_task_wdt_reset(); }
+    while (true) {
+        if (TouchDriver::getTouch(&tx, &ty)) {
+            if (tx >= btn1X && tx <= btn1X + btnW && ty >= row1Y && ty <= row1Y + btnH) {
+                while (TouchDriver::getTouch(&tx, &ty)) { delay(10); esp_task_wdt_reset(); }
+                s_sessionMicPackages.push_back(pkg);
+                return true;
+            } else if (tx >= btn2X && tx <= btn2X + btnW && ty >= row1Y && ty <= row1Y + btnH) {
+                while (TouchDriver::getTouch(&tx, &ty)) { delay(10); esp_task_wdt_reset(); }
+                s_sessionMicPackages.push_back(pkg);
+                persistMicPermission(pkg);
+                return true;
+            } else if (tx >= boxX + 40 && tx <= boxX + boxW - 40 && ty >= row2Y && ty <= row2Y + btnH) {
+                while (TouchDriver::getTouch(&tx, &ty)) { delay(10); esp_task_wdt_reset(); }
+                s_microphoneDenied = true;
+                return false;
+            }
+        }
+        delay(20);
+        esp_task_wdt_reset();
+    }
+}
+
+duk_ret_t JSBindings::js_microphone_isAvailable(duk_context *ctx) {
+    duk_push_boolean(ctx, Microphone::isAvailable());
+    return 1;
+}
+
+duk_ret_t JSBindings::js_microphone_getLevel(duk_context *ctx) {
+    bool allowed = Microphone::isAvailable() && !s_microphoneDenied && checkMicrophonePermission();
+    duk_push_int(ctx, allowed ? Microphone::getLevel() : 0);
+    return 1;
+}
+
+duk_ret_t JSBindings::js_microphone_record(duk_context *ctx) {
+    const char* rawPath = duk_require_string(ctx, 0);
+    int seconds = duk_require_int(ctx, 1);
+    String resolved;
+    bool allowed = seconds > 0 && Microphone::isAvailable() && checkMicrophonePermission() && checkStoragePath(rawPath, resolved);
+    duk_push_boolean(ctx, allowed && Microphone::record(resolved.c_str(), (uint32_t)seconds));
+    return 1;
+}
+
+duk_ret_t JSBindings::js_microphone_isRecording(duk_context *ctx) {
+    duk_push_boolean(ctx, Microphone::isRecording());
+    return 1;
+}
+
+duk_ret_t JSBindings::js_microphone_stop(duk_context *ctx) {
+    Microphone::stop();
+    return 0;
+}
+
+// =====================================================
 // Device Information Bindings
 // =====================================================
 
@@ -4093,6 +4224,25 @@ duk_ret_t JSBindings::js_device_hasKeyboard(duk_context *ctx) {
 
 duk_ret_t JSBindings::js_device_hasSpeaker(duk_context *ctx) {
     duk_push_boolean(ctx, hasSpeaker());
+    return 1;
+}
+
+duk_ret_t JSBindings::js_device_hasMicrophone(duk_context *ctx) {
+    duk_push_boolean(ctx, Microphone::isAvailable());
+    return 1;
+}
+
+duk_ret_t JSBindings::js_device_hasRGB(duk_context *ctx) {
+    duk_push_boolean(ctx, hasRGBLED());
+    return 1;
+}
+
+duk_ret_t JSBindings::js_device_setRGB(duk_context *ctx) {
+    int r = constrain(duk_require_int(ctx, 0), 0, 255);
+    int g = constrain(duk_require_int(ctx, 1), 0, 255);
+    int b = constrain(duk_require_int(ctx, 2), 0, 255);
+    if (hasRGBLED()) setRGBLED((uint8_t)r, (uint8_t)g, (uint8_t)b);
+    duk_push_boolean(ctx, hasRGBLED());
     return 1;
 }
 
@@ -6298,12 +6448,24 @@ void JSBindings::init(duk_context *ctx, TFT_eSPI *tft) {
     duk_push_c_function(ctx, js_speaker_isMuted, 0); duk_put_prop_string(ctx, -2, "isMuted");
     duk_put_prop_string(ctx, -2, "speaker");
 
+    // System.microphone sub-object
+    duk_push_object(ctx);
+    duk_push_c_function(ctx, js_microphone_isAvailable, 0); duk_put_prop_string(ctx, -2, "isAvailable");
+    duk_push_c_function(ctx, js_microphone_getLevel, 0); duk_put_prop_string(ctx, -2, "getLevel");
+    duk_push_c_function(ctx, js_microphone_record, 2); duk_put_prop_string(ctx, -2, "record");
+    duk_push_c_function(ctx, js_microphone_isRecording, 0); duk_put_prop_string(ctx, -2, "isRecording");
+    duk_push_c_function(ctx, js_microphone_stop, 0); duk_put_prop_string(ctx, -2, "stop");
+    duk_put_prop_string(ctx, -2, "microphone");
+
     // System.device sub-object
     duk_push_object(ctx);
     duk_push_c_function(ctx, js_device_getName, 0); duk_put_prop_string(ctx, -2, "getName");
     duk_push_c_function(ctx, js_device_hasTrackball, 0); duk_put_prop_string(ctx, -2, "hasTrackball");
     duk_push_c_function(ctx, js_device_hasKeyboard, 0); duk_put_prop_string(ctx, -2, "hasKeyboard");
     duk_push_c_function(ctx, js_device_hasSpeaker, 0); duk_put_prop_string(ctx, -2, "hasSpeaker");
+    duk_push_c_function(ctx, js_device_hasMicrophone, 0); duk_put_prop_string(ctx, -2, "hasMicrophone");
+    duk_push_c_function(ctx, js_device_hasRGB, 0); duk_put_prop_string(ctx, -2, "hasRGB");
+    duk_push_c_function(ctx, js_device_setRGB, 3); duk_put_prop_string(ctx, -2, "setRGB");
     duk_push_c_function(ctx, js_device_hasTouch, 0); duk_put_prop_string(ctx, -2, "hasTouch");
     duk_push_c_function(ctx, js_device_hasBattery, 0); duk_put_prop_string(ctx, -2, "hasBattery");
     duk_push_c_function(ctx, js_device_getBatteryPercent, 0); duk_put_prop_string(ctx, -2, "getBatteryPercent");
@@ -6700,6 +6862,15 @@ void JSBindings::init(duk_context *ctx, TFT_eSPI *tft) {
     duk_push_c_function(ctx, js_speaker_isMuted, 0); duk_put_prop_string(ctx, -2, "isMuted");
     duk_put_prop_string(ctx, -2, "Audio");
 
+    // --- Global Microphone Object ---
+    duk_push_object(ctx); // Microphone
+    duk_push_c_function(ctx, js_microphone_isAvailable, 0); duk_put_prop_string(ctx, -2, "isAvailable");
+    duk_push_c_function(ctx, js_microphone_getLevel, 0); duk_put_prop_string(ctx, -2, "getLevel");
+    duk_push_c_function(ctx, js_microphone_record, 2); duk_put_prop_string(ctx, -2, "record");
+    duk_push_c_function(ctx, js_microphone_isRecording, 0); duk_put_prop_string(ctx, -2, "isRecording");
+    duk_push_c_function(ctx, js_microphone_stop, 0); duk_put_prop_string(ctx, -2, "stop");
+    duk_put_prop_string(ctx, -2, "Microphone");
+
     // --- Global Image & Display API ---
     duk_push_c_function(ctx, js_drawImage, DUK_VARARGS); duk_put_prop_string(ctx, -2, "drawImage");
     duk_push_c_function(ctx, js_drawPNG, DUK_VARARGS); duk_put_prop_string(ctx, -2, "drawPNG");
@@ -6750,6 +6921,9 @@ void JSBindings::init(duk_context *ctx, TFT_eSPI *tft) {
     duk_push_c_function(ctx, js_device_hasTrackball, 0); duk_put_prop_string(ctx, -2, "hasTrackball");
     duk_push_c_function(ctx, js_device_hasKeyboard, 0); duk_put_prop_string(ctx, -2, "hasKeyboard");
     duk_push_c_function(ctx, js_device_hasSpeaker, 0); duk_put_prop_string(ctx, -2, "hasSpeaker");
+    duk_push_c_function(ctx, js_device_hasMicrophone, 0); duk_put_prop_string(ctx, -2, "hasMicrophone");
+    duk_push_c_function(ctx, js_device_hasRGB, 0); duk_put_prop_string(ctx, -2, "hasRGB");
+    duk_push_c_function(ctx, js_device_setRGB, 3); duk_put_prop_string(ctx, -2, "setRGB");
     duk_push_c_function(ctx, js_device_hasTouch, 0); duk_put_prop_string(ctx, -2, "hasTouch");
     duk_push_c_function(ctx, js_device_hasBattery, 0); duk_put_prop_string(ctx, -2, "hasBattery");
     duk_push_c_function(ctx, js_device_getBatteryPercent, 0); duk_put_prop_string(ctx, -2, "getBatteryPercent");

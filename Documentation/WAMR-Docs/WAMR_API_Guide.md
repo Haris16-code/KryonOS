@@ -36,11 +36,12 @@ All host functions are imported from module `"kryon"`. Include `sdk/kryon_wasm.h
 - `int32_t kryon_kbIsAvailable(void)` / `kbHasKey(void)` / `kbGetKey(void)` / `kbClear(void)` / `kbSetBacklight(en)` / `kbSetBacklightLevel(lvl)` / `kbGetBacklightLevel()`
 - `void kryon_trackballGetDelta(&dx, &dy)` / `trackballIsPressed()` / `trackballIsClicked()` / `trackballReset()` / `trackballGetRawCounts(&u, &d, &l, &r)`
 
-## 4. Audio / Speaker
+## 4. Audio / Speaker & Microphone
 - `int32_t kryon_speakerPlay(path)` / `speakerPlayWav(path)` / `speakerPlayMp3(path)`
 - `int32_t kryon_speakerPlayTone(freq, durMs, vol)` / `speakerPlayBeep(preset)`
 - `void kryon_speakerStop()` / `pause()` / `resume()` / `setVolume(vol)` / `mute(m)`
 - `int32_t kryon_speakerIsPlaying()` / `getVolume()` / `isMuted()`
+- **Microphone:** `micIsAvailable()`, `micGetLevel()`, `micRecord(path, seconds)`, `micIsRecording()`, `micStop()` *(gated by `microphone` permission and sandbox path checks)*
 
 ## 5. FileSystem (Sandboxed), Notify, IPC, Network, WebSocket, HTTP Server & CloudAI
 - **FS:** `fsReadText`, `fsWriteText`, `fsAppendText`, `fsExists`, `fsDelete`, `fsMkdir`, `fsRmdir`, `fsCopyFile`, `fsRenameFile`, `fsIsDirectory`, `fsIsFile`, `fsListDir`, `fsGetFileSize`, `fsReadBinary`, `fsWriteBinary`, `fsGetTotalSpace`, `fsGetUsedSpace`, `fsGetFreeSpace`, `fsGetFileMD5`, `fsMountSD`, `fsUnmountSD`, `fsIsSDMounted`, `fsPick`
@@ -55,7 +56,7 @@ All host functions are imported from module `"kryon"`. Include `sdk/kryon_wasm.h
 - **PWM:** `pwmSetup`, `pwmWrite`, `pwmSetDuty`, `pwmSetFrequency`, `pwmSetTone`, `pwmStopTone`, `pwmSetServo`, `pwmDetach`, `pwmGetChannel`, `pwmReset`
 - **I2C:** `i2cBegin`, `i2cEnd`, `i2cScan`, `i2cPing`, `i2cReadReg`, `i2cWriteReg`, `i2cReadReg16`, `i2cWriteReg16`, `i2cReadRegBytes`, `i2cWrite`, `i2cRead`, `i2cReset`
 - **Crypto:** `cryptoSha256`, `cryptoSha512`, `cryptoHmacSha256`, `cryptoAesEncrypt`, `cryptoAesDecrypt`, `cryptoRandomBytes`, `cryptoRsaVerify`
-- **Device:** `deviceGetName`, `deviceHasTrackball`, `deviceHasKeyboard`, `deviceHasSpeaker`, `deviceHasTouch`, `deviceHasBattery`, `deviceGetBatteryPercent`, `deviceGetBatteryVoltage`, `deviceIsCharging`, `deviceSetBrightness`, `deviceGetBrightness`
+- **Device:** `deviceGetName`, `deviceHasTrackball`, `deviceHasKeyboard`, `deviceHasSpeaker`, `deviceHasMicrophone`, `deviceHasRGB`, `deviceSetRGB`, `deviceHasTouch`, `deviceHasBattery`, `deviceGetBatteryPercent`, `deviceGetBatteryVoltage`, `deviceIsCharging`, `deviceSetBrightness`, `deviceGetBrightness`
 - **Math:** `mathSin`, `mathCos`, `mathTan`, `mathAsin`, `mathAcos`, `mathAtan2`, `mathSqrt`, `mathHypot`, `mathClamp`, `mathLerp`, `mathMap`, `mathRandom`, `mathRandomRange`
 
 ## 7. Bluetooth, GPS, LocalAI & KryonEMU

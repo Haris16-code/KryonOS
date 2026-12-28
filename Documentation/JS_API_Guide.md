@@ -1827,7 +1827,17 @@ The Device API enables applications to query board capabilities, identify hardwa
 | `Device.hasTrackball()` | *None* | `Boolean` | Returns `true` if the board features a physical trackball. |
 | `Device.hasKeyboard()` | *None* | `Boolean` | Returns `true` if the board features a physical keyboard. |
 | `Device.hasSpeaker()` | *None* | `Boolean` | Returns `true` if the board has an onboard speaker/I2S amplifier. |
+| `Device.hasMicrophone()` | *None* | `Boolean` | Returns `true` if the board has a microphone (`T-Deck Plus`, `ES3C28P`, `JC4880P443C`). |
+| `Device.hasRGB()` | *None* | `Boolean` | Returns `true` if the board has an onboard RGB LED (`ES3C28P`). |
+| `Device.setRGB(r, g, b)` | `r`, `g`, `b`: Number (0-255) | `Boolean` | Sets the onboard RGB LED color (`0, 0, 0` = off). Returns `false` if unsupported. |
 | `Device.hasTouch()` | *None* | `Boolean` | Returns `true` if touchscreen hardware is available. |
+
+#### Microphone API (`Microphone` / `System.microphone`)
+- `Microphone.isAvailable()` → `Boolean`: Returns `true` when microphone hardware is available.
+- `Microphone.getLevel()` → `Number` (`0–100`): Returns live input level (prompts for `microphone` permission on first use).
+- `Microphone.record(path, seconds)` → `Boolean`: Records a 16 kHz mono 16-bit WAV file to `path` in the background (prompts for `microphone` permission).
+- `Microphone.isRecording()` → `Boolean`: Returns `true` while recording/finalizing.
+- `Microphone.stop()` → `undefined`: Stops recording early and finalizes the WAV header.
 | `Device.hasBattery()` | *None* | `Boolean` | Returns `true` if battery telemetry circuitry is present. |
 | `Device.getBatteryPercent()` | *None* | `Number` | Returns current state-of-charge battery percentage (0-100). |
 | `Device.getBatteryVoltage()` | *None* | `Number` | Returns measured battery cell voltage in Volts (e.g. `3.85`). |

@@ -1,6 +1,8 @@
 # WAMR App Development Guide
 
-Build high-performance **`.wasm`** (non-AOT Fast Interpreter) and **`.aot`** (Xtensa Ahead-of-Time) apps for KryonOS v4.0.0.
+Build high-performance **`.wasm`** (non-AOT Fast Interpreter) and **`.aot`** (Xtensa Ahead-of-Time) apps for KryonOS v4.0.1.
+
+> **Architecture Note (ESP32-P4 RISC-V):** On RISC-V boards (such as `guition-jc4880p443c`), Xtensa `.aot` binaries automatically fall back to the sibling `.wasm` file when present. Keep `.wasm` alongside `.aot` in app packages for cross-architecture compatibility.
 
 ---
 

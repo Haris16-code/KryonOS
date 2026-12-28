@@ -15,6 +15,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
+## [4.0.1] - 2026-12-28
+
+### Added
+- **New Board Support (contributed by `@lmoiseichuk` in PR #29)**:
+  - **LCDwiki ES3C28P** (`lcdwiki-es3c28p`, ESP32-S3, 240×320 ILI9341 SPI, FT6336 capacitive touch, ES8311 audio codec + microphone, WS2812 RGB LED, BOOT back button, SD SPI).
+  - **Guition JC8048W550C** (`guition-jc8048w550c`, ESP32-S3, 800×480 ST7262 16-bit RGB parallel via LovyanGFX + `BufferedRgbBus`, GT911 capacitive touch, I2S audio, SD SPI).
+  - **Guition JC4880P443C** (`guition-jc4880p443c`, ESP32-P4 RISC-V, 480×800 ST7701S MIPI-DSI via LovyanGFX, GT911 capacitive touch, ES8311 audio codec + microphone, SDMMC 4-bit, ESP32-C6 Wi-Fi/BLE, Arduino Core 3 / `pioarduino` support, WAMR RISC-V + `.aot`→`.wasm` fallback).
+  - Added shared drivers & helpers: `LovyanGFX/TFT_eSPI.h`, `GT911`, `ES8311`, `ChargerDetection.h`, `InstructionCache32K.cpp`, and build optimization scripts (`fast_interpreter.py`, `icache_32k.py`).
+- **Microphone API (`src/Hal/Microphone/`)**:
+  - Added `Microphone` (`isAvailable`, `getLevel`, `record`, `isRecording`, `stop`) for background audio level metering and 16 kHz mono WAV recording with `microphone` permission prompts.
+  - Extended `Microphone` to support **LilyGO T-Deck / T-Deck Plus** via its onboard ES7210 codec on `I2S_NUM_1` (keeping `AudioEngine` playback on `I2S_NUM_0` unaffected).
+  - Exposed `Microphone` / `System.microphone` and `Device.hasMicrophone()` in both JavaScript and WAMR (`micIsAvailable`, `micGetLevel`, `micRecord`, `micIsRecording`, `micStop`, `deviceHasMicrophone`).
+- **RGB LED API**:
+  - Added `Device.hasRGB()` and `Device.setRGB(r, g, b)` in JavaScript and `deviceHasRGB` / `deviceSetRGB` in WAMR (`sdk/kryon_wasm.h`).
+
+### Changed
+- Bumped `KRYONOS_VERSION` to `4.0.1` and `PNG_MAX_BUFFERED_PIXELS` to `2592` in `platformio.ini` (and `6432` on 800px boards) for 320px/800px RGBA PNG line-buffer alignment.
+
+---
+
 ## [4.0.0] - 2026-12-26
 
 ### Added

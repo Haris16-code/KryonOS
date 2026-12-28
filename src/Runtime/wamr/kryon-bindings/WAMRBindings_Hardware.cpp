@@ -4,6 +4,7 @@
 #include "../../../Hal/I2C/I2CEngine.h"
 #include "../../../Hal/Crypto/CryptoEngine.h"
 #include "../../../Hal/Boards/Board.h"
+#include "../../../Hal/Microphone/Microphone.h"
 #include <math.h>
 #include <esp_random.h>
 
@@ -150,6 +151,14 @@ static int32_t w_device_getName(wasm_exec_env_t env, uint32_t out_buf, uint32_t 
 static int32_t w_device_hasTrackball(wasm_exec_env_t env) { (void)env; return hasTrackball() ? 1 : 0; }
 static int32_t w_device_hasKeyboard(wasm_exec_env_t env)  { (void)env; return hasKeyboard() ? 1 : 0; }
 static int32_t w_device_hasSpeaker(wasm_exec_env_t env)   { (void)env; return hasSpeaker() ? 1 : 0; }
+static int32_t w_device_hasMicrophone(wasm_exec_env_t env) { (void)env; return Microphone::isAvailable() ? 1 : 0; }
+static int32_t w_device_hasRGB(wasm_exec_env_t env)       { (void)env; return hasRGBLED() ? 1 : 0; }
+static int32_t w_device_setRGB(wasm_exec_env_t env, int32_t r, int32_t g, int32_t b) {
+    (void)env;
+    if (!hasRGBLED()) return 0;
+    setRGBLED((uint8_t)constrain(r, 0, 255), (uint8_t)constrain(g, 0, 255), (uint8_t)constrain(b, 0, 255));
+    return 1;
+}
 static int32_t w_device_hasTouch(wasm_exec_env_t env)     { (void)env; return hasTouch() ? 1 : 0; }
 static int32_t w_device_hasBattery(wasm_exec_env_t env)   { (void)env; return hasBattery() ? 1 : 0; }
 static int32_t w_device_getBatteryPercent(wasm_exec_env_t env) { (void)env; return getBatteryPercent(); }
@@ -262,6 +271,9 @@ static NativeSymbol g_hw_natives[] = {
     { "deviceHasTrackball",      (void*)w_device_hasTrackball,      "()i",   nullptr },
     { "deviceHasKeyboard",       (void*)w_device_hasKeyboard,       "()i",   nullptr },
     { "deviceHasSpeaker",        (void*)w_device_hasSpeaker,        "()i",   nullptr },
+    { "deviceHasMicrophone",     (void*)w_device_hasMicrophone,     "()i",   nullptr },
+    { "deviceHasRGB",            (void*)w_device_hasRGB,            "()i",   nullptr },
+    { "deviceSetRGB",            (void*)w_device_setRGB,            "(iii)i", nullptr },
     { "deviceHasTouch",          (void*)w_device_hasTouch,          "()i",   nullptr },
     { "deviceHasBattery",        (void*)w_device_hasBattery,        "()i",   nullptr },
     { "deviceGetBatteryPercent", (void*)w_device_getBatteryPercent, "()i",   nullptr },

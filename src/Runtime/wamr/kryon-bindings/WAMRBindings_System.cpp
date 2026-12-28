@@ -1,10 +1,12 @@
 #include "WAMRBindings.h"
 #include "../WAMRRuntime.h"
 #include "../../BindingBridge.h"
+#include "../../JSBindings.h"
 #include "../../NetworkClient.h"
 #include "../../WebSocketClient.h"
 #include "../../HTTPServerEngine.h"
 #include "../../../Hal/Audio/AudioEngine.h"
+#include "../../../Hal/Microphone/Microphone.h"
 #include "../../../Hal/Boards/Board.h"
 #include "../../../FileSystem/FileSystem.h"
 #include "../../../FileSystem/Dialogs/FilePickerDialog.h"
@@ -20,6 +22,7 @@
 static std::vector<JSWebSocket*> s_wamrWebSockets;
 
 void wamr_system_cleanup() {
+    Microphone::stop();
     AudioEngine::stop();
     HTTPServerEngine::reset(nullptr);
     for (JSWebSocket* ws : s_wamrWebSockets) {
@@ -172,6 +175,24 @@ static void w_spk_setVolume(wasm_exec_env_t env, int32_t v) { (void)env; AudioEn
 static int32_t w_spk_getVolume(wasm_exec_env_t env) { (void)env; return AudioEngine::getVolume(); }
 static void w_spk_mute(wasm_exec_env_t env, int32_t m) { (void)env; AudioEngine::mute(m != 0); }
 static int32_t w_spk_isMuted(wasm_exec_env_t env) { (void)env; return AudioEngine::isMuted() ? 1 : 0; }
+
+// ============================================================================
+// Microphone
+// ============================================================================
+static int32_t w_mic_isAvailable(wasm_exec_env_t env) { (void)env; return Microphone::isAvailable() ? 1 : 0; }
+static int32_t w_mic_getLevel(wasm_exec_env_t env) {
+    (void)env;
+    if (!Microphone::isAvailable() || !JSBindings::checkMicrophonePermission()) return 0;
+    return Microphone::getLevel();
+}
+static int32_t w_mic_record(wasm_exec_env_t env, uint32_t path_off, int32_t seconds) {
+    const char* raw = wamr_get_str(env, path_off);
+    String p;
+    if (!raw || seconds <= 0 || !Microphone::isAvailable() || !JSBindings::checkMicrophonePermission() || !WAMRBindings::checkSandboxPath(raw, p)) return 0;
+    return Microphone::record(p.c_str(), (uint32_t)seconds) ? 1 : 0;
+}
+static int32_t w_mic_isRecording(wasm_exec_env_t env) { (void)env; return Microphone::isRecording() ? 1 : 0; }
+static void w_mic_stop(wasm_exec_env_t env) { (void)env; Microphone::stop(); }
 
 // ============================================================================
 // FileSystem (Sandboxed)
@@ -361,7 +382,7 @@ static int32_t w_net_get(wasm_exec_env_t env, uint32_t url_off, uint32_t out_buf
     const char* url = wamr_get_str(env, url_off);
     if (!url) return -1;
     std::map<String, String> headers;
-    HttpResponse res = NetworkClient::request("GET", String(url), "", headers);
+    HttpResponse res = KryonHttpClient::request("GET", String(url), "", headers);
     wamr_write_str(env, out_buf, max_len, res.body.c_str());
     return res.status;
 }
@@ -371,7 +392,7 @@ static int32_t w_net_post(wasm_exec_env_t env, uint32_t url_off, uint32_t body_o
     if (!url) return -1;
     std::map<String, String> headers;
     headers["Content-Type"] = "application/json";
-    HttpResponse res = NetworkClient::request("POST", String(url), body ? String(body) : "", headers);
+    HttpResponse res = KryonHttpClient::request("POST", String(url), body ? String(body) : "", headers);
     wamr_write_str(env, out_buf, max_len, res.body.c_str());
     return res.status;
 }
@@ -380,7 +401,7 @@ static int32_t w_net_downloadFile(wasm_exec_env_t env, uint32_t url_off, uint32_
     const char* rawD = wamr_get_str(env, dst_off);
     String dst;
     if (!url || !rawD || !WAMRBindings::checkSandboxPath(rawD, dst)) return 0;
-    return NetworkClient::downloadFile(String(url), dst) ? 1 : 0;
+    return KryonHttpClient::downloadFile(String(url), dst) ? 1 : 0;
 }
 
 // ============================================================================
@@ -539,6 +560,12 @@ static NativeSymbol g_sys_natives[] = {
     { "speakerGetVolume", (void*)w_spk_getVolume, "()i",    nullptr },
     { "speakerMute",      (void*)w_spk_mute,      "(i)",    nullptr },
     { "speakerIsMuted",   (void*)w_spk_isMuted,   "()i",    nullptr },
+    // Microphone
+    { "micIsAvailable",   (void*)w_mic_isAvailable, "()i",    nullptr },
+    { "micGetLevel",      (void*)w_mic_getLevel,    "()i",    nullptr },
+    { "micRecord",        (void*)w_mic_record,      "(ii)i",  nullptr },
+    { "micIsRecording",   (void*)w_mic_isRecording, "()i",    nullptr },
+    { "micStop",          (void*)w_mic_stop,        "()",     nullptr },
     // FileSystem
     { "fsReadText",    (void*)w_fs_readText,    "(iii)i", nullptr },
     { "fsWriteText",   (void*)w_fs_writeText,   "(ii)i",  nullptr },
