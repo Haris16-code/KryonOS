@@ -1,5 +1,6 @@
 #include "NotificationManager.h"
 #include "../../Hal/PWM/PWMEngine.h"
+#include "../../Hal/Audio/AudioEngine.h"
 
 // ── Static member definitions ────────────────────────────────────────────────
 NotificationItem NotificationManager::s_queue[NotificationManager::MAX_NOTIFICATIONS];
@@ -202,7 +203,9 @@ int NotificationManager::post(const String& title, const String& message, const 
     s_count++;
 
     if (playSound) {
-#ifdef BUZZER_PIN
+#if defined(BOARD_SOUND_IN_BOARD_LAYER)
+        if (!AudioEngine::isPlaying()) AudioEngine::playTone(2200, 80, 60); // music goes on
+#elif defined(BUZZER_PIN)
         if (!PWMEngine::isReservedPin(BUZZER_PIN)) {
             PWMEngine::setTone(BUZZER_PIN, 2200, 80);
         }
