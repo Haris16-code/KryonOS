@@ -82,6 +82,7 @@ struct GridMetrics {
     int cellW, cellH;
     int gridStartX, gridStartY;
     int iconSize;
+    int labelFont, labelLineH, labelCharW; // the average width of a letter
 };
 
 static GridMetrics computeMetrics(TFT_eSPI* tft) {
@@ -96,9 +97,21 @@ static GridMetrics computeMetrics(TFT_eSPI* tft) {
     if (m.sh >= 280)      m.rows = 3;
     else if (m.sh >= 200) m.rows = 2;
     else                  m.rows = 1;
+    m.labelFont = 1;
+    m.labelLineH = 10;
+    m.labelCharW = 6;
+    const bool isLarge = (min(m.sw, m.sh) >= 480); // 480x800 or 800x480: room for the icons in their own size
+    if (isLarge) {
+        m.cols = m.sw / 120;
+        m.rows = (m.sh - m.topBarH - m.dockH) / 140;
+        m.labelFont = 2;
+        m.labelLineH = 17;
+        m.labelCharW = 7;
+    }
     m.perPage = m.cols * m.rows;
 
-    if (m.sw >= 400)                         m.iconSize = 48;
+    if (isLarge)                             m.iconSize = SYS_ICON_SIZE;
+    else if (m.sw >= 400)                    m.iconSize = 48;
     else if (m.sw < 300 && m.sh >= 280)      m.iconSize = 40; // 240x320 portrait
     else if (m.sw >= 300 && m.sh >= 200)     m.iconSize = 36; // 320x240 landscape
     else                                     m.iconSize = 28; // 240x135 compact
@@ -660,15 +673,15 @@ void LauncherUI::drawGridPage(TFT_eSprite* spr, uint16_t* sprBuf, int sprW, int 
             }
             spr->setTextDatum(MC_DATUM);
             spr->setTextColor(textCol, tileBg);
-            spr->drawString(mono, ix + m.iconSize / 2, iy + m.iconSize / 2, 2);
+            spr->drawString(mono, ix + m.iconSize / 2, iy + m.iconSize / 2, m.iconSize >= 64 ? 4 : 2);
         }
 
         // Word-wrapped multi-line label (fits cleanly inside cellH without clipping)
         int labelTopY = iy + m.iconSize + 3;
         int availTextH = (cellY + m.cellH - 2) - labelTopY;
-        int lineStep = 10;
+        int lineStep = m.labelLineH;
         int maxLines = max(1, min(3, availTextH / lineStep));
-        int lineMaxChars = max(6, min(22, (m.cellW - 4) / 6));
+        int lineMaxChars = max(6, min(22, (m.cellW - 4) / m.labelCharW));
 
         spr->setTextDatum(TC_DATUM);
         spr->setTextColor(isSel ? TFT_WHITE : TFT_LIGHTGREY, isSel ? C_SEL : C_BG);
@@ -707,7 +720,7 @@ void LauncherUI::drawGridPage(TFT_eSprite* spr, uint16_t* sprBuf, int sprW, int 
                 lineBuf[lineMaxChars] = '\0';
             }
 
-            spr->drawString(lineBuf, cellX + m.cellW / 2, labelTopY + line * lineStep, 1);
+            spr->drawString(lineBuf, cellX + m.cellW / 2, labelTopY + line * lineStep, m.labelFont);
             p += take;
         }
     }
