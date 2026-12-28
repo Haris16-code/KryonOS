@@ -1,67 +1,78 @@
 {
   "release": {
-    "version": "4.0.0",
+    "version": "4.1.0",
     "api_version": 4,
-    "type": "major",
-    "changelog": "- Major Update: WAMR Multi-Language Runtime, KryonEMU, Advanced 3D Engine, Custom Home Launcher & More"
+    "type": "minor",
+    "changelog": "- Support for New Boards, Microphone & RGB LED APIs, and More"
   },
   "boards": {
     "esp32-s3-devkitc-1-n16r8": {
-      "version": "4.0.0",
-      "type": "major",
-      "changelog": "- Major Update: WAMR Multi-Language Runtime, KryonEMU, Advanced 3D Engine, Custom Home Launcher & More",
+      "version": "4.1.0",
+      "type": "minor",
+      "changelog": "- Support for New Boards, Microphone & RGB LED APIs, and More",
       "supports_ota": true,
-      "firmware_url": "https://github.com/Haris16-code/KryonOS/releases/download/v4.0.0/KryonOS-v4.0.0-esp32-s3-devkitc-1-n16r8-firmware-0x10000.bin",
-      "firmware_size": 4108080,
-      "firmware_md5": "0628dcadbd84fff5703519f924fb2227"
+      "firmware_url": "https://github.com/Haris16-code/KryonOS/releases/download/v4.1.0/KryonOS-v4.1.0-esp32-s3-devkitc-1-n16r8-firmware-0x10000.bin",
+      "firmware_size": 4116640,
+      "firmware_md5": "21f2a00d12906310ce7ae2926b119544"
     },
     "m5stack-cardputer": {
-      "version": "4.0.0",
-      "type": "major",
-      "changelog": "- Major Update: WAMR Multi-Language Runtime, KryonEMU, Advanced 3D Engine, Custom Home Launcher & More",
-      "supports_ota": false,
-      "guide": "Flash via Web Flasher:\nkryonos.harislab.tech/flasher"
+      "version": "4.1.0",
+      "type": "minor",
+      "changelog": "- Support for New Boards, Microphone & RGB LED APIs, and More",
+      "supports_ota": true,
+      "firmware_url": "https://github.com/Haris16-code/KryonOS/releases/download/v4.1.0/KryonOS-v4.1.0-m5stack-cardputer-firmware-0x10000.bin",
+      "firmware_size": 4104160,
+      "firmware_md5": "05224dc1eea8108b05c1e4319ad4fabc"
     },
     "lilygo-t-hmi": {
-      "version": "4.0.0",
-      "type": "major",
-      "changelog": "- Major Update: WAMR Multi-Language Runtime, KryonEMU, Advanced 3D Engine, Custom Home Launcher & More",
+      "version": "4.1.0",
+      "type": "minor",
+      "changelog": "- Support for New Boards, Microphone & RGB LED APIs, and More",
       "supports_ota": true,
-      "firmware_url": "https://github.com/Haris16-code/KryonOS/releases/download/v4.0.0/KryonOS-v4.0.0-lilygo-t-hmi-firmware-0x10000.bin",
-      "firmware_size": 4106480,
-      "firmware_md5": "e6e91f550ddaba65a3d8449c3483d6f8"
+      "firmware_url": "https://github.com/Haris16-code/KryonOS/releases/download/v4.1.0/KryonOS-v4.1.0-lilygo-t-hmi-firmware-0x10000.bin",
+      "firmware_size": 4115168,
+      "firmware_md5": "b15e8f6e187aa280d5ae6d371532bf7a"
     },
     "lilygo-t-deck": {
-      "version": "4.0.0",
-      "type": "major",
-      "changelog": "- Major Update: WAMR Multi-Language Runtime, KryonEMU, Advanced 3D Engine, Custom Home Launcher & More",
+      "version": "4.1.0",
+      "type": "minor",
+      "changelog": "- Support for New Boards, Microphone & RGB LED APIs, and More",
       "supports_ota": true,
-      "firmware_url": "https://github.com/Haris16-code/KryonOS/releases/download/v4.0.0/KryonOS-v4.0.0-lilygo-t-deck-firmware-0x10000.bin",
-      "firmware_size": 4157856,
-      "firmware_md5": "4a94b6103914b0947eea002b2a9a2a3d"
+      "firmware_url": "https://github.com/Haris16-code/KryonOS/releases/download/v4.1.0/KryonOS-v4.1.0-lilygo-t-deck-firmware-0x10000.bin",
+      "firmware_size": 4174176,
+      "firmware_md5": "6f749f3018a4eebf14d4a59dd4a22458"
     },
     "lcdwiki-es3c28p": {
-      "version": "4.0.1",
-      "type": "patch",
-      "changelog": "- Added LCDwiki ES3C28P board support (pending v4.0.1 release binaries)",
-      "supports_ota": true
+      "version": "4.1.0",
+      "type": "minor",
+      "changelog": "- Support for New Boards, Microphone & RGB LED APIs, and More",
+      "supports_ota": true,
+      "firmware_url": "https://github.com/Haris16-code/KryonOS/releases/download/v4.1.0/KryonOS-v4.1.0-lcdwiki-es3c28p-firmware-0x10000.bin",
+      "firmware_size": 4201872,
+      "firmware_md5": "137657ee2dc0d9255dfee6639f8891eb"
     },
     "guition-jc8048w550c": {
-      "version": "4.0.1",
-      "type": "patch",
-      "changelog": "- Added Guition JC8048W550C board support (pending v4.0.1 release binaries)",
-      "supports_ota": true
+      "version": "4.1.0",
+      "type": "minor",
+      "changelog": "- Support for New Boards, Microphone & RGB LED APIs, and More",
+      "supports_ota": true,
+      "firmware_url": "https://github.com/Haris16-code/KryonOS/releases/download/v4.1.0/KryonOS-v4.1.0-guition-jc8048w550c-firmware-0x10000.bin",
+      "firmware_size": 4244688,
+      "firmware_md5": "365d00b39e265231f1cc49429366bcd9"
     },
     "guition-jc4880p443c": {
-      "version": "4.0.1",
-      "type": "patch",
-      "changelog": "- Added Guition JC4880P443C (ESP32-P4) board support (pending v4.0.1 release binaries)",
-      "supports_ota": true
+      "version": "4.1.0",
+      "type": "minor",
+      "changelog": "- Support for New Boards, Microphone & RGB LED APIs, and More",
+      "supports_ota": true,
+      "firmware_url": "https://github.com/Haris16-code/KryonOS/releases/download/v4.1.0/KryonOS-v4.1.0-guition-jc4880p443c-firmware-0x10000.bin",
+      "firmware_size": 4412896,
+      "firmware_md5": "c96dc6c7620c5181149df8c441a434c1"
     },
     "esp32-cyd-35c": {
-      "version": "4.0.1",
-      "type": "patch",
-      "changelog": "- Added ESP32-3248S035C (esp32-cyd-35c) board support",
+      "version": "4.1.0",
+      "type": "minor",
+      "changelog": "- Support for New Boards, Microphone & RGB LED APIs, and More",
       "supports_ota": false,
       "guide": "Flash via Web Flasher:\nkryonos.harislab.tech/flasher"
     }
