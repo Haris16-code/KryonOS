@@ -257,9 +257,6 @@ duk_ret_t JSBindings::js_pwm_getChannel(duk_context *ctx) {
 }
 
 duk_ret_t JSBindings::js_pwm_reset(duk_context *ctx) {
-    // Cleanup active HTTP/WebSocket servers, audio, microphone
-    Microphone::stopStream();
-    Microphone::stop();
     PWMEngine::reset();
     return 0;
 }
