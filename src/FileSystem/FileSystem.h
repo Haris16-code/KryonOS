@@ -48,9 +48,9 @@ public:
     static time_t getLastModified(const char* path);
     
     // Metrics
-    static size_t getTotalSpace(const char* drive);
-    static size_t getUsedSpace(const char* drive);
-    static size_t getFreeSpace(const char* drive);
+    static uint64_t getTotalSpace(const char* drive);
+    static uint64_t getUsedSpace(const char* drive);
+    static uint64_t getFreeSpace(const char* drive);
     
     // Security & Protected Paths
     static bool isSystemPath(const char* path);

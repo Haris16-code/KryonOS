@@ -329,7 +329,44 @@ void WAMRRuntime::runBuffer(const uint8_t* wasmBuf, size_t wasmSize, const char*
     launchWamrThread(args);
 }
 
+static String findWasmFor(const String& aotPath) {
+    String wasmPath = aotPath.substring(0, aotPath.length() - 4) + ".wasm";
+    if (FileSystem::exists(wasmPath.c_str())) return wasmPath;
+    int lastSlash = aotPath.lastIndexOf('/');
+    if (lastSlash >= 0) {
+        String mainWasm = aotPath.substring(0, lastSlash + 1) + "main.wasm";
+        if (FileSystem::exists(mainWasm.c_str())) return mainWasm;
+    }
+    return "";
+}
+
+// Check ELF e_machine field in AOT header before allocating executable memory.
+static bool isForThisProcessor(const uint8_t* aot, size_t size) {
+#if defined(__XTENSA__)
+    const uint16_t machine = 94;
+#else
+    const uint16_t machine = 243; // RISC-V
+#endif
+    return size >= 24 && (aot[22] | (aot[23] << 8)) == machine;
+}
+
 void WAMRRuntime::executeLoadedBinary(const char* filePath, size_t fileSize, TFT_eSPI* tft) {
+    String program = String(filePath);
+    program.toLowerCase();
+    if (program.endsWith(".aot") && !isForThisProcessor(s_binaryBuf, fileSize)) {
+        wamr_free(s_binaryBuf);
+        s_binaryBuf = nullptr;
+        String wasmPath = findWasmFor(filePath);
+        if (wasmPath.length() > 0) {
+            Serial.printf("[WAMRRuntime] %s is for another processor, running %s\n", filePath, wasmPath.c_str());
+            runFileImpl(wasmPath.c_str(), tft);
+            return;
+        }
+        showErrorScreen("WAMR Load Error", "Compiled for another processor");
+        WAMRBindings::setSandboxRoot("");
+        return;
+    }
+
     char errorBuf[128] = {0};
     s_module = wasm_runtime_load(s_binaryBuf, (uint32_t)fileSize, errorBuf, sizeof(errorBuf));
     if (!s_module) {
@@ -337,18 +374,8 @@ void WAMRRuntime::executeLoadedBinary(const char* filePath, size_t fileSize, TFT
         String lowerPath = pathStr;
         lowerPath.toLowerCase();
         if (lowerPath.endsWith(".aot") && strstr(errorBuf, "allocate memory") != nullptr) {
-            String wasmPath = pathStr.substring(0, pathStr.length() - 4) + ".wasm";
-            bool hasWasm = FileSystem::exists(wasmPath.c_str());
-            if (!hasWasm) {
-                int lastSlash = pathStr.lastIndexOf('/');
-                if (lastSlash >= 0) {
-                    String mainWasm = pathStr.substring(0, lastSlash + 1) + "main.wasm";
-                    if (FileSystem::exists(mainWasm.c_str())) {
-                        wasmPath = mainWasm;
-                        hasWasm = true;
-                    }
-                }
-            }
+            String wasmPath = findWasmFor(pathStr);
+            bool hasWasm = (wasmPath.length() > 0);
             bool runWasm = showAotIramRecoveryScreen(filePath, fileSize, hasWasm ? wasmPath.c_str() : nullptr);
             wamr_free(s_binaryBuf);
             s_binaryBuf = nullptr;

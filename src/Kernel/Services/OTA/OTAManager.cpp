@@ -26,6 +26,12 @@ String OTAManager::getBoardTargetName() {
     return "lilygo-t-hmi";
 #elif defined(TARGET_CYD)
     return "esp32-cyd-28";
+#elif defined(TARGET_ES3C28P)
+    return "lcdwiki-es3c28p";
+#elif defined(TARGET_JC8048W550C)
+    return "guition-jc8048w550c";
+#elif defined(TARGET_JC4880P443C)
+    return "guition-jc4880p443c";
 #elif defined(CONFIG_IDF_TARGET_ESP32S3) || (ARDUINO_USB_CDC_ON_BOOT == 1)
     return "esp32-s3-devkitc-1-n16r8";
 #else

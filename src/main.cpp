@@ -223,8 +223,13 @@ void setup() {
         TouchDriver::setTouch(calData);
         currentState = STATE_LAUNCHER;
     } else {
+#if defined(BOARD_CAPACITIVE_TOUCH)
+        // Capacitive touch reports screen coordinates directly: no calibration needed.
+        currentState = STATE_LAUNCHER;
+#else
         Serial.println("No valid calibration data. Entering touch calibrator.");
         currentState = STATE_CALIBRATOR;
+#endif
     }
     
     // Check for updates & send zero-auth telemetry ping on boot
@@ -581,8 +586,8 @@ void loop() {
         } else {
             // If held down for 300ms, start fast repeat
             if (millis() - lastTouchTime > 300) {
-                // Only fast repeat for footer buttons (UP/DN are typically at y >= 280)
-                if (y >= 280) {
+                // Only fast repeat for footer buttons (UP/DN are typically at y >= 280, lower on taller screens)
+                if (y >= max(280, (int)tft.height() - 40)) {
                     processNow = true;
                     lastTouchTime = millis() - 250; // repeat every 50ms
                 }
@@ -696,6 +701,16 @@ void loop() {
                 handleHardwareNavigation(bk);
             }
         }
+    }
+
+    // Back button (active-LOW with pull-up, debounced)
+    static bool s_backWasPressed = false;
+    static uint32_t s_backChangedAt = 0;
+    const bool backPressed = isBackButtonPressed();
+    if (backPressed != s_backWasPressed && millis() - s_backChangedAt > 50) {
+        s_backWasPressed = backPressed;
+        s_backChangedAt = millis();
+        if (backPressed) handleHardwareNavigation(BOARD_KEY_BACK);
     }
 
     // Check for Serial Monitor commands (e.g. typing 'cal' triggers fresh calibration)

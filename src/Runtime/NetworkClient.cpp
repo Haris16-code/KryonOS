@@ -1,11 +1,12 @@
 #include "NetworkClient.h"
 #include "../FileSystem/FileSystem.h"
 #include "../Kernel/Services/Network/TLSHelper.h"
+#include <WiFi.h>
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
 #include <esp_task_wdt.h>
 
-HttpResponse NetworkClient::request(const String& method, const String& url, const String& body, 
+HttpResponse KryonHttpClient::request(const String& method, const String& url, const String& body, 
                                     const std::map<String, String>& headers, uint32_t timeoutMs) {
     HttpResponse response;
     response.status = 0;
@@ -72,7 +73,7 @@ HttpResponse NetworkClient::request(const String& method, const String& url, con
     return response;
 }
 
-bool NetworkClient::downloadFile(const String& url, const String& destPath, 
+bool KryonHttpClient::downloadFile(const String& url, const String& destPath, 
                                  std::function<void(size_t, size_t)> progressCallback, 
                                  uint32_t timeoutMs) {
     if (WiFi.status() != WL_CONNECTED) {

@@ -104,8 +104,24 @@ bool hasKeyboard(void);
 bool hasBattery(void);
 bool hasTrackball(void);
 bool hasSpeaker(void);
+bool hasRGBLED(void);
 bool hasGPS(void);
 const char* getBoardModelName(void);
+
+// Back button (active-LOW with pull-up) to navigate back / close an app
+int getBackButtonPin(void); // -1 if the board has none
+bool isBackButtonPressed(void);
+
+// Board-reserved pins (only for boards built with BOARD_RESERVES_PINS)
+bool isBoardPin(int pin);
+
+// Sound over I2S (only for boards built with BOARD_SOUND_IN_BOARD_LAYER)
+struct SoundPins {
+    int mclk, bclk, ws, out, in; // -1 where unused
+};
+SoundPins getSoundPins(void);
+bool initSound(void);
+
 void setGpsHardwareConfirmed(bool present);
 
 // Trackball Interface

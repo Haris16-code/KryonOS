@@ -11,7 +11,7 @@ struct HttpResponse {
     String error;
 };
 
-class NetworkClient {
+class KryonHttpClient {
 public:
     static HttpResponse request(const String& method, const String& url, const String& body, 
                                 const std::map<String, String>& headers, uint32_t timeoutMs = 8000);

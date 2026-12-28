@@ -512,9 +512,11 @@ static void sendGnssWakeAndEnableSentences() {
 void GPSEngine::init() {
     if (s_initialized) return;
 
-    // Ensure peripheral power rail is asserted
-    pinMode(BOARD_POWERON, OUTPUT);
-    digitalWrite(BOARD_POWERON, HIGH);
+    // Ensure peripheral power rail is asserted. On a board without GPS this pin belongs to something else.
+    if (isAvailable()) {
+        pinMode(BOARD_POWERON, OUTPUT);
+        digitalWrite(BOARD_POWERON, HIGH);
+    }
 
     if (!s_mutex) {
         s_mutex = xSemaphoreCreateRecursiveMutex();

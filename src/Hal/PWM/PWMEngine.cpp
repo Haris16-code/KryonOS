@@ -1,4 +1,5 @@
 #include "PWMEngine.h"
+#include "../Boards/Board.h"
 #include <esp_arduino_version.h>
 
 PWMChannelInfo PWMEngine::s_channels[MAX_PWM_CHANNELS] = {};
@@ -73,6 +74,9 @@ bool PWMEngine::isReservedPin(int pin) {
 #endif
 #ifdef TOUCH_IRQ
     if (pin == TOUCH_IRQ) return true;
+#endif
+#if defined(BOARD_RESERVES_PINS)
+    if (isBoardPin(pin)) return true;
 #endif
     return false;
 }
