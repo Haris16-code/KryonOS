@@ -24,6 +24,7 @@ static std::vector<JSWebSocket*> s_wamrWebSockets;
 void wamr_system_cleanup() {
     Microphone::stopStream();
     Microphone::stop();
+    if (hasRGBLED()) setRGBLED(0, 0, 0);
     AudioEngine::stop();
     HTTPServerEngine::reset(nullptr);
     for (JSWebSocket* ws : s_wamrWebSockets) {

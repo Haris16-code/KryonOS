@@ -2540,6 +2540,7 @@ void JSBindings::cleanup(duk_context *ctx) {
     // Cleanup active HTTP/WebSocket servers, audio, microphone
     Microphone::stopStream();
     Microphone::stop();
+    if (hasRGBLED()) setRGBLED(0, 0, 0);
     PWMEngine::reset();
     I2CEngine::reset();
     IPCManager::clearMessageCallback();
