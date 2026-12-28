@@ -121,18 +121,20 @@ static int pngDrawCallback(PNGDRAW *pDraw) {
 
     if (!s_png) return 0;
 
-    // PNGdec writes a whole line of the image, however narrow the screen is. Its ESP32-S3
-    // vector code writes groups of 8 pixels to 16-byte aligned addresses only.
+    // PNGdec writes a whole line of the image, however narrow the screen is
     int lineW = pDraw->iWidth;
     static std::vector<uint16_t> s_lineBuffer;
-    size_t lineRoom = ((lineW + 7) & ~7) + 8;
-    if (s_lineBuffer.size() < lineRoom) s_lineBuffer.resize(lineRoom);
-    uint16_t* lineBuffer = (uint16_t*)(((uintptr_t)s_lineBuffer.data() + 15) & ~(uintptr_t)15);
+    if ((int)s_lineBuffer.size() < lineW) s_lineBuffer.resize(lineW);
+    uint16_t* lineBuffer = s_lineBuffer.data();
 
-    // Convert decoded line to RGB565 format
-    s_png->getLineAsRGB565(pDraw, lineBuffer, PNG_RGB565_LITTLE_ENDIAN, 0xFFFFFFFF);
+    // Convert decoded line to RGB565 format. RGBA is converted below, pixel by pixel: on the ESP32-S3
+    // PNGdec has vector code for it that reads from 16-byte aligned addresses only, but the line is not
+    // always at one, and the picture then comes out a few pixels to the right of its transparency.
+    if (pDraw->iPixelType != PNG_PIXEL_TRUECOLOR_ALPHA) {
+        s_png->getLineAsRGB565(pDraw, lineBuffer, PNG_RGB565_LITTLE_ENDIAN, 0xFFFFFFFF);
+    }
 
-    bool hasAlpha = s_png->hasAlpha() || pDraw->iHasAlpha;
+    bool hasAlpha = s_png->hasAlpha() || pDraw->iHasAlpha || pDraw->iPixelType == PNG_PIXEL_TRUECOLOR_ALPHA;
     if (!hasAlpha) {
         // Fully opaque scanline
         pushNativeLine(sp, startX, drawY, lineW, lineBuffer);
@@ -146,7 +148,7 @@ static int pngDrawCallback(PNGDRAW *pDraw) {
             uint8_t a = pPix[i * 4 + 3];
             if (a == 0) continue; // Fully transparent pixel
 
-            uint16_t fgColor = lineBuffer[i];
+            uint16_t fgColor = tft.color565(pPix[i * 4], pPix[i * 4 + 1], pPix[i * 4 + 2]);
             if (a == 255) {
                 if (sp) sp->drawPixel(px, drawY, fgColor);
                 else tft.drawPixel(px, drawY, fgColor);
