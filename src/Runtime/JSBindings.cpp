@@ -1716,6 +1716,7 @@ duk_ret_t JSBindings::js_getTouch(duk_context *ctx) {
     uint16_t rawX = 0, rawY = 0;
     bool touched = false;
     int lx = 0, ly = 0;
+    if (isBackButtonPressed()) duk_error(ctx, DUK_ERR_ERROR, "OS_EXIT");
     if (tftInstance) {
         touched = TouchDriver::getTouch(&rawX, &rawY);
         int pw = jsPhysW();
@@ -1788,6 +1789,7 @@ duk_ret_t JSBindings::js_delay(duk_context *ctx) {
     if (ms > 0 && ms < 30000) { // Safety cap at 30 seconds
         delay(ms);
     }
+    if (isBackButtonPressed()) duk_error(ctx, DUK_ERR_ERROR, "OS_EXIT");
 
     // High-performance conditional polling: only poll subsystems if they are active
     if (!g_activeWebSockets.empty()) {

@@ -2,6 +2,7 @@
 #include "kryon-bindings/WAMRBindings.h"
 #include "../../FileSystem/FileSystem.h"
 #include "../../Settings/TouchDriver.h"
+#include "../../Hal/Boards/Board.h"
 #include <esp_heap_caps.h>
 #include <esp_task_wdt.h>
 #include <esp_pthread.h>
@@ -254,6 +255,10 @@ bool WAMRRuntime::shouldExit() {
         return false;
     }
     if (millis() - s_wamrStartMs < 300) return false;
+    if (isBackButtonPressed()) {
+        s_exitRequested = true;
+        return true;
+    }
     if (s_tft) {
         uint16_t tx, ty;
         if (TouchDriver::getTouch(&tx, &ty)) {
