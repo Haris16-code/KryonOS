@@ -18,7 +18,7 @@ public:
     static void clearAllSessionPermissions();
     static String getAppPackageName();
     static bool checkLocationPermission();
-    static bool checkMicrophonePermission();
+    static bool checkMicrophonePermission(bool askAgain = true); // false: not after "Deny" in this app
     static bool checkStoragePath(const char* rawPath, String& outResolved);
     static bool promptEnableGPSMasterSwitch();
 

@@ -183,7 +183,7 @@ static int32_t w_spk_isMuted(wasm_exec_env_t env) { (void)env; return AudioEngin
 static int32_t w_mic_isAvailable(wasm_exec_env_t env) { (void)env; return Microphone::isAvailable() ? 1 : 0; }
 static int32_t w_mic_getLevel(wasm_exec_env_t env) {
     (void)env;
-    if (!Microphone::isAvailable() || !JSBindings::checkMicrophonePermission()) return 0;
+    if (!Microphone::isAvailable() || !JSBindings::checkMicrophonePermission(false)) return 0;
     return Microphone::getLevel();
 }
 static int32_t w_mic_record(wasm_exec_env_t env, uint32_t path_off, int32_t seconds) {
@@ -206,7 +206,7 @@ static int32_t w_mic_getLastError(wasm_exec_env_t env, uint32_t out_buf, uint32_
 }
 static int32_t w_mic_startStream(wasm_exec_env_t env, int32_t sampleRate) {
     (void)env;
-    if (!Microphone::isAvailable() || !JSBindings::checkMicrophonePermission()) return 0;
+    if (!Microphone::isAvailable() || !JSBindings::checkMicrophonePermission(false)) return 0;
     return Microphone::startStream((uint32_t)sampleRate) ? 1 : 0;
 }
 static void w_mic_stopStream(wasm_exec_env_t env) { (void)env; Microphone::stopStream(); }

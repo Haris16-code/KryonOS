@@ -1834,7 +1834,7 @@ The Device API enables applications to query board capabilities, identify hardwa
 
 #### Microphone API (`Microphone` / `System.microphone`)
 - `Microphone.isAvailable()` → `Boolean`: Returns `true` when microphone hardware is available.
-- `Microphone.getLevel()` → `Number` (`0–100`): Returns live input level (prompts for `microphone` permission on first use).
+- `Microphone.getLevel()` → `Number` (`0–100`): Returns live input level (prompts for `microphone` permission on first use). After "Deny" it returns `0`, and `startStream()` returns `false`, without another question until the app is started again or the user allows a `record()`.
 - `Microphone.record(path, seconds, sampleRate?)` → `Boolean`: Records a mono 16-bit WAV file (`sampleRate` defaults to `16000`, range `8000–44100` Hz) in the background.
 - `Microphone.isRecording()` → `Boolean`: Returns `true` while recording/finalizing.
 - `Microphone.stop()` → `undefined`: Stops recording early and finalizes the WAV header.
