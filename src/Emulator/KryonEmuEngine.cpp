@@ -458,9 +458,7 @@ bool KryonEmuEngine::load(const char* coreId, const char* romPath, const char* o
     loadSRAM();
 
     minigb_apu_audio_init(&m_apu);
-#if defined(TARGET_T_DECK)
     emuInitAudioHardware(AUDIO_STREAM_SAMPLE_RATE);
-#endif
     m_state = EMU_STATE_LOADED;
     return true;
 }
@@ -537,9 +535,7 @@ bool KryonEmuEngine::loadBuffer(const char* coreId, const uint8_t* buffer, size_
     }
 
     minigb_apu_audio_init(&m_apu);
-#if defined(TARGET_T_DECK)
     emuInitAudioHardware(AUDIO_STREAM_SAMPLE_RATE);
-#endif
     m_state = EMU_STATE_LOADED;
     return true;
 }
@@ -562,9 +558,7 @@ void KryonEmuEngine::unload() {
     }
 #endif
 
-#if defined(TARGET_T_DECK)
     emuCloseAudioHardware();
-#endif
 
     if (m_state != EMU_STATE_UNLOADED && m_romInfo.hasBattery) {
         saveSRAM();
