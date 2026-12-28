@@ -3560,7 +3560,7 @@ void SettingsUI::drawUpdater(bool isBootCheck) {
         tftInstance->drawString("Please turn on WiFi", sw / 2, sh / 2 - 5, 2);
         tftInstance->drawString("first in Settings.", sw / 2, sh / 2 + 15, 2);
         
-        int footerY = sh - 36;
+        int footerY = (sh > 320) ? 278 : (sh - 36); // where handleUpdaterTouch() expects it
         tftInstance->drawRoundRect(10, footerY, sw - 20, 30, 5, TFT_WHITE);
         tftInstance->setTextColor(TFT_WHITE, TFT_BLACK);
         tftInstance->setTextDatum(MC_DATUM);
