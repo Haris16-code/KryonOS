@@ -280,6 +280,12 @@ private:
     static duk_ret_t js_microphone_record(duk_context *ctx);
     static duk_ret_t js_microphone_isRecording(duk_context *ctx);
     static duk_ret_t js_microphone_stop(duk_context *ctx);
+    static duk_ret_t js_microphone_getElapsedMs(duk_context *ctx);
+    static duk_ret_t js_microphone_getLastError(duk_context *ctx);
+    static duk_ret_t js_microphone_startStream(duk_context *ctx);
+    static duk_ret_t js_microphone_stopStream(duk_context *ctx);
+    static duk_ret_t js_microphone_isStreaming(duk_context *ctx);
+    static duk_ret_t js_microphone_readSamples(duk_context *ctx);
 
     // Device Information Bindings
     static duk_ret_t js_device_getName(duk_context *ctx);

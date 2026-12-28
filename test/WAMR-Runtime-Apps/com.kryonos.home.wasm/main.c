@@ -20,6 +20,7 @@
 #define C_DKRED    0x8800
 
 #define MAX_APPS 48
+#define ICON_SIZE 32
 
 typedef struct {
     char id[48];
@@ -52,6 +53,8 @@ static int32_t g_useSprite = 0;
 
 static char g_jsonBuf[8192];
 static AppItem g_apps[MAX_APPS];
+static uint16_t g_iconBuf[MAX_APPS][ICON_SIZE * ICON_SIZE];
+static uint8_t  g_iconState[MAX_APPS]; // 0=unloaded, 1=loaded, 2=none
 static int32_t g_appCount = 0;
 static int32_t g_sel = 0;
 static int32_t g_gridPage = 0;
@@ -179,6 +182,7 @@ static uint16_t pickAccent(const char* rt, int idx) {
 
 static void refreshApps(void) {
     g_appCount = 0;
+    for (int k = 0; k < MAX_APPS; k++) g_iconState[k] = 0;
     g_jsonBuf[0] = '\0';
     int32_t n = kryon_sysAppsList(g_jsonBuf, sizeof(g_jsonBuf));
     if (n <= 0) return;
@@ -254,6 +258,37 @@ static void openAppInfo(int idx) {
 // ============================================================================
 // Card & UI Renderers
 // ============================================================================
+static int ensureAppIcon(int idx) {
+    if (idx < 0 || idx >= g_appCount) return 0;
+    if (g_iconState[idx] == 1) return 1;
+    if (g_iconState[idx] == 2) return 0;
+    int32_t sz = kryon_sysAppsGetIcon(g_apps[idx].id, g_iconBuf[idx], ICON_SIZE * ICON_SIZE, ICON_SIZE);
+    g_iconState[idx] = (sz == ICON_SIZE) ? 1 : 2;
+    return (g_iconState[idx] == 1);
+}
+
+static int drawAppIconBox(int idx, int32_t x, int32_t y, int32_t size, int circular) {
+    if (size <= 0 || !ensureAppIcon(idx)) return 0;
+    const uint16_t* pix = g_iconBuf[idx];
+    int32_t r2 = size * size;
+    for (int32_t dy = 0; dy < size; dy++) {
+        int32_t sy = (dy * ICON_SIZE) / size;
+        int32_t cy = dy * 2 + 1 - size;
+        for (int32_t dx = 0; dx < size; dx++) {
+            if (circular) {
+                int32_t cx = dx * 2 + 1 - size;
+                if (cx * cx + cy * cy > r2) continue;
+            } else if ((dx == 0 || dx == size - 1) && (dy == 0 || dy == size - 1)) {
+                continue;
+            }
+            int32_t sx = (dx * ICON_SIZE) / size;
+            uint16_t c = pix[sy * ICON_SIZE + sx];
+            kryon_drawPixel(x + dx, y + dy, c);
+        }
+    }
+    return 1;
+}
+
 static void drawCarouselCard(int idx, float offset, uint16_t themeCol) {
     if (idx < 0 || idx >= g_appCount) return;
     AppItem* a = &g_apps[idx];
@@ -290,12 +325,15 @@ static void drawCarouselCard(int idx, float offset, uint16_t themeCol) {
     int32_t iy = y + 20 + ir;
     kryon_fillCircle(ix, iy, ir, bd);
     kryon_fillCircle(ix, iy, ir - 2, C_BG);
-    char mono[2];
-    mono[0] = a->name[0] ? a->name[0] : 'A';
-    if (mono[0] >= 'a' && mono[0] <= 'z') mono[0] = (char)(mono[0] - 32);
-    mono[1] = '\0';
-    kryon_setTextColor(bd, C_BG);
-    kryon_drawString(mono, ix - 4, iy - 7, 2);
+    int32_t iconDiam = (ir - 2) * 2;
+    if (!drawAppIconBox(idx, ix - (ir - 2), iy - (ir - 2), iconDiam, 1)) {
+        char mono[2];
+        mono[0] = a->name[0] ? a->name[0] : 'A';
+        if (mono[0] >= 'a' && mono[0] <= 'z') mono[0] = (char)(mono[0] - 32);
+        mono[1] = '\0';
+        kryon_setTextColor(bd, C_BG);
+        kryon_drawString(mono, ix - 4, iy - 7, 2);
+    }
 
     if (isCenter) {
         uint16_t rCol = a->isSystem ? themeCol : ((a->rt[0] == 'a') ? C_AMBER : (a->rt[0] == 'w' ? C_GREEN : C_BLUE));
@@ -347,13 +385,14 @@ static void drawAndroidGridPage(int page, int32_t offsetX, uint16_t themeCol) {
         int32_t iy = cellY + 6;
         kryon_fillRoundRect(ix, iy, 38, 38, 10, bd);
         kryon_fillRoundRect(ix + 2, iy + 2, 34, 34, 8, C_PANEL);
-
-        char mono[2];
-        mono[0] = a->name[0] ? a->name[0] : 'A';
-        if (mono[0] >= 'a' && mono[0] <= 'z') mono[0] = (char)(mono[0] - 32);
-        mono[1] = '\0';
-        kryon_setTextColor(bd, C_PANEL);
-        kryon_drawString(mono, ix + 14, iy + 11, 2);
+        if (!drawAppIconBox(idx, ix + 3, iy + 3, 32, 0)) {
+            char mono[2];
+            mono[0] = a->name[0] ? a->name[0] : 'A';
+            if (mono[0] >= 'a' && mono[0] <= 'z') mono[0] = (char)(mono[0] - 32);
+            mono[1] = '\0';
+            kryon_setTextColor(bd, C_PANEL);
+            kryon_drawString(mono, ix + 14, iy + 11, 2);
+        }
 
         // App name (trimmed to fit 70px)
         char lbl[11];
@@ -512,6 +551,11 @@ static void renderHome(void) {
         kryon_drawRoundRect(24, 36, SW - 48, 168, 10, themeCol);
         kryon_setTextColor(themeCol, C_PANEL);
         kryon_drawString(a->name, 36, 46, 2);
+        if (ensureAppIcon(g_sel)) {
+            kryon_fillRoundRect(SW - 72, 42, 36, 36, 6, C_CARD);
+            kryon_drawRoundRect(SW - 72, 42, 36, 36, 6, themeCol);
+            drawAppIconBox(g_sel, SW - 70, 44, 32, 0);
+        }
         kryon_setTextColor(C_MUTED, C_PANEL);
         kryon_drawString(a->id, 36, 70, 1);
         kryon_drawString(g_infoPath, 36, 86, 1);

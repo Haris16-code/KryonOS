@@ -14,6 +14,7 @@ TFT_eSPI tft = TFT_eSPI();
 bool hasTouch(void) { return true; }
 bool hasKeyboard(void) { return false; }
 bool hasBattery(void) { return false; }
+bool hasRGBLED(void) { return true; }
 
 // Touch Interface
 bool isTouched(void) {
@@ -57,7 +58,9 @@ void setKeyboardBacklight(bool enable) { (void)enable; }
 void setKeyboardBacklightLevel(uint8_t percent) { (void)percent; }
 uint8_t getKeyboardBacklightLevel(void) { return 0; }
 
-void setRGBLED(uint8_t, uint8_t, uint8_t, bool) {}
+void setRGBLED(uint8_t red, uint8_t green, uint8_t blue, bool) {
+    neopixelWrite(48, red, green, blue);
+}
 
 // Hardware Lifecycle
 void initHardware(void) {
@@ -66,6 +69,7 @@ void initHardware(void) {
     pinMode(TFT_BL, OUTPUT);
     digitalWrite(TFT_BL, HIGH);
 #endif
+    setRGBLED(0, 0, 0, true);
     Serial.println("[Board ESP32-S3] Hardware Initialized.");
 }
 

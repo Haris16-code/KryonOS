@@ -1835,9 +1835,15 @@ The Device API enables applications to query board capabilities, identify hardwa
 #### Microphone API (`Microphone` / `System.microphone`)
 - `Microphone.isAvailable()` → `Boolean`: Returns `true` when microphone hardware is available.
 - `Microphone.getLevel()` → `Number` (`0–100`): Returns live input level (prompts for `microphone` permission on first use).
-- `Microphone.record(path, seconds)` → `Boolean`: Records a 16 kHz mono 16-bit WAV file to `path` in the background (prompts for `microphone` permission).
+- `Microphone.record(path, seconds, sampleRate?)` → `Boolean`: Records a mono 16-bit WAV file (`sampleRate` defaults to `16000`, range `8000–44100` Hz) in the background.
 - `Microphone.isRecording()` → `Boolean`: Returns `true` while recording/finalizing.
 - `Microphone.stop()` → `undefined`: Stops recording early and finalizes the WAV header.
+- `Microphone.getElapsedMs()` → `Number`: Elapsed recording time in milliseconds.
+- `Microphone.getLastError()` → `String`: Last error code (`"none"`, `"not_available"`, `"busy"`, `"invalid_args"`, `"no_space"`, `"io_error"`, `"alloc_failed"`).
+- `Microphone.startStream(sampleRate?)` → `Boolean`: Starts real-time 16-bit mono PCM streaming (`16000` Hz default, `8000–44100` Hz).
+- `Microphone.stopStream()` → `undefined`: Stops PCM streaming.
+- `Microphone.isStreaming()` → `Boolean`: Returns `true` while PCM streaming is active.
+- `Microphone.readSamples(maxSamples)` → `Array<Number>`: Reads up to `maxSamples` signed 16-bit PCM samples (`-32768..32767`).
 | `Device.hasBattery()` | *None* | `Boolean` | Returns `true` if battery telemetry circuitry is present. |
 | `Device.getBatteryPercent()` | *None* | `Number` | Returns current state-of-charge battery percentage (0-100). |
 | `Device.getBatteryVoltage()` | *None* | `Number` | Returns measured battery cell voltage in Volts (e.g. `3.85`). |

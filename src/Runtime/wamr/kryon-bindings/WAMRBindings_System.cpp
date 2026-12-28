@@ -22,6 +22,7 @@
 static std::vector<JSWebSocket*> s_wamrWebSockets;
 
 void wamr_system_cleanup() {
+    Microphone::stopStream();
     Microphone::stop();
     AudioEngine::stop();
     HTTPServerEngine::reset(nullptr);
@@ -191,8 +192,31 @@ static int32_t w_mic_record(wasm_exec_env_t env, uint32_t path_off, int32_t seco
     if (!raw || seconds <= 0 || !Microphone::isAvailable() || !JSBindings::checkMicrophonePermission() || !WAMRBindings::checkSandboxPath(raw, p)) return 0;
     return Microphone::record(p.c_str(), (uint32_t)seconds) ? 1 : 0;
 }
+static int32_t w_mic_recordWithRate(wasm_exec_env_t env, uint32_t path_off, int32_t seconds, int32_t sampleRate) {
+    const char* raw = wamr_get_str(env, path_off);
+    String p;
+    if (!raw || seconds <= 0 || !Microphone::isAvailable() || !JSBindings::checkMicrophonePermission() || !WAMRBindings::checkSandboxPath(raw, p)) return 0;
+    return Microphone::record(p.c_str(), (uint32_t)seconds, (uint32_t)sampleRate) ? 1 : 0;
+}
 static int32_t w_mic_isRecording(wasm_exec_env_t env) { (void)env; return Microphone::isRecording() ? 1 : 0; }
 static void w_mic_stop(wasm_exec_env_t env) { (void)env; Microphone::stop(); }
+static uint32_t w_mic_getElapsedMs(wasm_exec_env_t env) { (void)env; return Microphone::getElapsedMs(); }
+static int32_t w_mic_getLastError(wasm_exec_env_t env, uint32_t out_buf, uint32_t max_len) {
+    return wamr_write_str(env, out_buf, max_len, Microphone::getLastError());
+}
+static int32_t w_mic_startStream(wasm_exec_env_t env, int32_t sampleRate) {
+    (void)env;
+    if (!Microphone::isAvailable() || !JSBindings::checkMicrophonePermission()) return 0;
+    return Microphone::startStream((uint32_t)sampleRate) ? 1 : 0;
+}
+static void w_mic_stopStream(wasm_exec_env_t env) { (void)env; Microphone::stopStream(); }
+static int32_t w_mic_isStreaming(wasm_exec_env_t env) { (void)env; return Microphone::isStreaming() ? 1 : 0; }
+static int32_t w_mic_readSamples(wasm_exec_env_t env, uint32_t out_off, int32_t maxSamples) {
+    if (maxSamples <= 0) return 0;
+    int16_t* dst = (int16_t*)wamr_get_ptr(env, out_off, (uint32_t)maxSamples * sizeof(int16_t));
+    if (!dst) return 0;
+    return (int32_t)Microphone::readSamples(dst, (size_t)maxSamples);
+}
 
 // ============================================================================
 // FileSystem (Sandboxed)
@@ -561,11 +585,18 @@ static NativeSymbol g_sys_natives[] = {
     { "speakerMute",      (void*)w_spk_mute,      "(i)",    nullptr },
     { "speakerIsMuted",   (void*)w_spk_isMuted,   "()i",    nullptr },
     // Microphone
-    { "micIsAvailable",   (void*)w_mic_isAvailable, "()i",    nullptr },
-    { "micGetLevel",      (void*)w_mic_getLevel,    "()i",    nullptr },
-    { "micRecord",        (void*)w_mic_record,      "(ii)i",  nullptr },
-    { "micIsRecording",   (void*)w_mic_isRecording, "()i",    nullptr },
-    { "micStop",          (void*)w_mic_stop,        "()",     nullptr },
+    { "micIsAvailable",    (void*)w_mic_isAvailable,    "()i",    nullptr },
+    { "micGetLevel",       (void*)w_mic_getLevel,       "()i",    nullptr },
+    { "micRecord",         (void*)w_mic_record,         "(ii)i",  nullptr },
+    { "micRecordWithRate", (void*)w_mic_recordWithRate, "(iii)i", nullptr },
+    { "micIsRecording",    (void*)w_mic_isRecording,    "()i",    nullptr },
+    { "micStop",           (void*)w_mic_stop,           "()",     nullptr },
+    { "micGetElapsedMs",   (void*)w_mic_getElapsedMs,   "()i",    nullptr },
+    { "micGetLastError",   (void*)w_mic_getLastError,   "(ii)i",  nullptr },
+    { "micStartStream",    (void*)w_mic_startStream,    "(i)i",   nullptr },
+    { "micStopStream",     (void*)w_mic_stopStream,     "()",     nullptr },
+    { "micIsStreaming",    (void*)w_mic_isStreaming,    "()i",    nullptr },
+    { "micReadSamples",    (void*)w_mic_readSamples,    "(ii)i",  nullptr },
     // FileSystem
     { "fsReadText",    (void*)w_fs_readText,    "(iii)i", nullptr },
     { "fsWriteText",   (void*)w_fs_writeText,   "(ii)i",  nullptr },

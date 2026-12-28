@@ -256,6 +256,9 @@ duk_ret_t JSBindings::js_pwm_getChannel(duk_context *ctx) {
 }
 
 duk_ret_t JSBindings::js_pwm_reset(duk_context *ctx) {
+    // Cleanup active HTTP/WebSocket servers, audio, microphone
+    Microphone::stopStream();
+    Microphone::stop();
     PWMEngine::reset();
     return 0;
 }
@@ -2670,6 +2673,9 @@ void JSBindings::cleanup(duk_context *ctx) {
     buffer3DWidth = 0;
     buffer3DHeight = 0;
 
+    // Cleanup active HTTP/WebSocket servers, audio, microphone
+    Microphone::stopStream();
+    Microphone::stop();
     PWMEngine::reset();
     I2CEngine::reset();
     IPCManager::clearMessageCallback();
@@ -4193,9 +4199,10 @@ duk_ret_t JSBindings::js_microphone_getLevel(duk_context *ctx) {
 duk_ret_t JSBindings::js_microphone_record(duk_context *ctx) {
     const char* rawPath = duk_require_string(ctx, 0);
     int seconds = duk_require_int(ctx, 1);
+    uint32_t sampleRate = (duk_get_top(ctx) >= 3 && !duk_is_undefined(ctx, 2)) ? (uint32_t)duk_require_int(ctx, 2) : 16000;
     String resolved;
     bool allowed = seconds > 0 && Microphone::isAvailable() && checkMicrophonePermission() && checkStoragePath(rawPath, resolved);
-    duk_push_boolean(ctx, allowed && Microphone::record(resolved.c_str(), (uint32_t)seconds));
+    duk_push_boolean(ctx, allowed && Microphone::record(resolved.c_str(), (uint32_t)seconds, sampleRate));
     return 1;
 }
 
@@ -4207,6 +4214,50 @@ duk_ret_t JSBindings::js_microphone_isRecording(duk_context *ctx) {
 duk_ret_t JSBindings::js_microphone_stop(duk_context *ctx) {
     Microphone::stop();
     return 0;
+}
+
+duk_ret_t JSBindings::js_microphone_getElapsedMs(duk_context *ctx) {
+    duk_push_uint(ctx, Microphone::getElapsedMs());
+    return 1;
+}
+
+duk_ret_t JSBindings::js_microphone_getLastError(duk_context *ctx) {
+    duk_push_string(ctx, Microphone::getLastError());
+    return 1;
+}
+
+duk_ret_t JSBindings::js_microphone_startStream(duk_context *ctx) {
+    uint32_t sampleRate = (duk_get_top(ctx) >= 1 && !duk_is_undefined(ctx, 0)) ? (uint32_t)duk_require_int(ctx, 0) : 16000;
+    bool allowed = Microphone::isAvailable() && !s_microphoneDenied && checkMicrophonePermission();
+    duk_push_boolean(ctx, allowed && Microphone::startStream(sampleRate));
+    return 1;
+}
+
+duk_ret_t JSBindings::js_microphone_stopStream(duk_context *ctx) {
+    (void)ctx;
+    Microphone::stopStream();
+    return 0;
+}
+
+duk_ret_t JSBindings::js_microphone_isStreaming(duk_context *ctx) {
+    duk_push_boolean(ctx, Microphone::isStreaming());
+    return 1;
+}
+
+duk_ret_t JSBindings::js_microphone_readSamples(duk_context *ctx) {
+    int maxSamples = duk_require_int(ctx, 0);
+    duk_idx_t arr = duk_push_array(ctx);
+    if (maxSamples <= 0 || !Microphone::isStreaming()) return 1;
+    if (maxSamples > 2048) maxSamples = 2048;
+    int16_t* tmp = (int16_t*)malloc((size_t)maxSamples * sizeof(int16_t));
+    if (!tmp) return 1;
+    size_t got = Microphone::readSamples(tmp, (size_t)maxSamples);
+    for (size_t i = 0; i < got; i++) {
+        duk_push_int(ctx, tmp[i]);
+        duk_put_prop_index(ctx, arr, (duk_uarridx_t)i);
+    }
+    free(tmp);
+    return 1;
 }
 
 // =====================================================
@@ -6458,9 +6509,15 @@ void JSBindings::init(duk_context *ctx, TFT_eSPI *tft) {
     duk_push_object(ctx);
     duk_push_c_function(ctx, js_microphone_isAvailable, 0); duk_put_prop_string(ctx, -2, "isAvailable");
     duk_push_c_function(ctx, js_microphone_getLevel, 0); duk_put_prop_string(ctx, -2, "getLevel");
-    duk_push_c_function(ctx, js_microphone_record, 2); duk_put_prop_string(ctx, -2, "record");
+    duk_push_c_function(ctx, js_microphone_record, DUK_VARARGS); duk_put_prop_string(ctx, -2, "record");
     duk_push_c_function(ctx, js_microphone_isRecording, 0); duk_put_prop_string(ctx, -2, "isRecording");
     duk_push_c_function(ctx, js_microphone_stop, 0); duk_put_prop_string(ctx, -2, "stop");
+    duk_push_c_function(ctx, js_microphone_getElapsedMs, 0); duk_put_prop_string(ctx, -2, "getElapsedMs");
+    duk_push_c_function(ctx, js_microphone_getLastError, 0); duk_put_prop_string(ctx, -2, "getLastError");
+    duk_push_c_function(ctx, js_microphone_startStream, DUK_VARARGS); duk_put_prop_string(ctx, -2, "startStream");
+    duk_push_c_function(ctx, js_microphone_stopStream, 0); duk_put_prop_string(ctx, -2, "stopStream");
+    duk_push_c_function(ctx, js_microphone_isStreaming, 0); duk_put_prop_string(ctx, -2, "isStreaming");
+    duk_push_c_function(ctx, js_microphone_readSamples, 1); duk_put_prop_string(ctx, -2, "readSamples");
     duk_put_prop_string(ctx, -2, "microphone");
 
     // System.device sub-object
@@ -6872,9 +6929,15 @@ void JSBindings::init(duk_context *ctx, TFT_eSPI *tft) {
     duk_push_object(ctx); // Microphone
     duk_push_c_function(ctx, js_microphone_isAvailable, 0); duk_put_prop_string(ctx, -2, "isAvailable");
     duk_push_c_function(ctx, js_microphone_getLevel, 0); duk_put_prop_string(ctx, -2, "getLevel");
-    duk_push_c_function(ctx, js_microphone_record, 2); duk_put_prop_string(ctx, -2, "record");
+    duk_push_c_function(ctx, js_microphone_record, DUK_VARARGS); duk_put_prop_string(ctx, -2, "record");
     duk_push_c_function(ctx, js_microphone_isRecording, 0); duk_put_prop_string(ctx, -2, "isRecording");
     duk_push_c_function(ctx, js_microphone_stop, 0); duk_put_prop_string(ctx, -2, "stop");
+    duk_push_c_function(ctx, js_microphone_getElapsedMs, 0); duk_put_prop_string(ctx, -2, "getElapsedMs");
+    duk_push_c_function(ctx, js_microphone_getLastError, 0); duk_put_prop_string(ctx, -2, "getLastError");
+    duk_push_c_function(ctx, js_microphone_startStream, DUK_VARARGS); duk_put_prop_string(ctx, -2, "startStream");
+    duk_push_c_function(ctx, js_microphone_stopStream, 0); duk_put_prop_string(ctx, -2, "stopStream");
+    duk_push_c_function(ctx, js_microphone_isStreaming, 0); duk_put_prop_string(ctx, -2, "isStreaming");
+    duk_push_c_function(ctx, js_microphone_readSamples, 1); duk_put_prop_string(ctx, -2, "readSamples");
     duk_put_prop_string(ctx, -2, "Microphone");
 
     // --- Global Image & Display API ---

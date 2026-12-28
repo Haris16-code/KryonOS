@@ -41,7 +41,7 @@ All host functions are imported from module `"kryon"`. Include `sdk/kryon_wasm.h
 - `int32_t kryon_speakerPlayTone(freq, durMs, vol)` / `speakerPlayBeep(preset)`
 - `void kryon_speakerStop()` / `pause()` / `resume()` / `setVolume(vol)` / `mute(m)`
 - `int32_t kryon_speakerIsPlaying()` / `getVolume()` / `isMuted()`
-- **Microphone:** `micIsAvailable()`, `micGetLevel()`, `micRecord(path, seconds)`, `micIsRecording()`, `micStop()` *(gated by `microphone` permission and sandbox path checks)*
+- **Microphone:** `micIsAvailable()`, `micGetLevel()`, `micRecord(path, seconds)`, `micRecordWithRate(path, seconds, sampleRate)`, `micIsRecording()`, `micStop()`, `micGetElapsedMs()`, `micGetLastError(outBuf, maxLen)`, `micStartStream(sampleRate)`, `micStopStream()`, `micIsStreaming()`, `micReadSamples(outBuf, maxSamples)` *(gated by `microphone` permission and sandbox path checks)*
 
 ## 5. FileSystem (Sandboxed), Notify, IPC, Network, WebSocket, HTTP Server & CloudAI
 - **FS:** `fsReadText`, `fsWriteText`, `fsAppendText`, `fsExists`, `fsDelete`, `fsMkdir`, `fsRmdir`, `fsCopyFile`, `fsRenameFile`, `fsIsDirectory`, `fsIsFile`, `fsListDir`, `fsGetFileSize`, `fsReadBinary`, `fsWriteBinary`, `fsGetTotalSpace`, `fsGetUsedSpace`, `fsGetFreeSpace`, `fsGetFileMD5`, `fsMountSD`, `fsUnmountSD`, `fsIsSDMounted`, `fsPick`
@@ -66,6 +66,6 @@ All host functions are imported from module `"kryon"`. Include `sdk/kryon_wasm.h
 - **KryonEMU (`"gb"`, `"j2me"`):** `emuGetCores`, `emuGetState`, `emuLoad`, `emuLoadWithOptions`, `emuLoadBuffer`, `emuLoadBufferWithOptions`, `emuUnload`, `emuStart`, `emuPause`, `emuResume`, `emuReset`, `emuStepFrame`, `emuStepInstruction`, `emuIsRunning`, `emuIsPaused`, `emuSetSpeed`, `emuGetSpeed`, `emuSetFrameSkip`, `emuSetTargetFPS`, `emuSetVSync`, `emuSetButton`, `emuSetInputMask`, `emuSetPointer`, `emuSetViewport`, `emuSetRotation`, `emuScreenshot`, `emuSetVolume`, `emuGetVolume`, `emuSetMute`, `emuIsMuted`, `emuSaveState`, `emuLoadState`, `emuHasState`, `emuDeleteState`, `emuSaveSRAM`, `emuLoadSRAM`, `emuRead8`, `emuWrite8`, `emuAddCheat`, `emuRemoveCheat`, `emuClearCheats`
 
 ## 8. Custom Home Launcher Role APIs (`.wasm` + `"role": "home_launcher"` only)
-- **App Discovery & Lifecycle:** `sysAppsList(outJson, maxLen)` (includes installed apps plus built-in System Apps `sys.appstore`, `sys.installer`, `sys.kryoncloud`, `sys.helpcenter`, `sys.webserver`, `sys.settings`), `sysAppsLaunch(appId, argsJson)`, `sysAppsUninstall(appId)`, `sysAppsInfo(appId, outJson, maxLen)`
+- **App Discovery & Lifecycle:** `sysAppsList(outJson, maxLen)` (includes installed apps plus built-in System Apps `sys.appstore`, `sys.installer`, `sys.kryoncloud`, `sys.helpcenter`, `sys.webserver`, `sys.settings`), `sysAppsLaunch(appId, argsJson)`, `sysAppsUninstall(appId)`, `sysAppsInfo(appId, outJson, maxLen)`, `sysAppsGetIcon(appId, outRgb565, maxPixels, targetSize)` (loads/downscales `.raw`/`K565` app icons into RGB565 buffer)
 - **Widget Slots:** `sysWidgetsList(outJson, maxLen)`, `sysWidgetsGetData(widgetId, outJson, maxLen)`, `sysWidgetsOnClick(widgetId)`
 - **Role Request:** `sysRoleRequest("home_launcher")` (prompts native confirmation modal and saves `default_home_id` in NVS)

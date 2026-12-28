@@ -388,6 +388,79 @@ static int32_t w_sys_appsInfo(wasm_exec_env_t env, uint32_t id_off, uint32_t out
     return wamr_write_str(env, out_buf, max_len, out.c_str());
 }
 
+static int32_t w_sys_appsGetIcon(wasm_exec_env_t env, uint32_t id_off, uint32_t out_off, uint32_t max_pixels, int32_t target_size) {
+    if (!WAMRBindings::isCallerHomeLauncher()) return -1;
+    const char* appId = wamr_get_str(env, id_off);
+    if (!appId || max_pixels == 0) return -1;
+    uint16_t* outBuf = (uint16_t*)wamr_get_ptr(env, out_off, max_pixels * sizeof(uint16_t));
+    if (!outBuf) return -1;
+
+    String dir;
+    JsonDocument manifestDoc;
+    if (!findAppDirById(String(appId), dir, manifestDoc)) return 0;
+
+    String iconRel = manifestDoc["icon"] | "";
+    String iconPath = "";
+    const char* fallbacks[5] = { iconRel.c_str(), "icon.raw", "icon.bin", "assets/icon.raw", "assets/icon.bin" };
+    for (int i = 0; i < 5; i++) {
+        if (!fallbacks[i] || fallbacks[i][0] == '\0') continue;
+        String cand = dir + "/" + fallbacks[i];
+        if (FileSystem::exists(cand.c_str())) {
+            String lower = cand; lower.toLowerCase();
+            if (lower.endsWith(".raw") || lower.endsWith(".bin")) { iconPath = cand; break; }
+        }
+    }
+    if (iconPath.length() == 0) return 0;
+
+    File f = FileSystem::openFile(iconPath.c_str(), "r");
+    if (!f) return 0;
+    size_t fsz = f.size();
+    uint16_t srcW = 0, srcH = 0;
+    size_t dataOffset = 0;
+
+    if (fsz >= 8) {
+        uint8_t hdr[8];
+        if (f.read(hdr, 8) == 8 && hdr[0] == 'K' && hdr[1] == '5' && hdr[2] == '6' && hdr[3] == '5') {
+            srcW = (uint16_t)(hdr[4] | (hdr[5] << 8));
+            srcH = (uint16_t)(hdr[6] | (hdr[7] << 8));
+            dataOffset = 8;
+        }
+    }
+    if (srcW == 0 || srcH == 0) {
+        if (fsz == 64 * 64 * 2)      { srcW = srcH = 64; dataOffset = 0; }
+        else if (fsz == 48 * 48 * 2) { srcW = srcH = 48; dataOffset = 0; }
+        else if (fsz == 32 * 32 * 2) { srcW = srcH = 32; dataOffset = 0; }
+        else { f.close(); return 0; }
+    }
+
+    int32_t outSize = (target_size > 0) ? target_size : (int32_t)srcW;
+    if (outSize <= 0 || (uint32_t)(outSize * outSize) > max_pixels) { f.close(); return -1; }
+
+    f.seek(dataOffset);
+    size_t srcBytes = (size_t)srcW * srcH * sizeof(uint16_t);
+    if (outSize == (int32_t)srcW && srcW == srcH) {
+        size_t rd = f.read((uint8_t*)outBuf, srcBytes);
+        f.close();
+        return (rd == srcBytes) ? outSize : 0;
+    }
+
+    uint16_t* tmp = (uint16_t*)malloc(srcBytes);
+    if (!tmp) { f.close(); return -1; }
+    size_t rd = f.read((uint8_t*)tmp, srcBytes);
+    f.close();
+    if (rd != srcBytes) { free(tmp); return 0; }
+
+    for (int32_t y = 0; y < outSize; y++) {
+        uint16_t sy = (uint16_t)((y * srcH) / outSize);
+        for (int32_t x = 0; x < outSize; x++) {
+            uint16_t sx = (uint16_t)((x * srcW) / outSize);
+            outBuf[y * outSize + x] = tmp[sy * srcW + sx];
+        }
+    }
+    free(tmp);
+    return outSize;
+}
+
 static int32_t w_sys_widgetsList(wasm_exec_env_t env, uint32_t out_buf, uint32_t max_len) {
     if (!WAMRBindings::isCallerHomeLauncher()) return -1;
 
@@ -515,7 +588,8 @@ static NativeSymbol g_home_natives[] = {
     { "sysAppsList",       (void*)w_sys_appsList,       "(ii)i",  nullptr },
     { "sysAppsLaunch",     (void*)w_sys_appsLaunch,     "(ii)i",  nullptr },
     { "sysAppsUninstall",  (void*)w_sys_appsUninstall,  "(i)i",   nullptr },
-    { "sysAppsInfo",       (void*)w_sys_appsInfo,       "(iii)i", nullptr },
+    { "sysAppsInfo",       (void*)w_sys_appsInfo,       "(iii)i",  nullptr },
+    { "sysAppsGetIcon",    (void*)w_sys_appsGetIcon,    "(iiii)i", nullptr },
     { "sysWidgetsList",    (void*)w_sys_widgetsList,    "(ii)i",  nullptr },
     { "sysWidgetsGetData", (void*)w_sys_widgetsGetData, "(iii)i", nullptr },
     { "sysWidgetsOnClick", (void*)w_sys_widgetsOnClick, "(i)i",   nullptr },

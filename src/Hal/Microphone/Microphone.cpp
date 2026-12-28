@@ -12,10 +12,12 @@
 #include <Wire.h>
 #endif
 
-static const uint32_t RECORDING_RATE = 16000;
+static const uint32_t DEFAULT_RATE = 16000;
+static const uint32_t MIN_RATE = 8000;
+static const uint32_t MAX_RATE = 44100;
 static const uint32_t LOWEST_RATE = 8000;         // of the port, which has the rate of the last sound
 static const size_t FRAMES = 256;                 // read at a time
-static const size_t WAITING_BYTES = 64 * 1024;    // two seconds, for when writing the file takes long
+static const size_t WAITING_BYTES = 64 * 1024;    // buffer between reader task and consumer
 static const UBaseType_t PRIORITY = 1;            // below AudioEngine's task, see listen()
 static const uint32_t KEEP_LISTENING_MS = 2000;   // after the last getLevel()
 
@@ -23,10 +25,15 @@ static volatile bool s_listening = false;         // the task that reads the mic
 static volatile float s_loudness = 0;             // the average square of the last samples
 static volatile uint32_t s_levelAskedAt = 0;
 
-static volatile bool s_recording = false;         // samples are wanted
+static volatile bool s_recording = false;         // samples are wanted for WAV file
 static volatile bool s_writing = false;           // the file is not complete yet
+static volatile bool s_streaming = false;         // samples are wanted for live PCM stream
+static volatile uint32_t s_targetRate = DEFAULT_RATE;
+static volatile uint32_t s_recStartMs = 0;
+static volatile uint32_t s_recElapsedMs = 0;
+static const char* s_lastError = "none";
 static volatile uint32_t s_samplesLost = 0;
-static StreamBufferHandle_t s_waiting = nullptr;  // from the task that reads to the one that writes
+static StreamBufferHandle_t s_waiting = nullptr;  // from the task that reads to the consumer
 static StaticStreamBuffer_t s_waitingState;
 static uint8_t* s_waitingBytes = nullptr;
 static File s_file;
@@ -34,32 +41,52 @@ static String s_path;
 static uint32_t s_samplesWanted = 0;
 static bool s_noRoom = false;                     // for all the samples the app asked for
 
+static uint32_t clampSampleRate(uint32_t sr) {
+    if (sr == 0) return DEFAULT_RATE;
+    if (sr < MIN_RATE) return MIN_RATE;
+    if (sr > MAX_RATE) return MAX_RATE;
+    return sr;
+}
+
+static bool ensureWaitingBuffer() {
+    if (!s_waiting) {
+#if defined(BOARD_HAS_PSRAM)
+        if (psramFound()) s_waitingBytes = (uint8_t*)ps_malloc(WAITING_BYTES + 1);
+#endif
+        if (!s_waitingBytes) s_waitingBytes = (uint8_t*)malloc(WAITING_BYTES + 1);
+        if (!s_waitingBytes) return false;
+        s_waiting = xStreamBufferCreateStatic(WAITING_BYTES + 1, 2048, s_waitingBytes, &s_waitingState);
+    }
+    xStreamBufferReset(s_waiting);
+    return true;
+}
+
 // ============================================================
 // READING THE MICROPHONE
 // ============================================================
 
-// Converts to RECORDING_RATE: each new sample is the average of the old ones in its span of time.
+// Converts from `inRate` to `outRate`: each new sample averages the input samples in its span.
 class Converter {
 public:
-    size_t convert(const int16_t* frames, size_t count, uint32_t rate, int16_t* out) {
-        if (rate < LOWEST_RATE) rate = LOWEST_RATE; // or there would be no room for all the new samples
-        if (rate != _rate) {
-            _rate = rate;
+    size_t convert(const int16_t* frames, size_t count, uint32_t inRate, uint32_t outRate, int16_t* out) {
+        if (inRate < LOWEST_RATE) inRate = LOWEST_RATE;
+        if (inRate != _inRate || outRate != _outRate) {
+            _inRate = inRate;
+            _outRate = outRate;
             _sum = _filled = 0;
         }
         size_t written = 0;
         for (size_t i = 0; i < count; i++) {
 #if defined(TARGET_T_DECK)
-            // Combine L+R slots (ES7210 MIC1 is on L, MIC2 on R)
             float sample = ((float)frames[i * 2] + (float)frames[i * 2 + 1]) * 0.5f;
 #else
             float sample = frames[i * 2 + 1]; // the right slot
 #endif
-            float left = RECORDING_RATE; // of this old sample, where a new one takes `rate`
-            while (_filled + left >= rate) {
-                float part = rate - _filled;
+            float left = (float)outRate;
+            while (_filled + left >= inRate) {
+                float part = inRate - _filled;
                 _sum += sample * part;
-                out[written++] = (int16_t)(_sum / rate);
+                out[written++] = (int16_t)(_sum / inRate);
                 left -= part;
                 _sum = _filled = 0;
             }
@@ -70,7 +97,8 @@ public:
     }
 
 private:
-    uint32_t _rate = 0;
+    uint32_t _inRate = 0;
+    uint32_t _outRate = 0;
     float _sum = 0, _filled = 0;
 };
 
@@ -131,7 +159,7 @@ static bool initTDeckES7210() {
 static bool startTDeckMicI2S() {
     i2s_config_t cfg = {
         .mode = (i2s_mode_t)(I2S_MODE_MASTER | I2S_MODE_RX),
-        .sample_rate = RECORDING_RATE,
+        .sample_rate = DEFAULT_RATE,
         .bits_per_sample = I2S_BITS_PER_SAMPLE_16BIT,
         .channel_format = I2S_CHANNEL_FMT_RIGHT_LEFT,
         .communication_format = I2S_COMM_FORMAT_STAND_I2S,
@@ -169,7 +197,7 @@ static bool startTDeckMicI2S() {
 
 static void listenTask(void*) {
     int16_t frames[FRAMES * 2];
-    int16_t samples[FRAMES * RECORDING_RATE / LOWEST_RATE + 1];
+    static int16_t samples[FRAMES * MAX_RATE / LOWEST_RATE + 4];
     Converter converter;
     size_t bytes = 0;
 
@@ -183,11 +211,12 @@ static void listenTask(void*) {
     while (i2s_read(rxPort, frames, sizeof(frames), &bytes, 0) == ESP_OK && bytes > 0) {}
 
     bool loggedFirst = false;
-    while (s_recording || millis() - s_levelAskedAt < KEEP_LISTENING_MS) {
+    while (s_recording || s_streaming || millis() - s_levelAskedAt < KEEP_LISTENING_MS) {
 #if !defined(TARGET_T_DECK)
         // A sound leaves its rate behind
-        if (AudioEngine::getSampleRate() != RECORDING_RATE && !AudioEngine::isPlaying()) {
-            AudioEngine::setIdleSampleRate(RECORDING_RATE);
+        const uint32_t wantRate = s_targetRate;
+        if (AudioEngine::getSampleRate() != wantRate && !AudioEngine::isPlaying()) {
+            AudioEngine::setIdleSampleRate(wantRate);
         }
 #endif
         if (i2s_read(rxPort, frames, sizeof(frames), &bytes, pdMS_TO_TICKS(100)) != ESP_OK || bytes == 0) continue;
@@ -209,13 +238,13 @@ static void listenTask(void*) {
         }
         s_loudness = s_loudness * 0.8f + sum / count * 0.2f;
 
-        if (s_recording) {
+        if (s_recording || s_streaming) {
 #if defined(TARGET_T_DECK)
-            const uint32_t rate = RECORDING_RATE;
+            const uint32_t inRate = DEFAULT_RATE;
 #else
-            const uint32_t rate = AudioEngine::getSampleRate();
+            const uint32_t inRate = AudioEngine::getSampleRate();
 #endif
-            size_t converted = converter.convert(frames, count, rate, samples) * sizeof(int16_t);
+            size_t converted = converter.convert(frames, count, inRate, s_targetRate, samples) * sizeof(int16_t);
             size_t sent = xStreamBufferSend(s_waiting, samples, converted, 0);
             s_samplesLost += (converted - sent) / sizeof(int16_t);
         }
@@ -233,12 +262,12 @@ static bool listen() {
 #if defined(TARGET_T_DECK)
     if (!startTDeckMicI2S()) return false;
 #else
-    AudioEngine::setIdleSampleRate(RECORDING_RATE);
+    AudioEngine::setIdleSampleRate(s_targetRate);
 #endif
     s_listening = true;
     // While it waits for samples, this task holds the lock that the driver needs to change the sample rate, and
     // takes it again at once. With a higher priority it would keep AudioEngine from starting a sound.
-    if (xTaskCreatePinnedToCore(listenTask, "Microphone", 5120, nullptr, PRIORITY, nullptr, 0) != pdPASS) s_listening = false;
+    if (xTaskCreatePinnedToCore(listenTask, "Microphone", 6144, nullptr, PRIORITY, nullptr, 0) != pdPASS) s_listening = false;
     return s_listening;
 }
 
@@ -264,7 +293,7 @@ static bool writeHeader(uint32_t samples) {
         char wave[8] = {'W', 'A', 'V', 'E', 'f', 'm', 't', ' '};
         uint32_t formatSize = 16;
         uint16_t pcm = 1, channels = 1;
-        uint32_t rate = RECORDING_RATE, bytesPerSecond = RECORDING_RATE * 2;
+        uint32_t rate = s_targetRate, bytesPerSecond = s_targetRate * 2;
         uint16_t bytesPerFrame = 2, bits = 16;
         char data[4] = {'d', 'a', 't', 'a'};
         uint32_t dataSize;
@@ -316,8 +345,14 @@ static void writeTask(void*) {
         }
     }
     if (s_samplesLost > 0) Serial.printf("[Microphone] %u samples lost\n", (unsigned)s_samplesLost);
-    if (failed) Serial.println("[Microphone] The recording is cut short: the file cannot be written");
-    else if (s_noRoom && written == s_samplesWanted) Serial.println("[Microphone] The recording is cut short: the drive is full");
+    if (failed) {
+        s_lastError = "io_error";
+        Serial.println("[Microphone] The recording is cut short: the file cannot be written");
+    } else if (s_noRoom && written == s_samplesWanted) {
+        s_lastError = "no_space";
+        Serial.println("[Microphone] The recording is cut short: the drive is full");
+    }
+    s_recElapsedMs = millis() - s_recStartMs;
     s_writing = false;
     vTaskDelete(nullptr);
 }
@@ -346,24 +381,23 @@ int Microphone::getLevel() {
     return constrain((int)(100 + decibels * 100 / 80 + 0.5f), 0, 100);
 }
 
-bool Microphone::record(const char* path, uint32_t seconds) {
-    if (s_writing || seconds == 0 || seconds > 24 * 3600 || !isAvailable()) return false;
+bool Microphone::record(const char* path, uint32_t seconds, uint32_t sampleRate) {
+    if (!isAvailable()) { s_lastError = "not_available"; return false; }
+    if (s_writing || s_streaming) { s_lastError = "busy"; return false; }
+    if (!path || seconds == 0 || seconds > 24 * 3600) { s_lastError = "invalid_args"; return false; }
 
-    if (!s_waiting) {
-#if defined(BOARD_HAS_PSRAM)
-        s_waitingBytes = (uint8_t*)ps_malloc(WAITING_BYTES + 1); // one byte always stays free
-#endif
-        if (!s_waitingBytes) return false;
-        s_waiting = xStreamBufferCreateStatic(WAITING_BYTES + 1, 4096, s_waitingBytes, &s_waitingState);
-    }
-    xStreamBufferReset(s_waiting);
+    if (!ensureWaitingBuffer()) { s_lastError = "alloc_failed"; return false; }
 
     // Asked before opening the file, which erases an older recording
-    if (!isOnCard(path) && samplesThatFit(FileSystem::getFileSize(path)) == 0) return false;
+    if (!isOnCard(path) && samplesThatFit(FileSystem::getFileSize(path)) == 0) {
+        s_lastError = "no_space";
+        return false;
+    }
+    s_targetRate = clampSampleRate(sampleRate);
     s_path = path;
     s_file = FileSystem::openFile(path, "w");
-    if (!s_file) return false;
-    s_samplesWanted = seconds * RECORDING_RATE;
+    if (!s_file) { s_lastError = "io_error"; return false; }
+    s_samplesWanted = seconds * s_targetRate;
     s_samplesLost = 0;
     s_noRoom = false;
     if (!isOnCard(path)) {
@@ -377,14 +411,19 @@ bool Microphone::record(const char* path, uint32_t seconds) {
     if (s_samplesWanted == 0 || !writeHeader(s_samplesWanted)) {
         s_file.close();
         FileSystem::deleteFile(path);
+        s_lastError = (s_samplesWanted == 0) ? "no_space" : "io_error";
         return false;
     }
 
+    s_lastError = "none";
+    s_recStartMs = millis();
+    s_recElapsedMs = 0;
     s_writing = s_recording = true;
     if (listen() && xTaskCreatePinnedToCore(writeTask, "Recording", 6144, nullptr, PRIORITY, nullptr, 0) == pdPASS) return true;
     s_writing = s_recording = false;
     s_file.close();
     FileSystem::deleteFile(path);
+    s_lastError = "alloc_failed";
     return false;
 }
 
@@ -393,18 +432,66 @@ bool Microphone::isRecording() { return s_writing; }
 void Microphone::stop() {
     s_recording = false;
     s_levelAskedAt = 0;
-    while (s_writing || s_listening) {
+    while (s_writing || (!s_streaming && s_listening)) {
         esp_task_wdt_reset();
         delay(10);
     }
+}
+
+uint32_t Microphone::getElapsedMs() {
+    if (s_writing) return millis() - s_recStartMs;
+    return s_recElapsedMs;
+}
+
+const char* Microphone::getLastError() {
+    return s_lastError ? s_lastError : "none";
+}
+
+bool Microphone::startStream(uint32_t sampleRate) {
+    if (!isAvailable()) { s_lastError = "not_available"; return false; }
+    if (s_writing || s_streaming) { s_lastError = "busy"; return false; }
+    if (!ensureWaitingBuffer()) { s_lastError = "alloc_failed"; return false; }
+    s_targetRate = clampSampleRate(sampleRate);
+    s_samplesLost = 0;
+    s_lastError = "none";
+    s_streaming = true;
+    if (!listen()) {
+        s_streaming = false;
+        s_lastError = "io_error";
+        return false;
+    }
+    return true;
+}
+
+void Microphone::stopStream() {
+    s_streaming = false;
+    s_levelAskedAt = 0;
+    while (!s_writing && s_listening) {
+        esp_task_wdt_reset();
+        delay(10);
+    }
+}
+
+bool Microphone::isStreaming() { return s_streaming; }
+
+size_t Microphone::readSamples(int16_t* outBuf, size_t maxSamples) {
+    if (!s_streaming || !s_waiting || !outBuf || maxSamples == 0) return 0;
+    size_t gotBytes = xStreamBufferReceive(s_waiting, outBuf, maxSamples * sizeof(int16_t), 0);
+    return gotBytes / sizeof(int16_t);
 }
 
 #else
 
 bool Microphone::isAvailable() { return false; }
 int Microphone::getLevel() { return 0; }
-bool Microphone::record(const char*, uint32_t) { return false; }
+bool Microphone::record(const char*, uint32_t, uint32_t) { return false; }
 bool Microphone::isRecording() { return false; }
 void Microphone::stop() {}
+uint32_t Microphone::getElapsedMs() { return 0; }
+const char* Microphone::getLastError() { return "not_available"; }
+bool Microphone::startStream(uint32_t) { return false; }
+void Microphone::stopStream() {}
+bool Microphone::isStreaming() { return false; }
+size_t Microphone::readSamples(int16_t*, size_t) { return 0; }
 
 #endif // BOARD_SOUND_IN_BOARD_LAYER || TARGET_T_DECK

@@ -254,11 +254,18 @@ KRYON_IMPORT("deviceIsCharging")        int32_t kryon_deviceIsCharging(void);
 KRYON_IMPORT("deviceSetBrightness")     void    kryon_deviceSetBrightness(int32_t lvl);
 KRYON_IMPORT("deviceGetBrightness")     int32_t kryon_deviceGetBrightness(void);
 
-KRYON_IMPORT("micIsAvailable")          int32_t kryon_micIsAvailable(void);
-KRYON_IMPORT("micGetLevel")             int32_t kryon_micGetLevel(void);
-KRYON_IMPORT("micRecord")               int32_t kryon_micRecord(const char* path, int32_t seconds);
-KRYON_IMPORT("micIsRecording")          int32_t kryon_micIsRecording(void);
-KRYON_IMPORT("micStop")                 void    kryon_micStop(void);
+KRYON_IMPORT("micIsAvailable")          int32_t  kryon_micIsAvailable(void);
+KRYON_IMPORT("micGetLevel")             int32_t  kryon_micGetLevel(void);
+KRYON_IMPORT("micRecord")               int32_t  kryon_micRecord(const char* path, int32_t seconds);
+KRYON_IMPORT("micRecordWithRate")       int32_t  kryon_micRecordWithRate(const char* path, int32_t seconds, int32_t sampleRate);
+KRYON_IMPORT("micIsRecording")          int32_t  kryon_micIsRecording(void);
+KRYON_IMPORT("micStop")                 void     kryon_micStop(void);
+KRYON_IMPORT("micGetElapsedMs")         uint32_t kryon_micGetElapsedMs(void);
+KRYON_IMPORT("micGetLastError")         int32_t  kryon_micGetLastError(char* outBuf, uint32_t maxLen);
+KRYON_IMPORT("micStartStream")          int32_t  kryon_micStartStream(int32_t sampleRate);
+KRYON_IMPORT("micStopStream")           void     kryon_micStopStream(void);
+KRYON_IMPORT("micIsStreaming")          int32_t  kryon_micIsStreaming(void);
+KRYON_IMPORT("micReadSamples")          int32_t  kryon_micReadSamples(int16_t* outBuf, int32_t maxSamples);
 
 KRYON_IMPORT("mathSin")         float kryon_mathSin(float x);
 KRYON_IMPORT("mathCos")         float kryon_mathCos(float x);
@@ -360,6 +367,7 @@ KRYON_IMPORT("sysAppsList")        int32_t kryon_sysAppsList(char* outJson, uint
 KRYON_IMPORT("sysAppsLaunch")      int32_t kryon_sysAppsLaunch(const char* appId, const char* argsJson);
 KRYON_IMPORT("sysAppsUninstall")   int32_t kryon_sysAppsUninstall(const char* appId);
 KRYON_IMPORT("sysAppsInfo")        int32_t kryon_sysAppsInfo(const char* appId, char* outJson, uint32_t maxLen);
+KRYON_IMPORT("sysAppsGetIcon")     int32_t kryon_sysAppsGetIcon(const char* appId, uint16_t* outRgb565, uint32_t maxPixels, int32_t targetSize);
 KRYON_IMPORT("sysWidgetsList")     int32_t kryon_sysWidgetsList(char* outJson, uint32_t maxLen);
 KRYON_IMPORT("sysWidgetsGetData")  int32_t kryon_sysWidgetsGetData(const char* widgetId, char* outJson, uint32_t maxLen);
 KRYON_IMPORT("sysWidgetsOnClick")  int32_t kryon_sysWidgetsOnClick(const char* widgetId);
