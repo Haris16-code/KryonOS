@@ -1832,6 +1832,14 @@ The Device API enables applications to query board capabilities, identify hardwa
 | `Device.hasRGB()` | *None* | `Boolean` | Returns `true` if the board has an onboard RGB LED (`ES3C28P`). |
 | `Device.setRGB(r, g, b)` | `r`, `g`, `b`: Number (0-255) | `Boolean` | Sets the onboard RGB LED color (`0, 0, 0` = off). Returns `false` if unsupported. |
 | `Device.hasTouch()` | *None* | `Boolean` | Returns `true` if touchscreen hardware is available. |
+| `Device.hasBattery()` | *None* | `Boolean` | Returns `true` if battery telemetry circuitry is present. |
+| `Device.getBatteryPercent()` | *None* | `Number` | Returns current state-of-charge battery percentage (0-100). |
+| `Device.getBatteryVoltage()` | *None* | `Number` | Returns measured battery cell voltage in Volts (e.g. `3.85`). |
+| `Device.isCharging()` | *None* | `Boolean` | Returns `true` if external USB charger is connected. |
+| `Device.getChargeTimeRemaining()` | *None* | `Number` | Estimated minutes until battery is fully charged (0 if discharging). |
+| `Device.getDischargeTimeRemaining()` | *None* | `Number` | Estimated minutes of operational battery life remaining. |
+| `Device.setBrightness(pct)` | `pct`: Number (10-100) | `undefined` | Adjusts LCD display backlight brightness. |
+| `Device.getBrightness()` | *None* | `Number` | Returns current LCD backlight brightness percentage. |
 
 #### Microphone API (`Microphone` / `System.microphone`)
 - `Microphone.isAvailable()` → `Boolean`: Returns `true` when microphone hardware is available.
@@ -1845,14 +1853,6 @@ The Device API enables applications to query board capabilities, identify hardwa
 - `Microphone.stopStream()` → `undefined`: Stops PCM streaming.
 - `Microphone.isStreaming()` → `Boolean`: Returns `true` while PCM streaming is active.
 - `Microphone.readSamples(maxSamples)` → `Array<Number>`: Reads up to `maxSamples` signed 16-bit PCM samples (`-32768..32767`).
-| `Device.hasBattery()` | *None* | `Boolean` | Returns `true` if battery telemetry circuitry is present. |
-| `Device.getBatteryPercent()` | *None* | `Number` | Returns current state-of-charge battery percentage (0-100). |
-| `Device.getBatteryVoltage()` | *None* | `Number` | Returns measured battery cell voltage in Volts (e.g. `3.85`). |
-| `Device.isCharging()` | *None* | `Boolean` | Returns `true` if external USB charger is connected. |
-| `Device.getChargeTimeRemaining()` | *None* | `Number` | Estimated minutes until battery is fully charged (0 if discharging). |
-| `Device.getDischargeTimeRemaining()` | *None* | `Number` | Estimated minutes of operational battery life remaining. |
-| `Device.setBrightness(pct)` | `pct`: Number (10-100) | `undefined` | Adjusts LCD display backlight brightness. |
-| `Device.getBrightness()` | *None* | `Number` | Returns current LCD backlight brightness percentage. |
 
 #### Example: Adaptive UI Based on Hardware Capabilities
 ```javascript
