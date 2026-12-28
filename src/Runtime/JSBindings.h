@@ -24,6 +24,7 @@ public:
     // Returns when no picture is on its way to the display from the other core. To be called before anything else
     // than an app's own drawing functions touches the display while an app runs.
     static void waitForDisplay();
+    static uint32_t randomForRange(); // for the randomRange() of both runtimes, not for secrets
 
 private:
     static TFT_eSPI *tftInstance;
