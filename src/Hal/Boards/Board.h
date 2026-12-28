@@ -1,6 +1,7 @@
 #ifndef BOARD_H
 #define BOARD_H
 
+#include "BoardFeatureOverrides.h"
 #include <Arduino.h>
 #include <FS.h>
 #include <TFT_eSPI.h>

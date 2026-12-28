@@ -228,6 +228,14 @@ Flash KryonOS directly to your supported ESP32 device from your browser. No manu
       <td>ST7701S 480x800 MIPI-DSI</td>
       <td>GT911 Capacitive Touch, ES8311, SDMMC</td>
     </tr>
+    <tr>
+      <td><strong>ESP32-3248S035C (CYD 3.5")</strong></td>
+      <td><em>Experimental</em></td>
+      <td>ESP32</td>
+      <td>4MB Flash, No PSRAM</td>
+      <td>ST7796 320x480 SPI</td>
+      <td>GT911 Capacitive Touch, RGB LED</td>
+    </tr>
   </tbody>
 </table>
 
@@ -345,6 +353,7 @@ pio run -e lilygo-t-hmi -t upload        # LilyGO T-HMI
 pio run -e lcdwiki-es3c28p -t upload     # LCDwiki ES3C28P (ESP32-S3 CYD)
 pio run -e guition-jc8048w550c -t upload # Guition JC8048W550C (5.0", 800x480)
 pio run -e guition-jc4880p443c -t upload # Guition JC4880P443C (4.3", ESP32-P4)
+pio run -e esp32-cyd-35c -t upload       # ESP32-3248S035C (3.5" CYD, ST7796 + GT911)
 </pre>
 
 <hr>

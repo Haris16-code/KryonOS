@@ -23,6 +23,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
   - **Guition JC8048W550C** (`guition-jc8048w550c`, ESP32-S3, 800×480 ST7262 16-bit RGB parallel via LovyanGFX + `BufferedRgbBus`, GT911 capacitive touch, I2S audio, SD SPI).
   - **Guition JC4880P443C** (`guition-jc4880p443c`, ESP32-P4 RISC-V, 480×800 ST7701S MIPI-DSI via LovyanGFX, GT911 capacitive touch, ES8311 audio codec + microphone, SDMMC 4-bit, ESP32-C6 Wi-Fi/BLE, Arduino Core 3 / `pioarduino` support, WAMR RISC-V + `.aot`→`.wasm` fallback).
   - Added shared drivers & helpers: `LovyanGFX/TFT_eSPI.h`, `GT911`, `ES8311`, `ChargerDetection.h`, `InstructionCache32K.cpp`, and build optimization scripts (`fast_interpreter.py`, `icache_32k.py`).
+- **New Board Support (contributed by `@mungyeomii` in PR #31)**:
+  - **ESP32-3248S035C (`esp32-cyd-35c`)**: Classic ESP32 (4MB Flash, No PSRAM), 3.5" 320×480 ST7796 SPI display, GT911 capacitive touch, SPI SD card, RGB LED, speaker amplifier, custom 3.6MB single-app partition (`src/Hal/Boards/cyd/partitions_35c.csv`), and direct-to-TFT launcher grid fallback.
+  - Added centralized per-board feature override header `src/Hal/Boards/BoardFeatureOverrides.h` (included globally via `platformio.ini` and `Board.h`) to manage compile-time feature disables (`KRYONOS_DISABLE_J2ME`, `KRYONOS_DISABLE_LOCAL_AI`, `KRYONOS_DISABLE_BUILTIN_SOUNDS`, `KRYONOS_DISABLE_OTA`).
 - **Microphone API (`src/Hal/Microphone/`)**:
   - Added `Microphone` (`isAvailable`, `getLevel`, `record`, `isRecording`, `stop`) for background audio level metering and 16 kHz mono WAV recording with `microphone` permission prompts.
   - Extended `Microphone` to support **LilyGO T-Deck / T-Deck Plus** via its onboard ES7210 codec on `I2S_NUM_1` (keeping `AudioEngine` playback on `I2S_NUM_0` unaffected).
