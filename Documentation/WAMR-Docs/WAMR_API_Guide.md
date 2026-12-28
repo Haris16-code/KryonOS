@@ -228,7 +228,7 @@ Relative paths resolve inside the app's private data folder; `/sd/...` and `/loc
 - **Text:** `fsReadText(path, outBuf, maxLen)`, `fsWriteText(path, data)`, `fsAppendText(path, data)`
 - **Binary:** `fsReadBinary(path, outBuf, maxLen)` *(returns bytes read or `-1`)*, `fsWriteBinary(path, buf, len)` *(returns `1` on success)*
 - **Files & Dirs:** `fsExists(path)`, `fsIsFile(path)`, `fsIsDirectory(path)`, `fsGetFileSize(path)`, `fsDelete(path)`, `fsMkdir(path)`, `fsRmdir(path, recursive)`, `fsCopyFile(src, dst)`, `fsRenameFile(src, dst)`, `fsListDir(path, outBuf, maxLen)`, `fsGetFileMD5(path, outBuf, maxLen)`
-- **Drives & Picker:** `fsGetTotalSpace(drive)`, `fsGetUsedSpace(drive)`, `fsGetFreeSpace(drive)`, `fsMountSD()`, `fsUnmountSD()`, `fsIsSDMounted()`, `fsPick(title, isDir, outBuf, maxLen)`
+- **Drives & Picker:** `fsGetTotalSpace(drive)`, `fsGetUsedSpace(drive)`, `fsGetFreeSpace(drive)` *(bytes, at most 2147483647)*, `fsMountSD()`, `fsUnmountSD()`, `fsIsSDMounted()`, `fsPick(title, isDir, outBuf, maxLen)`
 
 ### 6.2 Notifications & IPC
 - `int32_t kryon_notify(const char* title, const char* msg, const char* icon, uint32_t durMs, int32_t sound)` — Displays a system toast notification and returns its notification ID.

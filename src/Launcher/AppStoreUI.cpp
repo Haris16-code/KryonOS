@@ -134,9 +134,9 @@ String AppStoreUI::getCategoryUrl(const AppStoreItem& item) {
     return "";
 }
 
-String AppStoreUI::formatSizeKB(uint32_t bytes) {
+String AppStoreUI::formatSizeKB(uint64_t bytes) {
     if (bytes == 0) return "0 KB";
-    uint32_t tenths = (bytes * 10 + 512) / 1024;
+    uint64_t tenths = (bytes * 10 + 512) / 1024;
     if (tenths >= 100) {
         return String((bytes + 512) / 1024) + " KB";
     }
@@ -1468,11 +1468,11 @@ bool AppStoreUI::checkStorageForApp(int catIdx) {
             drawDialog();
             return false;
         }
-        size_t freeSD = FileSystem::getFreeSpace("/sd");
+        uint64_t freeSD = FileSystem::getFreeSpace("/sd");
         uint32_t needSD = totalBytes + 16384;
         if (freeSD < needSD) {
             dialogMessage = "Low SD Storage!\nNeed: " + formatSizeKB(needSD) +
-                            "\nSD Free: " + formatSizeKB((uint32_t)freeSD);
+                            "\nSD Free: " + formatSizeKB(freeSD);
             storeState = 2;
             drawDialog();
             return false;
@@ -1489,11 +1489,11 @@ bool AppStoreUI::checkStorageForApp(int catIdx) {
 
     // LFS is low: check if SD card is available and has enough space
     if (sdMounted) {
-        size_t freeSD = FileSystem::getFreeSpace("/sd");
+        uint64_t freeSD = FileSystem::getFreeSpace("/sd");
         uint32_t needSD = totalBytes + 16384;
         if (freeSD >= needSD) {
             storagePromptLine1 = "LFS Free: " + formatSizeKB((uint32_t)freeLFS) + " (Need " + formatSizeKB(needLFS) + ")";
-            storagePromptLine2 = "SD Card Free: " + formatSizeKB((uint32_t)freeSD);
+            storagePromptLine2 = "SD Card Free: " + formatSizeKB(freeSD);
             storagePromptQuestion = (item.installed && onLFS) ? "Move & update on SD Card?" : "Install on SD Card instead?";
             pendingStorageAction = 1;
             pendingStorageAppIdx = catIdx;
@@ -1542,7 +1542,7 @@ bool AppStoreUI::checkStorageForUpdateAll() {
         if (freeLFS < needLFS) {
             if (sdMounted && FileSystem::getFreeSpace("/sd") >= (sdBytes + lfsBytes + 16384)) {
                 storagePromptLine1 = "LFS Free: " + formatSizeKB((uint32_t)freeLFS) + " (Need " + formatSizeKB(needLFS) + ")";
-                storagePromptLine2 = "SD Card Free: " + formatSizeKB((uint32_t)FileSystem::getFreeSpace("/sd"));
+                storagePromptLine2 = "SD Card Free: " + formatSizeKB(FileSystem::getFreeSpace("/sd"));
                 storagePromptQuestion = "Move & update on SD Card?";
                 pendingStorageAction = 2;
                 pendingStorageAppIdx = -1;

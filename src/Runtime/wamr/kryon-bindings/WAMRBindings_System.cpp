@@ -338,17 +338,21 @@ static int32_t w_fs_listDir(wasm_exec_env_t env, uint32_t path_off, uint32_t out
     wamr_write_str(env, out_buf, max_len, joined.c_str());
     return count;
 }
+// An app gets 32 bits: what does not fit is the largest number that does
+static int32_t spaceForApp(uint64_t bytes) {
+    return bytes > INT32_MAX ? INT32_MAX : (int32_t)bytes;
+}
 static int32_t w_fs_getTotalSpace(wasm_exec_env_t env, uint32_t drv_off) {
     const char* d = wamr_get_str(env, drv_off);
-    return (int32_t)FileSystem::getTotalSpace(d ? d : "/local");
+    return spaceForApp(FileSystem::getTotalSpace(d ? d : "/local"));
 }
 static int32_t w_fs_getUsedSpace(wasm_exec_env_t env, uint32_t drv_off) {
     const char* d = wamr_get_str(env, drv_off);
-    return (int32_t)FileSystem::getUsedSpace(d ? d : "/local");
+    return spaceForApp(FileSystem::getUsedSpace(d ? d : "/local"));
 }
 static int32_t w_fs_getFreeSpace(wasm_exec_env_t env, uint32_t drv_off) {
     const char* d = wamr_get_str(env, drv_off);
-    return (int32_t)FileSystem::getFreeSpace(d ? d : "/local");
+    return spaceForApp(FileSystem::getFreeSpace(d ? d : "/local"));
 }
 static int32_t w_fs_getFileMD5(wasm_exec_env_t env, uint32_t path_off, uint32_t out_buf, uint32_t max_len) {
     const char* raw = wamr_get_str(env, path_off);

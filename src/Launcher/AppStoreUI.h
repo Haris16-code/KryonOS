@@ -127,7 +127,7 @@ private:
     static bool loadAppDetails(int catIdx);
     static bool loadAppFilesManifest(int catIdx);
     static int  compareVersions(const String& v1, const String& v2);
-    static String formatSizeKB(uint32_t bytes);
+    static String formatSizeKB(uint64_t bytes);
 
     // Networking & Install
     static bool downloadFile(const String& url, const String& destPath, const String& loadingMsg,
