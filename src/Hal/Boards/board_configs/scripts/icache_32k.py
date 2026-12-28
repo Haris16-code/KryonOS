@@ -8,6 +8,11 @@ import os
 import sys
 
 CORE = env.PioPlatform().get_package_dir("framework-arduinoespressif32")
+if not CORE:
+    env.PioPlatform().install_package("framework-arduinoespressif32")
+    CORE = env.PioPlatform().get_package_dir("framework-arduinoespressif32")
+if not CORE:
+    sys.exit("icache_32k.py: framework-arduinoespressif32 package directory not found.")
 ORIGIN = "org = (0x40370000 + 0x4000), len = "
 LENGTH = "+ 0x8000 - 0x4000)"
 
