@@ -1,12 +1,12 @@
 {
-    "name": "Mic Recorder (WAMR)",
+    "name": "Mic Studio (WAMR)",
     "packageName": "com.kryonos.micrecorder.wasm",
-    "version": "1.0.0",
+    "version": "2.0.0",
     "author": "KryonOS Team",
-    "description": "Real-time microphone VU meter, WAV recording, and audio playback app using the WAMR Microphone API.",
+    "description": "Pro real-time microphone studio with live oscilloscope, 16-band spectrum analyzer, configurable sample rate, multi-take WAV slots, and playback.",
     "type": "Utility",
     "category": "Audio",
     "api_level": 4,
-    "main": "main.wasm",
+    "main": "main.aot",
     "iconBg": "#E53935"
 }

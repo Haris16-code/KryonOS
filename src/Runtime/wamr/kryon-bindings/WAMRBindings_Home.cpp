@@ -8,8 +8,10 @@
 #include "../../../Hal/Boards/Board.h"
 #include "../../../Kernel/TimeManager.h"
 #include "../../../Kernel/Services/IPCManager.h"
+#include "../../../Launcher/LauncherUI.h"
 #include <ArduinoJson.h>
 #include <Preferences.h>
+#include <pgmspace.h>
 #include <esp_task_wdt.h>
 
 static String s_pendingLaunchTarget = "";
@@ -394,6 +396,21 @@ static int32_t w_sys_appsGetIcon(wasm_exec_env_t env, uint32_t id_off, uint32_t 
     if (!appId || max_pixels == 0) return -1;
     uint16_t* outBuf = (uint16_t*)wamr_get_ptr(env, out_off, max_pixels * sizeof(uint16_t));
     if (!outBuf) return -1;
+
+    const uint16_t* sysIcon = LauncherUI::getSystemAppIcon(appId);
+    if (sysIcon) {
+        const int32_t srcSize = 64;
+        int32_t outSize = (target_size > 0) ? target_size : srcSize;
+        if (outSize <= 0 || (uint32_t)(outSize * outSize) > max_pixels) return -1;
+        for (int32_t y = 0; y < outSize; y++) {
+            uint16_t sy = (uint16_t)((y * srcSize) / outSize);
+            for (int32_t x = 0; x < outSize; x++) {
+                uint16_t sx = (uint16_t)((x * srcSize) / outSize);
+                outBuf[y * outSize + x] = pgm_read_word(&sysIcon[sy * srcSize + sx]);
+            }
+        }
+        return outSize;
+    }
 
     String dir;
     JsonDocument manifestDoc;

@@ -1252,3 +1252,14 @@ void LauncherUI::handleKey(uint8_t bk) {
         drawGridFrame(false, false);
     }
 }
+
+const uint16_t* LauncherUI::getSystemAppIcon(const char* appId) {
+    if (!appId) return nullptr;
+    if (strcmp(appId, "sys.appstore") == 0)   return SYS_ICON_STORE;
+    if (strcmp(appId, "sys.installer") == 0)  return SYS_ICON_INSTALLER;
+    if (strcmp(appId, "sys.kryoncloud") == 0) return SYS_ICON_CLOUD;
+    if (strcmp(appId, "sys.helpcenter") == 0) return SYS_ICON_HELP;
+    if (strcmp(appId, "sys.webserver") == 0)  return SYS_ICON_SERVER;
+    if (strcmp(appId, "sys.settings") == 0)   return SYS_ICON_SETTINGS;
+    return nullptr;
+}

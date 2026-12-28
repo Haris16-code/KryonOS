@@ -65,7 +65,7 @@ static bool ensureWaitingBuffer() {
 // READING THE MICROPHONE
 // ============================================================
 
-// Converts from `inRate` to `outRate`: each new sample averages the input samples in its span.
+// Converts from `inRate` to `outRate` with DC-blocking high-pass filter and clean resampling.
 class Converter {
 public:
     size_t convert(const int16_t* frames, size_t count, uint32_t inRate, uint32_t outRate, int16_t* out) {
@@ -74,24 +74,51 @@ public:
             _inRate = inRate;
             _outRate = outRate;
             _sum = _filled = 0;
+            _prevIn = _prevOut = 0;
+            _phase = 0;
         }
+        auto clamp16 = [](float v) -> int16_t {
+            if (v > 32767.0f) return 32767;
+            if (v < -32767.0f) return -32767;
+            return (int16_t)v;
+        };
         size_t written = 0;
         for (size_t i = 0; i < count; i++) {
 #if defined(TARGET_T_DECK)
-            float sample = ((float)frames[i * 2] + (float)frames[i * 2 + 1]) * 0.5f;
+            float raw = ((float)frames[i * 2] + (float)frames[i * 2 + 1]) * 0.5f;
 #else
-            float sample = frames[i * 2 + 1]; // the right slot
+            float raw = (float)frames[i * 2 + 1]; // the right slot
 #endif
-            float left = (float)outRate;
-            while (_filled + left >= inRate) {
-                float part = inRate - _filled;
-                _sum += sample * part;
-                out[written++] = (int16_t)(_sum / inRate);
-                left -= part;
-                _sum = _filled = 0;
+            // 1st-order DC-blocking high-pass filter (removes DC bias, hum, and start/stop clicks)
+            float sample = raw - _prevIn + 0.995f * _prevOut;
+            _prevIn = raw;
+            _prevOut = sample;
+
+            if (outRate == inRate) {
+                out[written++] = clamp16(sample);
+            } else if (outRate > inRate) {
+                // Linear interpolation when upsampling to avoid staircase aliasing noise
+                const float step = (float)inRate / (float)outRate;
+                while (_phase < 1.0f) {
+                    float interp = _prevFiltered + (sample - _prevFiltered) * _phase;
+                    out[written++] = clamp16(interp);
+                    _phase += step;
+                }
+                _phase -= 1.0f;
+            } else {
+                // Box-averaging when downsampling
+                float left = (float)outRate;
+                while (_filled + left >= inRate) {
+                    float part = inRate - _filled;
+                    _sum += sample * part;
+                    out[written++] = clamp16(_sum / inRate);
+                    left -= part;
+                    _sum = _filled = 0;
+                }
+                _sum += sample * left;
+                _filled += left;
             }
-            _sum += sample * left;
-            _filled += left;
+            _prevFiltered = sample;
         }
         return written;
     }
@@ -100,6 +127,8 @@ private:
     uint32_t _inRate = 0;
     uint32_t _outRate = 0;
     float _sum = 0, _filled = 0;
+    float _prevIn = 0, _prevOut = 0;
+    float _prevFiltered = 0, _phase = 0;
 };
 
 #if defined(TARGET_T_DECK)

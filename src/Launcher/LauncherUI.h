@@ -19,6 +19,7 @@ public:
     static void scanLocalApps();
     static void freeRenderCache();
     static void drawGridPage(TFT_eSprite* spr, uint16_t* sprBuf, int sprW, int sprH, int page);
+    static const uint16_t* getSystemAppIcon(const char* appId);
     static bool needsRescan;
 
 private:

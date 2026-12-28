@@ -15,7 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
-## [4.0.1] - 2026-12-28
+## [4.0.1] - 2026-12-29
 
 ### Added
 - **New Board Support (contributed by `@lmoiseichuk` in PR #29)**:
@@ -26,15 +26,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - **New Board Support (contributed by `@mungyeomii` in PR #31)**:
   - **ESP32-3248S035C (`esp32-cyd-35c`)**: Classic ESP32 (4MB Flash, No PSRAM), 3.5" 320×480 ST7796 SPI display, GT911 capacitive touch, SPI SD card, RGB LED, speaker amplifier, custom 3.6MB single-app partition (`src/Hal/Boards/cyd/partitions_35c.csv`), and direct-to-TFT launcher grid fallback.
   - Added centralized per-board feature override header `src/Hal/Boards/BoardFeatureOverrides.h` (included globally via `platformio.ini` and `Board.h`) to manage compile-time feature disables (`KRYONOS_DISABLE_J2ME`, `KRYONOS_DISABLE_LOCAL_AI`, `KRYONOS_DISABLE_BUILTIN_SOUNDS`, `KRYONOS_DISABLE_OTA`).
+
+---
+
 - **Microphone API (`src/Hal/Microphone/`)**:
-  - Added `Microphone` (`isAvailable`, `getLevel`, `record`, `isRecording`, `stop`) for background audio level metering and 16 kHz mono WAV recording with `microphone` permission prompts.
+  - Added `Microphone` (`isAvailable`, `getLevel`, `record`, `isRecording`, `stop`) for background audio level metering and WAV recording with `microphone` permission prompts.
   - Extended `Microphone` to support **LilyGO T-Deck / T-Deck Plus** via its onboard ES7210 codec on `I2S_NUM_1` (keeping `AudioEngine` playback on `I2S_NUM_0` unaffected).
-  - Exposed `Microphone` / `System.microphone` and `Device.hasMicrophone()` in both JavaScript and WAMR (`micIsAvailable`, `micGetLevel`, `micRecord`, `micIsRecording`, `micStop`, `deviceHasMicrophone`).
+  - Added real-time raw PCM streaming (`startStream`, `stopStream`, `isStreaming`, `readSamples` / `micStartStream`, `micStopStream`, `micIsStreaming`, `micReadSamples`), recording telemetry (`getElapsedMs`, `getLastError` / `micGetElapsedMs`, `micGetLastError`), and configurable sample rates (`8000–44100 Hz`, default `16000`) via `Microphone.record(path, seconds, sampleRate?)` and `micRecordWithRate(path, seconds, sampleRate)`.
+  - Exposed `Microphone` / `System.microphone` and `Device.hasMicrophone()` in both JavaScript and WAMR (`sdk/kryon_wasm.h`).
+- **Home Launcher App Icon API (`WAMRBindings_Home.cpp`, `LauncherUI`)**:
+  - Added `sysAppsGetIcon(appId, outRgb565, maxPixels, targetSize)` for custom `home_launcher` `.wasm` apps, supporting both built-in `PROGMEM` system app icons (`LauncherUI::getSystemAppIcon`, `0x0000` transparent background) and installed `.raw`/`.bin`/`K565` app icons.
+  - Updated `test/WAMR-Runtime-Apps/com.kryonos.home.wasm` to load, cache, and render app icons across CoverFlow, FocusDeck, AndroidGrid, and App Info views.
 - **RGB LED API**:
   - Added `Device.hasRGB()` and `Device.setRGB(r, g, b)` in JavaScript and `deviceHasRGB` / `deviceSetRGB` in WAMR (`sdk/kryon_wasm.h`).
+  - Enabled onboard WS2812 RGB LED (`GPIO 48`) on `esp32-s3-devkitc-1-n16r8` in `src/Hal/Boards/esp32s3/BoardConfig.cpp`.
+- **Mic Studio v2.0 (`test/WAMR-Runtime-Apps/com.kryonos.micrecorder.wasm`)**:
+  - Upgraded to a real-time audio studio with a 4-stage startup initialization loading bar, 3 visualizer modes (Oscilloscope, 16-band DFT Spectrum Analyzer, History VU), configurable sample rates (`8k`/`16k`/`32k`/`44.1k`) and durations (`5s`–`120s`), 5-slot WAV take manager (`take_1.wav`–`take_5.wav`), live `micGetElapsedMs()` progress bar, `CLIP` indicator, and `main.aot` + `main.wasm` dual packaging.
 
 ### Changed
 - Bumped `KRYONOS_VERSION` to `4.0.1` and `PNG_MAX_BUFFERED_PIXELS` to `2592` in `platformio.ini` (and `6432` on 800px boards) for 320px/800px RGBA PNG line-buffer alignment.
+- Updated `.github/workflows/release.yml`, `.github/workflows/push-update.yml`, and `updates/esp32/v2/update.json` to include the new board targets (`lcdwiki-es3c28p`, `guition-jc8048w550c`, `guition-jc4880p443c`, `esp32-cyd-35c`).
+- Updated `Documentation/WAMR-Docs/WAMR_API_Guide.md` and `Documentation/JS_API_Guide.md` with the new Microphone, RGB LED, and Home Launcher icon APIs.
+
+### Fixed
+- Added a 1st-order DC-blocking high-pass filter and linear upsampling interpolation in `src/Hal/Microphone/Microphone.cpp` (`Converter::convert`) to eliminate microphone DC bias, hum, and upsampling aliasing noise.
+- Eliminated per-frame filesystem polling in `com.kryonos.micrecorder.wasm` by caching take slot metadata, gating DFT computation to Spectrum mode, and tuning sprite loop pacing.
 
 ---
 

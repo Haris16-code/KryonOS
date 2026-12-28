@@ -1,0 +1,11 @@
+{
+    "name": "RGB Light (WAMR)",
+    "packageName": "com.kryonos.rgblight.wasm",
+    "version": "1.0.0",
+    "author": "KryonOS Team",
+    "description": "Proper RGB LED controller with R/G/B & brightness touch sliders, color presets, HSV rainbow, breathe, strobe, and police effects.",
+    "type": "Utility",
+    "category": "Tools",
+    "api_level": 4,
+    "main": "main.wasm"
+}

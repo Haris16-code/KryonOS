@@ -283,6 +283,7 @@ static int drawAppIconBox(int idx, int32_t x, int32_t y, int32_t size, int circu
             }
             int32_t sx = (dx * ICON_SIZE) / size;
             uint16_t c = pix[sy * ICON_SIZE + sx];
+            if (c == 0x0000 && g_apps[idx].isSystem) continue;
             kryon_drawPixel(x + dx, y + dy, c);
         }
     }
