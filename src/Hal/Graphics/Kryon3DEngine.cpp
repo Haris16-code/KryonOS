@@ -1,6 +1,6 @@
 #include "Kryon3DEngine.h"
 #include <esp_heap_caps.h>
-#include <SD.h>
+#include "../../FileSystem/SDCard.h"
 #include <LittleFS.h>
 #include <PNGdec.h>
 #include <math.h>
@@ -606,9 +606,9 @@ static int s_pngLineCb(PNGDRAW* pDraw) {
 
 int Kryon3DEngine::loadTexture(const char* path) {
     if (!path || !path[0]) return -1;
-    File f = (SD.cardType() != CARD_NONE && strncmp(path, "/sd/", 4) == 0)
-             ? SD.open(path + 3, "r") : LittleFS.open(path, "r");
-    if (!f && SD.cardType() != CARD_NONE) f = SD.open(path, "r");
+    File f = (SD_CARD.cardType() != CARD_NONE && strncmp(path, "/sd/", 4) == 0)
+             ? SD_CARD.open(path + 3, "r") : LittleFS.open(path, "r");
+    if (!f && SD_CARD.cardType() != CARD_NONE) f = SD_CARD.open(path, "r");
     if (!f) return -1;
 
     size_t sz = f.size();

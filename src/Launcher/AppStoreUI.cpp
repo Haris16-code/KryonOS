@@ -160,7 +160,7 @@ bool AppStoreUI::ensureParentDirs(const String& fullPath) {
     fs::FS* targetFS = &LittleFS;
     String relPath = fullPath;
     if (fullPath.startsWith("/sd/")) {
-        targetFS = &SD;
+        targetFS = &SD_CARD;
         relPath = fullPath.substring(3);
     } else if (fullPath.startsWith("/local/")) {
         targetFS = &LittleFS;
@@ -281,7 +281,7 @@ static bool downloadWithClient(HTTPClient& http, WiFiClientSecure& secureClient,
             fs::FS* targetFS = &LittleFS;
             String relPath = destPath;
             if (destPath.startsWith("/sd/")) {
-                targetFS = &SD;
+                targetFS = &SD_CARD;
                 relPath = destPath.substring(3);
             } else if (destPath.startsWith("/local/")) {
                 targetFS = &LittleFS;

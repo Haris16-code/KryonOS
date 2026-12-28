@@ -21,7 +21,7 @@ void BrowserApp::launch(TFT_eSPI* tft) {
     tft->setTextDatum(TL_DATUM);
 
     // Prioritize SD card for browser_data when available; otherwise fall back to LittleFS.
-    bool sdAvailable = (SD.cardType() != CARD_NONE) && (FileSystem::getTotalSpace("/sd") > 0);
+    bool sdAvailable = (SD_CARD.cardType() != CARD_NONE) && (FileSystem::getTotalSpace("/sd") > 0);
     const char* sandboxVirtualPath = sdAvailable ? "/sd/browser_data/main.wasm"
                                                  : "/local/browser_data/main.wasm";
     const char* dataDir = sdAvailable ? "/sd/browser_data" : "/local/browser_data";

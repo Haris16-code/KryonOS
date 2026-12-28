@@ -1,7 +1,7 @@
 #include "KryonEmuEngine.h"
 #include "../Hal/Audio/AudioEngine.h"
 #include <esp_heap_caps.h>
-#include <SD.h>
+#include "../FileSystem/SDCard.h"
 #include <LittleFS.h>
 #include <algorithm>
 
@@ -77,7 +77,7 @@ static File openRomFile(const char* rawPath, const char* mode = "r") {
     if (p.startsWith("/sd/") || p.startsWith("sd/")) {
         String sdRel = p.startsWith("/sd/") ? p.substring(3) : p.substring(2);
         if (!sdRel.startsWith("/")) sdRel = "/" + sdRel;
-        return SD.open(sdRel.c_str(), mode);
+        return SD_CARD.open(sdRel.c_str(), mode);
     }
 
     // If it's a LittleFS local path (/local/... or local/...)
@@ -91,7 +91,7 @@ static File openRomFile(const char* rawPath, const char* mode = "r") {
     File f = LittleFS.open(p.c_str(), mode);
     if (!f) {
         // Fallback to SD card directly
-        f = SD.open(p.c_str(), mode);
+        f = SD_CARD.open(p.c_str(), mode);
     }
     return f;
 }
@@ -102,14 +102,14 @@ static bool fileExists(const char* rawPath) {
     if (p.startsWith("/sd/") || p.startsWith("sd/")) {
         String sdRel = p.startsWith("/sd/") ? p.substring(3) : p.substring(2);
         if (!sdRel.startsWith("/")) sdRel = "/" + sdRel;
-        return SD.exists(sdRel.c_str());
+        return SD_CARD.exists(sdRel.c_str());
     }
     if (p.startsWith("/local/") || p.startsWith("local/")) {
         String locRel = p.startsWith("/local/") ? p.substring(6) : p.substring(5);
         if (!locRel.startsWith("/")) locRel = "/" + locRel;
         return LittleFS.exists(locRel.c_str());
     }
-    return LittleFS.exists(p.c_str()) || SD.exists(p.c_str());
+    return LittleFS.exists(p.c_str()) || SD_CARD.exists(p.c_str());
 }
 
 static bool fileRemove(const char* rawPath) {
@@ -118,14 +118,14 @@ static bool fileRemove(const char* rawPath) {
     if (p.startsWith("/sd/") || p.startsWith("sd/")) {
         String sdRel = p.startsWith("/sd/") ? p.substring(3) : p.substring(2);
         if (!sdRel.startsWith("/")) sdRel = "/" + sdRel;
-        return SD.remove(sdRel.c_str());
+        return SD_CARD.remove(sdRel.c_str());
     }
     if (p.startsWith("/local/") || p.startsWith("local/")) {
         String locRel = p.startsWith("/local/") ? p.substring(6) : p.substring(5);
         if (!locRel.startsWith("/")) locRel = "/" + locRel;
         return LittleFS.remove(locRel.c_str());
     }
-    return LittleFS.remove(p.c_str()) || SD.remove(p.c_str());
+    return LittleFS.remove(p.c_str()) || SD_CARD.remove(p.c_str());
 }
 
 KryonEmuEngine& KryonEmuEngine::getInstance() {

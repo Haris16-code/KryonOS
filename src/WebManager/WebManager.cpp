@@ -1052,7 +1052,7 @@ static fs::FS* getFSFromPath(String& path) {
         if (!FileSystem::isSDMounted()) return nullptr;
         path = path.substring(3);
         if (path == "") path = "/";
-        return &SD;
+        return &SD_CARD;
     } else if (path.startsWith("/littlefs") || path.startsWith("/local")) {
         if (path.startsWith("/littlefs")) {
             path = path.substring(9);
@@ -1215,7 +1215,7 @@ bool WebManager::startServer() {
         }
         bool sdMounted = FileSystem::isSDMounted();
         if (sdMounted) {
-            File rootCheck = SD.open("/");
+            File rootCheck = SD_CARD.open("/");
             if (!rootCheck || !rootCheck.isDirectory()) {
                 if (rootCheck) rootCheck.close();
                 FileSystem::unmountSD();
@@ -1228,16 +1228,16 @@ bool WebManager::startServer() {
         JsonObject sd = doc["sd"].to<JsonObject>();
         sd["mounted"] = sdMounted;
         if (sdMounted) {
-            uint64_t sdTotal = SD.totalBytes();
+            uint64_t sdTotal = SD_CARD.totalBytes();
             if (sdTotal == 0) {
-                sdTotal = SD.cardSize();
+                sdTotal = SD_CARD.cardSize();
             }
-            uint64_t sdUsed = SD.usedBytes();
+            uint64_t sdUsed = SD_CARD.usedBytes();
             uint64_t sdFree = (sdTotal > sdUsed) ? (sdTotal - sdUsed) : 0;
             sd["total"] = sdTotal;
             sd["used"] = sdUsed;
             sd["free"] = sdFree;
-            sd["cardSize"] = SD.cardSize();
+            sd["cardSize"] = SD_CARD.cardSize();
         } else {
             sd["total"] = 0;
             sd["used"] = 0;

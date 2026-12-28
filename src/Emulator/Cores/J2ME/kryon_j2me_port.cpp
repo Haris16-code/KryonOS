@@ -1,6 +1,6 @@
 #include "kryon_j2me_port.h"
 #include <esp_heap_caps.h>
-#include <SD.h>
+#include "../../../FileSystem/SDCard.h"
 #include <LittleFS.h>
 #include <string.h>
 #include <stdio.h>
@@ -261,7 +261,7 @@ static int j2me_input_poll(void* ud, nj_event* ev) {
 }
 
 static void build_rms_path(const char* name, char* out, size_t maxLen, bool* useSd) {
-    *useSd = (SD.cardType() != CARD_NONE);
+    *useSd = (SD_CARD.cardType() != CARD_NONE);
     snprintf(out, maxLen, *useSd ? "/emu/j2me/rms/" : "/j2me_rms/");
     size_t p = strlen(out);
     for (size_t i = 0; name && name[i] && p < maxLen - 1; ++i) {
@@ -283,10 +283,10 @@ static int j2me_file_open(void* ud, const char* name, const char* mode, nj_file*
     build_rms_path(name, path, sizeof(path), &useSd);
     fs::FS& fs = useSd ? (fs::FS&)SD : (fs::FS&)LittleFS;
 
-    if (useSd && !SD.exists("/emu/j2me/rms")) {
-        SD.mkdir("/emu");
-        SD.mkdir("/emu/j2me");
-        SD.mkdir("/emu/j2me/rms");
+    if (useSd && !SD_CARD.exists("/emu/j2me/rms")) {
+        SD_CARD.mkdir("/emu");
+        SD_CARD.mkdir("/emu/j2me");
+        SD_CARD.mkdir("/emu/j2me/rms");
     } else if (!useSd && !LittleFS.exists("/j2me_rms")) {
         LittleFS.mkdir("/j2me_rms");
     }
@@ -352,7 +352,7 @@ static void j2me_file_close(void* ud, nj_file* f) {
     J2meRmsFile* rf = (J2meRmsFile*)f->handle;
     if (!rf) return;
     if (rf->dirty) {
-        bool useSd = (SD.cardType() != CARD_NONE);
+        bool useSd = (SD_CARD.cardType() != CARD_NONE);
         fs::FS& fs = useSd ? (fs::FS&)SD : (fs::FS&)LittleFS;
         File file = fs.open(rf->path, "w");
         if (file) {

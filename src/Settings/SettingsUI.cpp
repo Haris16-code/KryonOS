@@ -1438,8 +1438,8 @@ void SettingsUI::drawAbout() {
     uint64_t fsUsed = LittleFS.usedBytes();
     uint64_t fsFree = fsTotal - fsUsed;
 
-    uint64_t sdTotal = FileSystem::isSDMounted() ? SD.totalBytes() : 0;
-    uint64_t sdUsed = FileSystem::isSDMounted() ? SD.usedBytes() : 0;
+    uint64_t sdTotal = FileSystem::isSDMounted() ? SD_CARD.totalBytes() : 0;
+    uint64_t sdUsed = FileSystem::isSDMounted() ? SD_CARD.usedBytes() : 0;
     uint64_t sdFree = sdTotal - sdUsed;
 
     String ramStr = String(ESP.getFreeHeap() / 1024) + " KB";

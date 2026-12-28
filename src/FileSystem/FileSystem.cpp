@@ -71,7 +71,7 @@ static fs::FS* getTargetFS(const char* path, String& relPath) {
     if (strncmp(path, "/sd", 3) == 0 && (path[3] == '/' || path[3] == '\0')) {
         if (!sdMounted) return nullptr;
         relPath = (path[3] == '\0') ? "/" : (path + 3);
-        targetFS = &SD;
+        targetFS = &SD_CARD;
     } else if (strncmp(path, "/local", 6) == 0 && (path[6] == '/' || path[6] == '\0')) {
         relPath = (path[6] == '\0') ? "/" : (path + 6);
         targetFS = &LittleFS;
@@ -674,7 +674,7 @@ bool FileSystem::rmdir(const char* path, bool recursive, int depth) {
 
     // Phase 3: Recurse into subdirectories with TWDT feed
     for (size_t i = 0; i < dirsToRecurse.size(); i++) {
-        String fullSub = (targetFS == &SD) ? ("/sd" + dirsToRecurse[i]) : ("/local" + dirsToRecurse[i]);
+        String fullSub = (targetFS == &SD_CARD) ? ("/sd" + dirsToRecurse[i]) : ("/local" + dirsToRecurse[i]);
         rmdir(fullSub.c_str(), true, depth + 1);
         yield();
     }
@@ -845,7 +845,7 @@ bool FileSystem::mountSD() {
 }
 
 void FileSystem::unmountSD() {
-    SD.end();
+    SD_CARD.end();
     sdMounted = false;
 }
 

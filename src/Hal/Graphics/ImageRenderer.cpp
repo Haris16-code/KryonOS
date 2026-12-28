@@ -350,7 +350,7 @@ bool ImageRenderer::drawJPG(const char* path, int x, int y, uint8_t scale) {
     fs::FS* targetFS = nullptr;
     String relPath = "";
     if (p.startsWith("/sd")) {
-        targetFS = &SD;
+        targetFS = &SD_CARD;
         relPath = p.substring(3);
         if (!relPath.startsWith("/")) relPath = "/" + relPath;
     } else if (p.startsWith("/local")) {
