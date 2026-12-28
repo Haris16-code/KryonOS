@@ -14,6 +14,10 @@ on:
           - 'esp32-s3-devkitc-1-n16r8'
           - 'm5stack-cardputer'
           - 'lilygo-t-hmi'
+          - 'lcdwiki-es3c28p'
+          - 'guition-jc8048w550c'
+          - 'guition-jc4880p443c'
+          - 'esp32-cyd-35c'
 
       update_type:
         description: 'Update Type'
@@ -80,6 +84,30 @@ on:
         type: boolean
         default: true
 
+      ota_es3c28p:
+        description: '[OTA Toggle] Enable OTA for lcdwiki-es3c28p?'
+        required: true
+        type: boolean
+        default: true
+
+      ota_jc8048w550c:
+        description: '[OTA Toggle] Enable OTA for guition-jc8048w550c?'
+        required: true
+        type: boolean
+        default: true
+
+      ota_jc4880p443c:
+        description: '[OTA Toggle] Enable OTA for guition-jc4880p443c?'
+        required: true
+        type: boolean
+        default: true
+
+      ota_cyd_35c:
+        description: '[OTA Toggle] Enable OTA for esp32-cyd-35c?'
+        required: true
+        type: boolean
+        default: false
+
 permissions:
   contents: write
 
@@ -115,6 +143,10 @@ jobs:
           OTA_S3: ${{ inputs.ota_s3_devkit }}
           OTA_CARDPUTER: ${{ inputs.ota_cardputer }}
           OTA_THMI: ${{ inputs.ota_t_hmi }}
+          OTA_ES3C28P: ${{ inputs.ota_es3c28p }}
+          OTA_JC8048W550C: ${{ inputs.ota_jc8048w550c }}
+          OTA_JC4880P443C: ${{ inputs.ota_jc4880p443c }}
+          OTA_CYD35C: ${{ inputs.ota_cyd_35c }}
         run: |
           set -euo pipefail
 
@@ -191,6 +223,10 @@ jobs:
               "esp32-s3-devkitc-1-n16r8": os.environ["OTA_S3"].lower() == "true",
               "m5stack-cardputer": os.environ["OTA_CARDPUTER"].lower() == "true",
               "lilygo-t-hmi": os.environ["OTA_THMI"].lower() == "true",
+              "lcdwiki-es3c28p": os.environ["OTA_ES3C28P"].lower() == "true",
+              "guition-jc8048w550c": os.environ["OTA_JC8048W550C"].lower() == "true",
+              "guition-jc4880p443c": os.environ["OTA_JC4880P443C"].lower() == "true",
+              "esp32-cyd-35c": os.environ["OTA_CYD35C"].lower() == "true",
           }
 
           manifest_path = Path("updates/esp32/v2/update.json")
@@ -226,7 +262,11 @@ jobs:
               "lilygo-t-deck",
               "esp32-s3-devkitc-1-n16r8",
               "m5stack-cardputer",
-              "lilygo-t-hmi"
+              "lilygo-t-hmi",
+              "lcdwiki-es3c28p",
+              "guition-jc8048w550c",
+              "guition-jc4880p443c",
+              "esp32-cyd-35c"
           ]
 
           boards_to_process = all_boards if target_board == "all" else [target_board]

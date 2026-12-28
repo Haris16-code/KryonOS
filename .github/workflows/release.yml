@@ -71,6 +71,10 @@ jobs:
           - esp32-s3-devkitc-1-n16r8
           - m5stack-cardputer
           - lilygo-t-hmi
+          - lcdwiki-es3c28p
+          - guition-jc8048w550c
+          - guition-jc4880p443c
+          - esp32-cyd-35c
 
     steps:
       - name: Checkout Repository
@@ -89,7 +93,7 @@ jobs:
             ~/.platformio/packages
             ~/.platformio/platforms
             ~/.platformio/.cache
-          key: ${{ runner.os }}-pio-${{ matrix.board }}-${{ hashFiles('platformio.ini') }}
+          key: ${{ runner.os }}-pio-${{ matrix.board }}-${{ hashFiles('platformio.ini', 'src/Hal/Boards/board_configs/**/*.ini') }}
           restore-keys: |
             ${{ runner.os }}-pio-${{ matrix.board }}-${{ runner.os }}-pio-
 
@@ -119,8 +123,11 @@ jobs:
           mkdir -p out
 
           case "${BOARD_ENV}" in
-            esp32-cyd-28|esp32doit-devkit-v1)
+            esp32-cyd-28|esp32-cyd-35c|esp32doit-devkit-v1)
               BOOT_OFFSET="0x1000"
+              ;;
+            guition-jc4880p443c)
+              BOOT_OFFSET="0x2000"
               ;;
             *)
               BOOT_OFFSET="0x0000"

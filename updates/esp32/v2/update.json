@@ -39,6 +39,31 @@
       "firmware_url": "https://github.com/Haris16-code/KryonOS/releases/download/v4.0.0/KryonOS-v4.0.0-lilygo-t-deck-firmware-0x10000.bin",
       "firmware_size": 4157856,
       "firmware_md5": "4a94b6103914b0947eea002b2a9a2a3d"
+    },
+    "lcdwiki-es3c28p": {
+      "version": "4.0.1",
+      "type": "patch",
+      "changelog": "- Added LCDwiki ES3C28P board support (pending v4.0.1 release binaries)",
+      "supports_ota": true
+    },
+    "guition-jc8048w550c": {
+      "version": "4.0.1",
+      "type": "patch",
+      "changelog": "- Added Guition JC8048W550C board support (pending v4.0.1 release binaries)",
+      "supports_ota": true
+    },
+    "guition-jc4880p443c": {
+      "version": "4.0.1",
+      "type": "patch",
+      "changelog": "- Added Guition JC4880P443C (ESP32-P4) board support (pending v4.0.1 release binaries)",
+      "supports_ota": true
+    },
+    "esp32-cyd-35c": {
+      "version": "4.0.1",
+      "type": "patch",
+      "changelog": "- Added ESP32-3248S035C (esp32-cyd-35c) board support",
+      "supports_ota": false,
+      "guide": "Flash via Web Flasher:\nkryonos.harislab.tech/flasher"
     }
   }
 }
