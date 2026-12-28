@@ -15,7 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
-## [4.0.1] - 2026-12-29
+## [4.1.0] - 2026-12-29
 
 ### Added
 - **New Board Support (contributed by `@lmoiseichuk` in PR #29)**:
@@ -44,7 +44,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
   - Upgraded to a real-time audio studio with a 4-stage startup initialization loading bar, 3 visualizer modes (Oscilloscope, 16-band DFT Spectrum Analyzer, History VU), configurable sample rates (`8k`/`16k`/`32k`/`44.1k`) and durations (`5s`–`120s`), 5-slot WAV take manager (`take_1.wav`–`take_5.wav`), live `micGetElapsedMs()` progress bar, `CLIP` indicator, and `main.aot` + `main.wasm` dual packaging.
 
 ### Changed
-- Bumped `KRYONOS_VERSION` to `4.0.1` and `PNG_MAX_BUFFERED_PIXELS` to `2592` in `platformio.ini` (and `6432` on 800px boards) for 320px/800px RGBA PNG line-buffer alignment.
+- Bumped `KRYONOS_VERSION` to `4.1.0` and `PNG_MAX_BUFFERED_PIXELS` to `2592` in `platformio.ini` (and `6432` on 800px boards) for 320px/800px RGBA PNG line-buffer alignment.
 - Updated `.github/workflows/release.yml`, `.github/workflows/push-update.yml`, and `updates/esp32/v2/update.json` to include the new board targets (`lcdwiki-es3c28p`, `guition-jc8048w550c`, `guition-jc4880p443c`, `esp32-cyd-35c`).
 - Updated `Documentation/WAMR-Docs/WAMR_API_Guide.md` and `Documentation/JS_API_Guide.md` with the new Microphone, RGB LED, and Home Launcher icon APIs.
 

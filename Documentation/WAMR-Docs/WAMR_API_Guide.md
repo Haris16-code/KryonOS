@@ -6,7 +6,7 @@ Welcome to the **KryonOS WebAssembly Micro Runtime (WAMR) API Reference**. This 
 
 ---
 ## KryonOS WAMR Runtime Version
-### Firmware Version: v4.0.1
+### Firmware Version: v4.1.0
 ### API Level: 4
 ---
 
@@ -63,7 +63,7 @@ Every C/C++ wrapper is prefixed with `kryon_` (e.g., `kryon_millis()`, `kryon_fi
 
 #### `kryon_getOSVersion(outBuf, maxLen)` — import `"getOSVersion"`
 - **Signature:** `int32_t kryon_getOSVersion(char* outBuf, uint32_t maxLen)`
-- **Returns:** Length written (e.g., `"4.0.1"`).
+- **Returns:** Length written (e.g., `"4.1.0"`).
 
 #### `kryon_getAPILevel()` — import `"getAPILevel"`
 - **Signature:** `int32_t kryon_getAPILevel(void)`
