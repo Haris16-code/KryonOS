@@ -129,8 +129,14 @@ static bool fileRemove(const char* rawPath) {
 }
 
 KryonEmuEngine& KryonEmuEngine::getInstance() {
+#if defined(TARGET_CYD_35C)
+    // Allocate lazily on heap so classic ESP32 DRAM (.dram0.bss) does not overflow
+    static KryonEmuEngine* instance = new KryonEmuEngine();
+    return *instance;
+#else
     static KryonEmuEngine instance;
     return instance;
+#endif
 }
 
 KryonEmuEngine::KryonEmuEngine()
@@ -170,7 +176,9 @@ KryonEmuEngine::KryonEmuEngine()
       m_turboHz(0),
       m_turboCounter(0),
       m_lightSensorLux(100),
+#if !defined(KRYONOS_DISABLE_J2ME)
       m_j2meActive(false),
+#endif
       m_emuTaskHandle(nullptr),
       m_displayTaskHandle(nullptr),
       m_stateMutex(nullptr) {
@@ -267,7 +275,11 @@ void KryonEmuEngine::init(TFT_eSPI* tft) {
 }
 
 std::vector<const char*> KryonEmuEngine::getCores() {
+#if defined(KRYONOS_DISABLE_J2ME)
+    return { "gb" };
+#else
     return { "gb", "j2me" };
+#endif
 }
 
 bool KryonEmuEngine::getCoreInfo(const char* coreId, CoreInfo& info) {
@@ -284,6 +296,7 @@ bool KryonEmuEngine::getCoreInfo(const char* coreId, CoreInfo& info) {
         info.fps = 59.73f;
         return true;
     }
+#if !defined(KRYONOS_DISABLE_J2ME)
     if (strcmp(coreId, "j2me") == 0) {
         info.id = "j2me";
         info.name = "NanoJ2ME (CLDC 1.1 / MIDP 2.0)";
@@ -296,9 +309,11 @@ bool KryonEmuEngine::getCoreInfo(const char* coreId, CoreInfo& info) {
         info.fps = 30.0f;
         return true;
     }
+#endif
     return false;
 }
 
+#if !defined(KRYONOS_DISABLE_J2ME)
 static void parseJ2meOptions(const char* options, int& outW, int& outH) {
     outW = 240;
     outH = 320;
@@ -309,9 +324,14 @@ static void parseJ2meOptions(const char* options, int& outW, int& outH) {
         outH = h;
     }
 }
+#endif
 
 bool KryonEmuEngine::load(const char* coreId, const char* romPath, const char* options) {
     if (!coreId || !romPath) return false;
+#if defined(KRYONOS_DISABLE_J2ME)
+    (void)options;
+    if (strcmp(coreId, "j2me") == 0) return false;
+#endif
     unload();
 
     File f = openRomFile(romPath, "r");
@@ -351,6 +371,7 @@ bool KryonEmuEngine::load(const char* coreId, const char* romPath, const char* o
     m_loadedRomPath = String(romPath);
     m_activeCore = String(coreId);
 
+#if !defined(KRYONOS_DISABLE_J2ME)
     if (strcmp(coreId, "j2me") == 0) {
         if (size < 22 || m_romBuffer[0] != 'P' || m_romBuffer[1] != 'K') {
             unload();
@@ -370,6 +391,7 @@ bool KryonEmuEngine::load(const char* coreId, const char* romPath, const char* o
         m_state = EMU_STATE_LOADED;
         return true;
     }
+#endif
 
     // Auto-fix header checksum for homebrew/patched ROMs if mismatched
     uint8_t expectedChecksum = 0;
@@ -443,6 +465,10 @@ bool KryonEmuEngine::load(const char* coreId, const char* romPath, const char* o
 
 bool KryonEmuEngine::loadBuffer(const char* coreId, const uint8_t* buffer, size_t size, const char* options) {
     if (!coreId || !buffer || size < 0x140) return false;
+#if defined(KRYONOS_DISABLE_J2ME)
+    (void)options;
+    if (strcmp(coreId, "j2me") == 0) return false;
+#endif
     unload();
 
     uint8_t* romData = (uint8_t*)heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -456,6 +482,7 @@ bool KryonEmuEngine::loadBuffer(const char* coreId, const uint8_t* buffer, size_
     m_loadedRomPath = "";
     m_activeCore = String(coreId);
 
+#if !defined(KRYONOS_DISABLE_J2ME)
     if (strcmp(coreId, "j2me") == 0) {
         if (size < 22 || m_romBuffer[0] != 'P' || m_romBuffer[1] != 'K') {
             unload();
@@ -475,6 +502,7 @@ bool KryonEmuEngine::loadBuffer(const char* coreId, const uint8_t* buffer, size_
         m_state = EMU_STATE_LOADED;
         return true;
     }
+#endif
 
     // Auto-fix header checksum for homebrew/patched ROMs if mismatched
     uint8_t expectedChecksum = 0;
@@ -515,6 +543,7 @@ bool KryonEmuEngine::loadBuffer(const char* coreId, const uint8_t* buffer, size_
 }
 
 void KryonEmuEngine::unload() {
+#if !defined(KRYONOS_DISABLE_J2ME)
     if (m_j2meActive) {
         m_j2meCtx.stopReq = true;
     }
@@ -529,6 +558,7 @@ void KryonEmuEngine::unload() {
         kryon_j2me_free_ctx(&m_j2meCtx);
         m_j2meActive = false;
     }
+#endif
 
 #if defined(TARGET_T_DECK)
     emuCloseAudioHardware();
@@ -576,6 +606,7 @@ void KryonEmuEngine::displayTaskFn(void* param) {
 void KryonEmuEngine::emuTaskFn(void* param) {
     auto engine = (KryonEmuEngine*)param;
 
+#if !defined(KRYONOS_DISABLE_J2ME)
     if (engine->m_j2meActive) {
         int rc = kryon_j2me_run(&engine->m_j2meCtx, engine->m_romBuffer, engine->m_romSize, "/sd/emu/j2me/rms");
         if (!engine->m_j2meCtx.stopReq) {
@@ -585,6 +616,7 @@ void KryonEmuEngine::emuTaskFn(void* param) {
         vTaskDelete(NULL);
         return;
     }
+#endif
 
     while (engine->m_state == EMU_STATE_RUNNING) {
         uint32_t t0 = millis();
@@ -608,6 +640,7 @@ bool KryonEmuEngine::start() {
     m_state = EMU_STATE_RUNNING;
     m_displayBusy = false;
 
+#if !defined(KRYONOS_DISABLE_J2ME)
     if (m_j2meActive) {
         m_j2meCtx.stopReq = false;
         if (!m_emuTaskHandle) {
@@ -615,6 +648,7 @@ bool KryonEmuEngine::start() {
         }
         return true;
     }
+#endif
 
     // Core 0: Asynchronous Internal-SRAM Strip Display Blit Task (priority 1)
     if (!m_displayTaskHandle) {
@@ -631,9 +665,11 @@ bool KryonEmuEngine::start() {
 void KryonEmuEngine::pause() {
     if (m_state == EMU_STATE_RUNNING) {
         m_state = EMU_STATE_PAUSED;
+#if !defined(KRYONOS_DISABLE_J2ME)
         if (m_j2meActive) {
             return;
         }
+#endif
         if (m_displayTaskHandle) {
             xTaskNotifyGive(m_displayTaskHandle);
         }
@@ -832,9 +868,15 @@ void KryonEmuEngine::setAnalog(uint8_t axis, float value, uint8_t port) {
 }
 
 void KryonEmuEngine::setPointer(int x, int y, bool pressed) {
+#if !defined(KRYONOS_DISABLE_J2ME)
     if (m_j2meActive) {
         kryon_j2me_push_pointer(&m_j2meCtx, x, y, pressed);
     }
+#else
+    (void)x;
+    (void)y;
+    (void)pressed;
+#endif
 }
 
 void KryonEmuEngine::setTurbo(uint16_t emuButton, uint8_t hz, uint8_t port) {
@@ -858,6 +900,7 @@ void KryonEmuEngine::setViewport(int x, int y, int width, int height, ScaleMode 
     m_vpW = width > 0 ? width : 320;
     m_vpH = height > 0 ? height : 240;
     m_scaleMode = mode;
+#if !defined(KRYONOS_DISABLE_J2ME)
     if (m_j2meActive) {
         m_j2meCtx.vpX = m_vpX;
         m_j2meCtx.vpY = m_vpY;
@@ -865,6 +908,7 @@ void KryonEmuEngine::setViewport(int x, int y, int width, int height, ScaleMode 
         m_j2meCtx.vpH = m_vpH;
         m_j2meCtx.scaleMode = m_scaleMode;
     }
+#endif
 }
 
 void KryonEmuEngine::setRotation(uint16_t degrees) {

@@ -4,7 +4,9 @@
 #include "../../JSBindings.h"
 #include "../../../Hal/Bluetooth/BluetoothEngine.h"
 #include "../../../Hal/GPS/GPSEngine.h"
+#if !defined(KRYONOS_DISABLE_LOCAL_AI)
 #include "../../../LocalAI/AIEngine.h"
+#endif
 #include "../../../Emulator/KryonEmuEngine.h"
 
 void wamr_engines_cleanup() {
@@ -153,6 +155,7 @@ static uint32_t w_gps_getBaud(wasm_exec_env_t env) { (void)env; return GPSEngine
 // ============================================================================
 // LocalAI (AIEngine)
 // ============================================================================
+#if !defined(KRYONOS_DISABLE_LOCAL_AI)
 static int32_t w_ai_load(wasm_exec_env_t env, uint32_t path_off) {
     const char* raw = wamr_get_str(env, path_off);
     String p;
@@ -176,6 +179,7 @@ static void    w_ai_reset(wasm_exec_env_t env)    { (void)env; LocalAI::AIEngine
 static int32_t w_ai_getLastError(wasm_exec_env_t env, uint32_t out_buf, uint32_t max_len) {
     return wamr_write_str(env, out_buf, max_len, LocalAI::AIEngine::getInstance().getLastError().c_str());
 }
+#endif
 
 // ============================================================================
 // KryonEMU (KryonEmuEngine)
@@ -342,6 +346,7 @@ static NativeSymbol g_engine_natives[] = {
     { "gpsSetRate",         (void*)w_gps_setRate,         "(i)i",      nullptr },
     { "gpsGetBaud",         (void*)w_gps_getBaud,         "()i",       nullptr },
     // LocalAI
+#if !defined(KRYONOS_DISABLE_LOCAL_AI)
     { "aiLoad",         (void*)w_ai_load,         "(i)i",   nullptr },
     { "aiUnload",       (void*)w_ai_unload,       "()",     nullptr },
     { "aiIsLoaded",     (void*)w_ai_isLoaded,     "()i",    nullptr },
@@ -351,6 +356,7 @@ static NativeSymbol g_engine_natives[] = {
     { "aiBlitFrame",    (void*)w_ai_blitFrame,    "(ii)i",  nullptr },
     { "aiReset",        (void*)w_ai_reset,        "()",     nullptr },
     { "aiGetLastError", (void*)w_ai_getLastError, "(ii)i",  nullptr },
+#endif
     // KryonEMU
     { "emuLoad",            (void*)w_emu_load,            "(ii)i",    nullptr },
     { "emuLoadBuffer",      (void*)w_emu_loadBuffer,      "(iii)i",   nullptr },

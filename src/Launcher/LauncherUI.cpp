@@ -790,6 +790,102 @@ void LauncherUI::drawGridFrame(bool drawTopBar, bool drawDock) {
     }
 
     int gridH = m.sh - m.topBarH - m.dockH;
+#if defined(TARGET_CYD_35C)
+    // ESP32-3248S035C has no PSRAM; skip 274KB sprite allocation attempts and draw directly
+    if (!s_isDragging && fabsf(s_gridAnimX - (float)(-currentPage * m.sw)) < 0.5f) {
+        GridMetrics gm = computeMetrics(tftInstance);
+        int totalItems = SYS_APP_COUNT + appCount;
+        int start = currentPage * gm.perPage;
+        static const char* sysNames[SYS_APP_COUNT] = {
+            "App Store", "App Installer", "KryonCloud", "Web Browser", "Help", "WebServer", "Settings"
+        };
+        const uint16_t C_BG = 0x0821;
+        const uint16_t C_SEL = 0x1925;
+        tftInstance->resetViewport();
+        tftInstance->setSwapBytes(false);
+        tftInstance->fillRect(0, m.topBarH, m.sw, gridH, C_BG);
+        for (int slot = 0; slot < gm.perPage; slot++) {
+            int idx = start + slot;
+            if (idx >= totalItems) break;
+            int col = slot % gm.cols;
+            int row = slot / gm.cols;
+            int cellX = gm.gridStartX + col * gm.cellW;
+            int cellY = m.topBarH + gm.gridStartY + row * gm.cellH;
+            bool isSel = s_showSelector && (idx == selectedIndex);
+            const char* rawLabel = (idx < SYS_APP_COUNT) ? sysNames[idx] : appNames[idx - SYS_APP_COUNT].c_str();
+            const String& iconPath = (idx < SYS_APP_COUNT) ? String("") : appIconPaths[idx - SYS_APP_COUNT];
+            if (isSel) {
+                tftInstance->fillRoundRect(cellX + 2, cellY + 1, gm.cellW - 4, gm.cellH - 3, 8, C_SEL);
+                tftInstance->drawRoundRect(cellX + 2, cellY + 1, gm.cellW - 4, gm.cellH - 3, 8, TFT_CYAN);
+            }
+            int ix = cellX + (gm.cellW - gm.iconSize) / 2;
+            int iy = cellY + 4;
+            int cornerR = max(6, gm.iconSize / 5);
+            uint16_t* iconPx = getOrLoadCachedIcon(idx, gm.iconSize, iconPath);
+            if (iconPx) {
+                if (idx == 3) {
+                    tftInstance->fillRoundRect(ix, iy, gm.iconSize, gm.iconSize, cornerR, BROWSER_ICON_BG);
+                } else if (idx >= SYS_APP_COUNT) {
+                    int uIdx = idx - SYS_APP_COUNT;
+                    uint16_t accent = pickAccentColor(rawLabel);
+                    if (appHasIconBg[uIdx]) tftInstance->fillRoundRect(ix, iy, gm.iconSize, gm.iconSize, cornerR, appIconBg[uIdx]);
+                    else { tftInstance->fillRoundRect(ix, iy, gm.iconSize, gm.iconSize, cornerR, 0x10A3); tftInstance->drawRoundRect(ix, iy, gm.iconSize, gm.iconSize, cornerR, accent); }
+                }
+                tftInstance->setSwapBytes(true);
+                tftInstance->pushImage(ix, iy, gm.iconSize, gm.iconSize, iconPx, (uint16_t)0x0000);
+                tftInstance->setSwapBytes(false);
+            } else {
+                uint16_t accent = (idx < SYS_APP_COUNT) ? TFT_GREEN : pickAccentColor(rawLabel);
+                bool hasCustomBg = (idx >= SYS_APP_COUNT) && appHasIconBg[idx - SYS_APP_COUNT];
+                uint16_t tileBg = hasCustomBg ? appIconBg[idx - SYS_APP_COUNT] : 0x10A3;
+                uint16_t borderCol = hasCustomBg ? tileBg : accent;
+                uint16_t textCol = hasCustomBg ? TFT_WHITE : accent;
+                tftInstance->fillRoundRect(ix, iy, gm.iconSize, gm.iconSize, cornerR, borderCol);
+                tftInstance->fillRoundRect(ix + 2, iy + 2, gm.iconSize - 4, gm.iconSize - 4, max(4, cornerR - 2), tileBg);
+                char mono[2] = { 'A', '\0' };
+                if (rawLabel[0]) {
+                    char c = rawLabel[0];
+                    if (c >= 'a' && c <= 'z') c = (char)(c - 32);
+                    mono[0] = c;
+                }
+                tftInstance->setTextDatum(MC_DATUM);
+                tftInstance->setTextColor(textCol, tileBg);
+                tftInstance->drawString(mono, ix + gm.iconSize / 2, iy + gm.iconSize / 2, 2);
+            }
+            int labelTopY = iy + gm.iconSize + 3;
+            int availTextH = (cellY + gm.cellH - 2) - labelTopY;
+            int maxLines = max(1, min(3, availTextH / 10));
+            int lineMaxChars = max(6, min(22, (gm.cellW - 4) / 6));
+            tftInstance->setTextDatum(TC_DATUM);
+            tftInstance->setTextColor(isSel ? TFT_WHITE : TFT_LIGHTGREY, isSel ? C_SEL : C_BG);
+            const char* p = rawLabel;
+            for (int line = 0; line < maxLines && *p; line++) {
+                while (*p == ' ') p++;
+                if (!*p) break;
+                int take = 0, lastBreak = -1;
+                while (p[take] && take < lineMaxChars) {
+                    if (p[take] == ' ' || p[take] == '-' || p[take] == '_') lastBreak = take;
+                    take++;
+                }
+                if (p[take] != '\0' && line < maxLines - 1 && lastBreak > 0) {
+                    take = (p[lastBreak] == ' ') ? lastBreak : (lastBreak + 1);
+                }
+                char lineBuf[24];
+                memcpy(lineBuf, p, (size_t)take);
+                lineBuf[take] = '\0';
+                while (take > 0 && lineBuf[take - 1] == ' ') lineBuf[--take] = '\0';
+                if (line == maxLines - 1 && p[take] != '\0' && take >= lineMaxChars && lineMaxChars > 1) {
+                    lineBuf[lineMaxChars - 1] = '.';
+                    lineBuf[lineMaxChars] = '\0';
+                }
+                tftInstance->drawString(lineBuf, cellX + gm.cellW / 2, labelTopY + line * 10, 1);
+                p += take;
+            }
+        }
+        tftInstance->setTextDatum(TL_DATUM);
+    }
+    return;
+#endif
     if (!s_gridSprite) {
         s_gridSprite = new TFT_eSprite(tftInstance);
         if (s_gridSprite) {

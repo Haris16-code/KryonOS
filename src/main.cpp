@@ -23,10 +23,14 @@
 #include "Kernel/Services/NotificationManager.h"
 #include "Kernel/Services/KryonCloud/KryonCloudManager.h"
 #include "Kernel/Services/KryonCloud/KryonCloudUI.h"
+#if !defined(KRYONOS_DISABLE_OTA)
 #include "Kernel/Services/OTA/OTAManager.h"
+#endif
 #include "Hal/Boards/Board.h"
 #include "Hal/Audio/AudioEngine.h"
+#if !defined(KRYONOS_DISABLE_BUILTIN_SOUNDS)
 #include "Hal/Audio/BuiltinSounds.h"
+#endif
 #include "Hal/Bluetooth/BluetoothEngine.h"
 #include "Hal/GPS/GPSEngine.h"
 
@@ -157,7 +161,9 @@ void setup() {
     // Initialize Audio Engine & Play Boot Sound immediately while booting
     AudioEngine::init();
     s_wasCharging = isChargerConnected(); // Cold boot charging state sync
+#if !defined(KRYONOS_DISABLE_BUILTIN_SOUNDS)
     AudioEngine::playWavMemory(BUILTIN_BOOT_WAV, BUILTIN_BOOT_WAV_LEN);
+#endif
 
     // Initialize File Systems (LittleFS & SD)
     if (!FileSystem::init()) {
@@ -202,7 +208,9 @@ void setup() {
     HelpCenterUI::init(&tft);
     KryonCloudManager::init();
     KryonCloudUI::init(&tft);
+#if !defined(KRYONOS_DISABLE_OTA)
     OTAManager::init();
+#endif
 
     // Initial App Scan (with loading bar outline)
     Serial.println("DEBUG: Scanning Local Apps...");
@@ -216,6 +224,10 @@ void setup() {
 
     // Attempt to read touch calibration
     Serial.println("DEBUG: Reading CalData...");
+#if defined(TARGET_CYD_35C)
+    Serial.println("[Touch] Capacitive touch (GT911) active - bypassing resistive calibration.");
+    currentState = STATE_LAUNCHER;
+#else
     uint16_t calData[5];
     if (FileSystem::readCalData(calData)) {
         Serial.printf("Calibration data found: [%u, %u, %u, %u, %u]\n",
@@ -231,13 +243,16 @@ void setup() {
         currentState = STATE_CALIBRATOR;
 #endif
     }
+#endif
     
     // Check for updates & send zero-auth telemetry ping on boot
     if (currentState == STATE_LAUNCHER && WiFi.status() == WL_CONNECTED) {
+#if !defined(KRYONOS_DISABLE_OTA)
         Serial.println("DEBUG: Checking for updates...");
         if (SettingsUI::checkUpdateSilent()) {
             currentState = STATE_UPDATER_BOOT;
         }
+#endif
         // Send initial dual-mode telemetry ping with dynamic version
         KryonCloudManager::sendBootTelemetry();
     }
@@ -284,8 +299,10 @@ void setup() {
         } else {
             LauncherUI::draw();
         }
+#if !defined(KRYONOS_DISABLE_OTA)
     } else if (currentState == STATE_UPDATER_BOOT) {
         SettingsUI::drawUpdater(true);
+#endif
     }
 }
 
@@ -487,8 +504,10 @@ void loop() {
         else if (currentState == STATE_SETTINGS_BACKUP) SettingsUI::drawBackup();
         else if (currentState == STATE_SETTINGS_TIME) SettingsUI::drawTimeSettings();
         else if (currentState == STATE_SETTINGS_TIME_MANUAL) SettingsUI::drawTimeManual();
+#if !defined(KRYONOS_DISABLE_OTA)
         else if (currentState == STATE_UPDATER_BOOT) SettingsUI::drawUpdater(true);
         else if (currentState == STATE_UPDATER_MANUAL) SettingsUI::drawUpdater(false);
+#endif
         else if (currentState == STATE_APP_STORE) AppStoreUI::draw();
         else if (currentState == STATE_HELP_CENTER) HelpCenterUI::draw();
         else if (currentState == STATE_KRYON_CLOUD) {
@@ -516,7 +535,9 @@ void loop() {
     }
 
     // Verify and confirm stable boot after 10 seconds of runtime
+#if !defined(KRYONOS_DISABLE_OTA)
     OTAManager::confirmBootSuccessful();
+#endif
 
     // 1 Hz Real-Time Dynamic Header Tick & Charger Sound Detector
     static unsigned long s_lastHeaderTickMs = 0;
@@ -545,9 +566,12 @@ void loop() {
                 AudioEngine::playWav("/local/charger-connected.wav");
             } else if (FileSystem::exists("/sd/charger-connected.wav")) {
                 AudioEngine::playWav("/sd/charger-connected.wav");
-            } else {
+            }
+#if !defined(KRYONOS_DISABLE_BUILTIN_SOUNDS)
+            else {
                 AudioEngine::playWavMemory(BUILTIN_CHARGER_WAV, BUILTIN_CHARGER_WAV_LEN);
             }
+#endif
         }
         s_wasCharging = currentlyCharging;
     }
@@ -635,8 +659,10 @@ void loop() {
                 SettingsUI::handleTimeTouch(x, y);
             } else if (currentState == STATE_SETTINGS_TIME_MANUAL) {
                 SettingsUI::handleTimeManualTouch(x, y);
+#if !defined(KRYONOS_DISABLE_OTA)
             } else if (currentState == STATE_UPDATER_BOOT || currentState == STATE_UPDATER_MANUAL) {
                 SettingsUI::handleUpdaterTouch(x, y);
+#endif
             } else if (currentState == STATE_APP_STORE) {
                 AppStoreUI::handleTouch(x, y);
             } else if (currentState == STATE_HELP_CENTER) {

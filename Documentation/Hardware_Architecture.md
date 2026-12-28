@@ -14,7 +14,10 @@ All board-specific pinouts, bus initializations, display controllers, and input 
 | **M5Stack Cardputer v1.1 (Experimental)** | `m5stack-cardputer` | ESP32-S3 (Stamp-S3) | 8MB / None | ST7789V2 240x135 SPI | 56-Key Matrix Keyboard | SPI SD Card |
 | **LilyGO T-HMI (Experimental)** | `lilygo-t-hmi` | ESP32-S3 | 16MB / 8MB OPI | ST7789 240x320 8-bit Parallel | XPT2046 Touch | SD_MMC (1-bit) |
 | **ESP32-CYD-28 (Experimental)** *(Cheap Yellow Display)* | `esp32-cyd-28` | ESP32 | 4MB / None | ILI9341 240x320 SPI | XPT2046 Touch | SPI SD Card |
+| **ESP32-CYD-35C (Experimental)** *(3.5-inch CYD)* | `esp32-cyd-35c` | ESP32 | 4MB / None | ST7796 320x480 SPI | GT911 Capacitive Touch | 512KB LittleFS + SPI SD Card |
 | **ESP32 DevKit v1** | `esp32doit-devkit-v1` | ESP32 | 4MB / None | ILI9341 240x320 SPI | XPT2046 Touch | SPI SD Card |
+
+The ESP32-CYD-35C uses a single 3.6MB factory application partition (`src/Hal/Boards/cyd/partitions_35c.csv`) to fit its firmware. It has no OTA slot or rollback support; firmware updates require serial flashing. Per-board feature overrides (`KRYONOS_DISABLE_*`) are centralized in `src/Hal/Boards/BoardFeatureOverrides.h`.
 
 ---
 
@@ -31,9 +34,10 @@ src/Hal/Boards/
 │   ├── BoardConfig.h
 │   ├── BoardConfig.cpp
 │   └── partitions_cardputer.csv
-├── cyd/                                <-- ESP32-CYD-28 driver implementation
+├── cyd/                                <-- CYD board driver implementation
 │   ├── BoardConfig.h
-│   └── BoardConfig.cpp
+│   ├── BoardConfig.cpp
+│   └── partitions_35c.csv              <-- CYD-35C single-app 4MB layout
 ├── t_hmi/                              <-- LilyGO T-HMI driver implementation
 │   ├── BoardConfig.h
 │   └── BoardConfig.cpp
@@ -113,4 +117,9 @@ Uses `pioarduino/platform-espressif32` (Arduino Core 3). Use a separate `PLATFOR
 ```powershell
 $env:PLATFORMIO_CORE_DIR = "$env:USERPROFILE\.platformio-p4"
 pio run -e guition-jc4880p443c
+```
+
+### Build for ESP32-CYD-35C (ESP32-3248S035C, 3.5" ST7796 + GT911):
+```powershell
+pio run -e esp32-cyd-35c
 ```

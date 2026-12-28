@@ -25,7 +25,11 @@ String OTAManager::getBoardTargetName() {
 #elif defined(TARGET_T_HMI)
     return "lilygo-t-hmi";
 #elif defined(TARGET_CYD)
+#if defined(TARGET_CYD_35C)
+    return "esp32-cyd-35c";
+#else
     return "esp32-cyd-28";
+#endif
 #elif defined(TARGET_ES3C28P)
     return "lcdwiki-es3c28p";
 #elif defined(TARGET_JC8048W550C)
