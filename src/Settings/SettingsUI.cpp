@@ -2107,8 +2107,18 @@ void SettingsUI::handleManageAppsTouch(uint16_t x, uint16_t y) {
                 tftInstance->drawString("Moving...", sw / 2, modalY + 70, 2);
                 
                 if (sel.isDir) {
+                    bool destExisted = FileSystem::exists(destPath.c_str());
                     if (FileSystem::copyDirectory(sel.path.c_str(), destPath.c_str())) {
                         FileSystem::rmdir(sel.path.c_str(), true);
+                    } else {
+                        // Keep the original, and drop the partial copy that would hide it in the launcher
+                        if (!destExisted) {
+                            FileSystem::rmdir(destPath.c_str(), true);
+                        }
+                        tftInstance->fillRoundRect(modalX + 10, modalY + 50, modalW - 20, 40, 5, TFT_RED);
+                        tftInstance->setTextColor(TFT_WHITE, TFT_RED);
+                        tftInstance->drawString("Move failed", sw / 2, modalY + 70, 2);
+                        delay(1500);
                     }
                 } else {
                     if (FileSystem::copyFile(sel.path.c_str(), destPath.c_str())) {
