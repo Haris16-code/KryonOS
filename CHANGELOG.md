@@ -15,6 +15,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
+## [4.1.1] - 2026-12-29
+
+### Fixed
+- **Stability, Audio, Storage & Permission Fixes (contributed by `@lmoiseichuk` in PR #33)**:
+  - **Graphics & UI (`ImageRenderer.cpp`, `Kryon3DEngine.cpp`, `SystemTopBar.cpp`, `LauncherUI.cpp`)**: Dynamically sized PNG line/alpha buffers to prevent wide-image memory overwrites (honoring `PNG_MAX_BUFFERED_PIXELS`), fixed non-alpha PNG & BMP colors, added large-display (`>= 480px`) 64px launcher icons, fixed non-320px dialog/notification layout, and hid battery indicator when `hasBattery()` is false.
+  - **Audio & KryonEMU (`AudioEngine.cpp`, `KryonEmuEngine.cpp`, `NotificationManager.cpp`)**: Fixed tone pitch after previous sound playback, preserved trailing 80–100 ms of WAV files, stopped retrying failed sound hardware, enabled KryonEMU & notification sounds on `BOARD_SOUND_IN_BOARD_LAYER` boards, and sized KryonEMU line buffer to display width (>320px full-screen fix).
+  - **Storage & App Installer (`FileSystem.cpp`, `SDCard.h`, `InstallerUI.cpp`, `AppStoreUI.cpp`, `jc4880p443c.ini`)**: Fixed >4 GB SD card size/free-space 32-bit overflow (`uint64_t`), fixed JC4880P443C SDMMC file access, and prevented App Installer from deleting existing apps on reinstall or single-file `"Overwrite"`.
+  - **Permissions, Cleanup & Performance (`JSBindings.cpp`, `WAMRRuntime.cpp`, `WAMRBindings_System.cpp`, `HarixKernel.cpp`, `SettingsUI.cpp`)**: Required a fresh touch on permission dialogs, preserved multiple `"Always Allow"` permissions, allowed microphone recovery after `"Deny"`, turned off mic & RGB LED on app exit, prevented `PWM.reset()` from stopping active recordings, enabled `BOARD_FAST_RANDOM` for `randomRange()`, added BOOT button app exit on ES3C28P/JC4880P443C, and fixed the JC4880P443C Bluetooth chip label.
+
+---
+
+### Added
+- Added WAMR (`test/WAMR-Runtime-Apps/com.kryonos.pr33test.wasm`) and JS (`test/JS-Runtime-Apps/com.kryonos.pr33test`) hardware verification test apps.
+
+### Changed
+- Bumped `KRYONOS_VERSION` to `4.1.1` in `platformio.ini`.
+
+---
+
 ## [4.1.0] - 2026-12-29
 
 ### Added

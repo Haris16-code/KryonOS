@@ -1,0 +1,12 @@
+{
+    "name": "PR33 Verify (WAMR)",
+    "packageName": "com.kryonos.pr33test.wasm",
+    "version": "1.0.0",
+    "author": "KryonOS Team",
+    "description": "Hardware verification app for PR #33 fixes: 880Hz tone after beep, notification sound, >4GB SD space, FastRandom, and mic/RGB cleanup.",
+    "type": "Utility",
+    "category": "Tools",
+    "api_level": 4,
+    "main": "main.wasm",
+    "iconBg": "#00897B"
+}

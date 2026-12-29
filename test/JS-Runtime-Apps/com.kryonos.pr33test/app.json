@@ -1,0 +1,12 @@
+{
+    "name": "PR33 Verify (JS)",
+    "packageName": "com.kryonos.pr33test",
+    "version": "1.0.0",
+    "author": "KryonOS Team",
+    "description": "JS hardware verification app for PR #33 fixes: 880Hz tone after beep, notification sound, >4GB SD space, FastRandom, and mic/RGB cleanup.",
+    "type": "Utility",
+    "category": "Tools",
+    "api_level": 4,
+    "main": "main.js",
+    "iconBg": "#1E88E5"
+}
