@@ -1,78 +1,78 @@
 {
   "release": {
-    "version": "4.1.1",
+    "version": "4.1.2",
     "api_version": 4,
     "type": "patch",
-    "changelog": "- Stability, Audio, Storage & UI Fixes"
+    "changelog": "- KryonCloud AI HTTPS Connection Fix"
   },
   "boards": {
     "esp32-s3-devkitc-1-n16r8": {
-      "version": "4.1.1",
+      "version": "4.1.2",
       "type": "patch",
-      "changelog": "- Stability, Audio, Storage & UI Fixes",
+      "changelog": "- KryonCloud AI HTTPS Connection Fix",
       "supports_ota": true,
-      "firmware_url": "https://github.com/Haris16-code/KryonOS/releases/download/v4.1.1/KryonOS-v4.1.1-esp32-s3-devkitc-1-n16r8-firmware-0x10000.bin",
+      "firmware_url": "https://github.com/Haris16-code/KryonOS/releases/download/v4.1.2/KryonOS-v4.1.2-esp32-s3-devkitc-1-n16r8-firmware-0x10000.bin",
       "firmware_size": 4115472,
-      "firmware_md5": "7c0aa8397fd923ef4043de5719c1969e"
+      "firmware_md5": "a1141cc6e2082cd4f6f16f4c34606689"
     },
     "m5stack-cardputer": {
-      "version": "4.1.1",
+      "version": "4.1.2",
       "type": "patch",
-      "changelog": "- Stability, Audio, Storage & UI Fixes",
+      "changelog": "- KryonCloud AI HTTPS Connection Fix",
       "supports_ota": true,
-      "firmware_url": "https://github.com/Haris16-code/KryonOS/releases/download/v4.1.1/KryonOS-v4.1.1-m5stack-cardputer-firmware-0x10000.bin",
-      "firmware_size": 4102992,
-      "firmware_md5": "6c1a44cd46a403f1c37e29bafe740271"
+      "firmware_url": "https://github.com/Haris16-code/KryonOS/releases/download/v4.1.2/KryonOS-v4.1.2-m5stack-cardputer-firmware-0x10000.bin",
+      "firmware_size": 4103008,
+      "firmware_md5": "94e0292703e03a6c4a8fb8cb541a7c62"
     },
     "lilygo-t-hmi": {
-      "version": "4.1.1",
+      "version": "4.1.2",
       "type": "patch",
-      "changelog": "- Stability, Audio, Storage & UI Fixes",
+      "changelog": "- KryonCloud AI HTTPS Connection Fix",
       "supports_ota": true,
-      "firmware_url": "https://github.com/Haris16-code/KryonOS/releases/download/v4.1.1/KryonOS-v4.1.1-lilygo-t-hmi-firmware-0x10000.bin",
+      "firmware_url": "https://github.com/Haris16-code/KryonOS/releases/download/v4.1.2/KryonOS-v4.1.2-lilygo-t-hmi-firmware-0x10000.bin",
       "firmware_size": 4114032,
-      "firmware_md5": "a08c032c67fe2218a7a051704484b3ae"
+      "firmware_md5": "932eee4eba172a8dab0a9aefe992a29d"
     },
     "lilygo-t-deck": {
-      "version": "4.1.1",
+      "version": "4.1.2",
       "type": "patch",
-      "changelog": "- Stability, Audio, Storage & UI Fixes",
+      "changelog": "- KryonCloud AI HTTPS Connection Fix",
       "supports_ota": true,
-      "firmware_url": "https://github.com/Haris16-code/KryonOS/releases/download/v4.1.1/KryonOS-v4.1.1-lilygo-t-deck-firmware-0x10000.bin",
+      "firmware_url": "https://github.com/Haris16-code/KryonOS/releases/download/v4.1.2/KryonOS-v4.1.2-lilygo-t-deck-firmware-0x10000.bin",
       "firmware_size": 4172816,
-      "firmware_md5": "9d292fbdd37a40e60e1b668241b137e2"
+      "firmware_md5": "2ce71a0ed76f175976b9201870a9ad94"
     },
     "lcdwiki-es3c28p": {
-      "version": "4.1.1",
+      "version": "4.1.2",
       "type": "patch",
-      "changelog": "- Stability, Audio, Storage & UI Fixes",
+      "changelog": "- KryonCloud AI HTTPS Connection Fix",
       "supports_ota": true,
-      "firmware_url": "https://github.com/Haris16-code/KryonOS/releases/download/v4.1.1/KryonOS-v4.1.1-lcdwiki-es3c28p-firmware-0x10000.bin",
+      "firmware_url": "https://github.com/Haris16-code/KryonOS/releases/download/v4.1.2/KryonOS-v4.1.2-lcdwiki-es3c28p-firmware-0x10000.bin",
       "firmware_size": 4201472,
-      "firmware_md5": "b39fb24f0fad34f61846a457d0592040"
+      "firmware_md5": "11acec3cce463333e4525d9eea94d924"
     },
     "guition-jc8048w550c": {
-      "version": "4.1.1",
+      "version": "4.1.2",
       "type": "patch",
-      "changelog": "- Stability, Audio, Storage & UI Fixes",
+      "changelog": "- KryonCloud AI HTTPS Connection Fix",
       "supports_ota": true,
-      "firmware_url": "https://github.com/Haris16-code/KryonOS/releases/download/v4.1.1/KryonOS-v4.1.1-guition-jc8048w550c-firmware-0x10000.bin",
+      "firmware_url": "https://github.com/Haris16-code/KryonOS/releases/download/v4.1.2/KryonOS-v4.1.2-guition-jc8048w550c-firmware-0x10000.bin",
       "firmware_size": 4243936,
-      "firmware_md5": "dfef66bb3ef2d11217836fd0a7d312c9"
+      "firmware_md5": "bf3b183587543dcc4967ea93a9f9bd87"
     },
     "guition-jc4880p443c": {
-      "version": "4.1.1",
+      "version": "4.1.2",
       "type": "patch",
-      "changelog": "- Stability, Audio, Storage & UI Fixes",
+      "changelog": "- KryonCloud AI HTTPS Connection Fix",
       "supports_ota": true,
-      "firmware_url": "https://github.com/Haris16-code/KryonOS/releases/download/v4.1.1/KryonOS-v4.1.1-guition-jc4880p443c-firmware-0x10000.bin",
+      "firmware_url": "https://github.com/Haris16-code/KryonOS/releases/download/v4.1.2/KryonOS-v4.1.2-guition-jc4880p443c-firmware-0x10000.bin",
       "firmware_size": 4414016,
-      "firmware_md5": "66d6a39e1267045d5ea0654cfa1459e3"
+      "firmware_md5": "71a8d0c64fcdff350dc7bcd1381591d2"
     },
     "esp32-cyd-35c": {
-      "version": "4.1.1",
+      "version": "4.1.2",
       "type": "patch",
-      "changelog": "- Stability, Audio, Storage & UI Fixes",
+      "changelog": "- KryonCloud AI HTTPS Connection Fix",
       "supports_ota": false,
       "guide": "Flash via Web Flasher:\nkryonos.harislab.tech/flasher"
     }
