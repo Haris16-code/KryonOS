@@ -102,6 +102,33 @@ Flash KryonOS directly to your supported ESP32 device from your browser. No manu
   </tbody>
 </table>
 
+<table align="center">
+  <thead>
+    <tr>
+      <th align="center">LCDwiki ES3C28P<br><sub>Experimental</sub></th>
+      <th align="center">Guition JC8048W550C<br><sub>Experimental</sub></th>
+      <th align="center">Guition JC4880P443C<br><sub>Experimental</sub></th>
+      <th align="center">ESP32-3248S035C (CYD 3.5")<br><sub>Experimental</sub></th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td align="center">
+        <img src="Documentation/assets/imgs/lcdwiki-es3c28p.jpg" width="190" alt="LCDwiki ES3C28P">
+      </td>
+      <td align="center">
+        <img src="Documentation/assets/imgs/JC8048W550C.jpg" width="240" alt="Guition JC8048W550C">
+      </td>
+      <td align="center">
+        <img src="Documentation/assets/imgs/guition-jc4880p443c.jpg" width="175" alt="Guition JC4880P443C">
+      </td>
+      <td align="center">
+        <img src="Documentation/assets/imgs/ESP32-3248S035C.jpg" width="190" alt="ESP32-3248S035C (CYD 3.5&quot;)">
+      </td>
+    </tr>
+  </tbody>
+</table>
+
 
 <hr>
 <h2>Features</h2>
