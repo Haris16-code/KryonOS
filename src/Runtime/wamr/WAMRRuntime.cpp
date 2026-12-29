@@ -24,7 +24,7 @@ static uint32_t s_wamrStartMs = 0;
 // Hot small allocations (<= 4 KB) go to Internal SRAM while preserving 64 KB for WiFi/BLE/DMA;
 // large buffers and Wasm linear memory route to 8 MB Octal PSRAM when available.
 static constexpr size_t WAMR_HOT_SRAM_MAX_SIZE = 4096;
-static constexpr size_t WAMR_INTERNAL_SRAM_RESERVE = 65536;
+static constexpr size_t WAMR_INTERNAL_SRAM_RESERVE = 102400; // Leave ~100KB internal SRAM for 24KB WAMR pthread stack + mbedTLS/WiFi
 
 static void* wamr_alloc(unsigned int size) {
     if (size == 0) return nullptr;

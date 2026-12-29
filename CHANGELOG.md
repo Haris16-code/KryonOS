@@ -15,6 +15,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
+## [4.1.2] - 2026-12-30
+
+### Fixed
+- **WAMR HTTPS / KryonCloud AI Connection Refused (`src/Runtime/wamr/WAMRRuntime.cpp`)**: Increased `WAMR_INTERNAL_SRAM_RESERVE` from `64 KB` to `100 KB` so the 24 KB WAMR pthread stack no longer starves `WiFiClientSecure` / `mbedTLS` of Internal SRAM during `kryon_cloudAiAsk`, `kryon_cloudAiStatus`, and HTTPS requests.
+
+### Changed
+- Bumped `KRYONOS_VERSION` to `4.1.2` in `platformio.ini`.
+
+---
+
 ## [4.1.1] - 2026-12-29
 
 ### Fixed
