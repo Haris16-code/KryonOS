@@ -1,7 +1,7 @@
 #include "KryonEmuEngine.h"
 #include "../Hal/Audio/AudioEngine.h"
 #include <esp_heap_caps.h>
-#include <SD.h>
+#include "../FileSystem/SDCard.h"
 #include <LittleFS.h>
 #include <algorithm>
 
@@ -77,7 +77,7 @@ static File openRomFile(const char* rawPath, const char* mode = "r") {
     if (p.startsWith("/sd/") || p.startsWith("sd/")) {
         String sdRel = p.startsWith("/sd/") ? p.substring(3) : p.substring(2);
         if (!sdRel.startsWith("/")) sdRel = "/" + sdRel;
-        return SD.open(sdRel.c_str(), mode);
+        return SD_CARD.open(sdRel.c_str(), mode);
     }
 
     // If it's a LittleFS local path (/local/... or local/...)
@@ -91,7 +91,7 @@ static File openRomFile(const char* rawPath, const char* mode = "r") {
     File f = LittleFS.open(p.c_str(), mode);
     if (!f) {
         // Fallback to SD card directly
-        f = SD.open(p.c_str(), mode);
+        f = SD_CARD.open(p.c_str(), mode);
     }
     return f;
 }
@@ -102,14 +102,14 @@ static bool fileExists(const char* rawPath) {
     if (p.startsWith("/sd/") || p.startsWith("sd/")) {
         String sdRel = p.startsWith("/sd/") ? p.substring(3) : p.substring(2);
         if (!sdRel.startsWith("/")) sdRel = "/" + sdRel;
-        return SD.exists(sdRel.c_str());
+        return SD_CARD.exists(sdRel.c_str());
     }
     if (p.startsWith("/local/") || p.startsWith("local/")) {
         String locRel = p.startsWith("/local/") ? p.substring(6) : p.substring(5);
         if (!locRel.startsWith("/")) locRel = "/" + locRel;
         return LittleFS.exists(locRel.c_str());
     }
-    return LittleFS.exists(p.c_str()) || SD.exists(p.c_str());
+    return LittleFS.exists(p.c_str()) || SD_CARD.exists(p.c_str());
 }
 
 static bool fileRemove(const char* rawPath) {
@@ -118,14 +118,14 @@ static bool fileRemove(const char* rawPath) {
     if (p.startsWith("/sd/") || p.startsWith("sd/")) {
         String sdRel = p.startsWith("/sd/") ? p.substring(3) : p.substring(2);
         if (!sdRel.startsWith("/")) sdRel = "/" + sdRel;
-        return SD.remove(sdRel.c_str());
+        return SD_CARD.remove(sdRel.c_str());
     }
     if (p.startsWith("/local/") || p.startsWith("local/")) {
         String locRel = p.startsWith("/local/") ? p.substring(6) : p.substring(5);
         if (!locRel.startsWith("/")) locRel = "/" + locRel;
         return LittleFS.remove(locRel.c_str());
     }
-    return LittleFS.remove(p.c_str()) || SD.remove(p.c_str());
+    return LittleFS.remove(p.c_str()) || SD_CARD.remove(p.c_str());
 }
 
 KryonEmuEngine& KryonEmuEngine::getInstance() {
@@ -154,6 +154,7 @@ KryonEmuEngine::KryonEmuEngine()
       m_displayBusy(false),
       m_stripBuf(nullptr),
       m_scaledLineBuf(nullptr),
+      m_scaledLineBufW(320),
       m_vpX(0), m_vpY(0), m_vpW(320), m_vpH(240),
       m_scaleMode(SCALE_ASPECT),
       m_rotation(0),
@@ -234,9 +235,10 @@ void KryonEmuEngine::init(TFT_eSPI* tft) {
         if (m_stripBuf) memset(m_stripBuf, 0, stripBytes);
     }
 
-    // Allocate temporary row buffer for scaling (320 * sizeof(uint16_t) = 640 bytes)
+    // Allocate temporary row buffer for scaling: as long as the display's longer side, and at least 320 pixels
     if (!m_scaledLineBuf) {
-        m_scaledLineBuf = (uint16_t*)heap_caps_malloc(320 * sizeof(uint16_t), MALLOC_CAP_8BIT);
+        m_scaledLineBufW = tft ? max(320, (int)max(tft->width(), tft->height())) : 320;
+        m_scaledLineBuf = (uint16_t*)heap_caps_malloc(m_scaledLineBufW * sizeof(uint16_t), MALLOC_CAP_8BIT);
     }
 
     // Allocate PCM Audio Buffer (AUDIO_SAMPLES_TOTAL stereo interleaved samples)
@@ -456,9 +458,7 @@ bool KryonEmuEngine::load(const char* coreId, const char* romPath, const char* o
     loadSRAM();
 
     minigb_apu_audio_init(&m_apu);
-#if defined(TARGET_T_DECK)
     emuInitAudioHardware(AUDIO_STREAM_SAMPLE_RATE);
-#endif
     m_state = EMU_STATE_LOADED;
     return true;
 }
@@ -535,9 +535,7 @@ bool KryonEmuEngine::loadBuffer(const char* coreId, const uint8_t* buffer, size_
     }
 
     minigb_apu_audio_init(&m_apu);
-#if defined(TARGET_T_DECK)
     emuInitAudioHardware(AUDIO_STREAM_SAMPLE_RATE);
-#endif
     m_state = EMU_STATE_LOADED;
     return true;
 }
@@ -560,9 +558,7 @@ void KryonEmuEngine::unload() {
     }
 #endif
 
-#if defined(TARGET_T_DECK)
     emuCloseAudioHardware();
-#endif
 
     if (m_state != EMU_STATE_UNLOADED && m_romInfo.hasBattery) {
         saveSRAM();
@@ -897,7 +893,7 @@ void KryonEmuEngine::processHardwareKey(BoardKey key, bool pressed) {
 void KryonEmuEngine::setViewport(int x, int y, int width, int height, ScaleMode mode) {
     m_vpX = x;
     m_vpY = y;
-    m_vpW = width > 0 ? width : 320;
+    m_vpW = width > 0 ? min(width, m_scaledLineBufW) : 320;
     m_vpH = height > 0 ? height : 240;
     m_scaleMode = mode;
 #if !defined(KRYONOS_DISABLE_J2ME)

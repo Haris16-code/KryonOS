@@ -88,7 +88,7 @@ The `System` object provides low-level hardware-accelerated bindings to the ESP3
 - **Description:** Polls the SPI Touch Controller. 
   - `touched` is `true` if a finger/stylus is pressing the screen.
   - `x` and `y` represent pixel coordinates. If `touched` is `false`, `x` and `y` default to 0.
-- **Hidden Exit Trigger:** If a user touches `x >= 200` and `y <= 40` (Top-Right corner), the C++ Kernel will instantly abort the JS Engine and force-close the app to prevent users from getting permanently locked out of the OS.
+- **Hidden Exit Trigger:** If a user touches `x >= 200` and `y <= 40` (Top-Right corner), the C++ Kernel will instantly abort the JS Engine and force-close the app to prevent users from getting permanently locked out of the OS. The BOOT button of the LCDwiki ES3C28P and the Guition JC4880P443C does the same at the app's next `System.delay()` or `System.getTouch()`, and ends a WebAssembly app at its next `shouldExit()`.
 
 #### `System.getInfo()`
 - **Returns:** `Object` -> `{ totalRAM: Integer, freeRAM: Integer, minFreeRAM: Integer, maxAllocRAM: Integer, cpuFreqMHz: Integer, chipModel: String, deviceName: String, boardModel: String, chipCores: Integer, chipRevision: Integer, flashSize: Integer, uptimeMs: Integer }`
@@ -576,6 +576,7 @@ Instead of interpreting floating-point arithmetic loops in JavaScript (Duktape b
 
 #### `FastMath.randomRange(min, max)`
 - **Returns:** `Float` (Random number between `min` and `max`).
+- **Description:** For games and effects, not for keys or passwords: boards built with `BOARD_FAST_RANDOM` calculate these numbers, which is much faster than waiting for the hardware generator as `FastMath.random()` does.
 
 ### 6.4 2D / 3D Vector Math
 #### `FastMath.vec2Distance(x1, y1, x2, y2)`
@@ -1831,10 +1832,18 @@ The Device API enables applications to query board capabilities, identify hardwa
 | `Device.hasRGB()` | *None* | `Boolean` | Returns `true` if the board has an onboard RGB LED (`ES3C28P`). |
 | `Device.setRGB(r, g, b)` | `r`, `g`, `b`: Number (0-255) | `Boolean` | Sets the onboard RGB LED color (`0, 0, 0` = off). Returns `false` if unsupported. |
 | `Device.hasTouch()` | *None* | `Boolean` | Returns `true` if touchscreen hardware is available. |
+| `Device.hasBattery()` | *None* | `Boolean` | Returns `true` if battery telemetry circuitry is present. |
+| `Device.getBatteryPercent()` | *None* | `Number` | Returns current state-of-charge battery percentage (0-100). |
+| `Device.getBatteryVoltage()` | *None* | `Number` | Returns measured battery cell voltage in Volts (e.g. `3.85`). |
+| `Device.isCharging()` | *None* | `Boolean` | Returns `true` if external USB charger is connected. |
+| `Device.getChargeTimeRemaining()` | *None* | `Number` | Estimated minutes until battery is fully charged (0 if discharging). |
+| `Device.getDischargeTimeRemaining()` | *None* | `Number` | Estimated minutes of operational battery life remaining. |
+| `Device.setBrightness(pct)` | `pct`: Number (10-100) | `undefined` | Adjusts LCD display backlight brightness. |
+| `Device.getBrightness()` | *None* | `Number` | Returns current LCD backlight brightness percentage. |
 
 #### Microphone API (`Microphone` / `System.microphone`)
 - `Microphone.isAvailable()` → `Boolean`: Returns `true` when microphone hardware is available.
-- `Microphone.getLevel()` → `Number` (`0–100`): Returns live input level (prompts for `microphone` permission on first use).
+- `Microphone.getLevel()` → `Number` (`0–100`): Returns live input level (prompts for `microphone` permission on first use). After "Deny" it returns `0`, and `startStream()` returns `false`, without another question until the app is started again or the user allows a `record()`.
 - `Microphone.record(path, seconds, sampleRate?)` → `Boolean`: Records a mono 16-bit WAV file (`sampleRate` defaults to `16000`, range `8000–44100` Hz) in the background.
 - `Microphone.isRecording()` → `Boolean`: Returns `true` while recording/finalizing.
 - `Microphone.stop()` → `undefined`: Stops recording early and finalizes the WAV header.
@@ -1844,14 +1853,6 @@ The Device API enables applications to query board capabilities, identify hardwa
 - `Microphone.stopStream()` → `undefined`: Stops PCM streaming.
 - `Microphone.isStreaming()` → `Boolean`: Returns `true` while PCM streaming is active.
 - `Microphone.readSamples(maxSamples)` → `Array<Number>`: Reads up to `maxSamples` signed 16-bit PCM samples (`-32768..32767`).
-| `Device.hasBattery()` | *None* | `Boolean` | Returns `true` if battery telemetry circuitry is present. |
-| `Device.getBatteryPercent()` | *None* | `Number` | Returns current state-of-charge battery percentage (0-100). |
-| `Device.getBatteryVoltage()` | *None* | `Number` | Returns measured battery cell voltage in Volts (e.g. `3.85`). |
-| `Device.isCharging()` | *None* | `Boolean` | Returns `true` if external USB charger is connected. |
-| `Device.getChargeTimeRemaining()` | *None* | `Number` | Estimated minutes until battery is fully charged (0 if discharging). |
-| `Device.getDischargeTimeRemaining()` | *None* | `Number` | Estimated minutes of operational battery life remaining. |
-| `Device.setBrightness(pct)` | `pct`: Number (10-100) | `undefined` | Adjusts LCD display backlight brightness. |
-| `Device.getBrightness()` | *None* | `Number` | Returns current LCD backlight brightness percentage. |
 
 #### Example: Adaptive UI Based on Hardware Capabilities
 ```javascript

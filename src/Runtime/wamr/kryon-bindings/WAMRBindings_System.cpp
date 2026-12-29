@@ -24,7 +24,9 @@ static std::vector<JSWebSocket*> s_wamrWebSockets;
 void wamr_system_cleanup() {
     Microphone::stopStream();
     Microphone::stop();
+    if (hasRGBLED()) setRGBLED(0, 0, 0);
     AudioEngine::stop();
+    NotificationManager::clearAll();
     HTTPServerEngine::reset(nullptr);
     for (JSWebSocket* ws : s_wamrWebSockets) {
         if (ws) delete ws;
@@ -40,6 +42,7 @@ static uint32_t w_micros(wasm_exec_env_t env) { (void)env; return (uint32_t)micr
 static void w_delay(wasm_exec_env_t env, uint32_t ms) {
     (void)env;
     static uint32_t s_lastIdleYieldMs = 0;
+    static uint32_t s_lastNotifMs = 0;
     if (ms > 0) {
         delay(ms);
         s_lastIdleYieldMs = millis();
@@ -51,6 +54,12 @@ static void w_delay(wasm_exec_env_t env, uint32_t ms) {
         } else {
             taskYIELD();
         }
+    }
+    uint32_t now = millis();
+    if (NotificationManager::hasActiveNotification() && (now - s_lastNotifMs >= 33)) {
+        TFT_eSPI* tft = WAMRBindings::getTFT();
+        if (tft) NotificationManager::updateAndRender(tft, WAMRBindings::getActiveSprite() == nullptr);
+        s_lastNotifMs = now;
     }
 }
 static void w_delayMicroseconds(wasm_exec_env_t env, uint32_t us) { (void)env; delayMicroseconds(us); }
@@ -104,6 +113,7 @@ static int32_t w_getTouch(wasm_exec_env_t env, uint32_t x_off, uint32_t y_off) {
 static int32_t w_prompt(wasm_exec_env_t env, uint32_t init_off, uint32_t msg_off, int32_t max_input, uint32_t out_buf, uint32_t max_len) {
     const char* initTxt = wamr_get_str(env, init_off);
     const char* msg = wamr_get_str(env, msg_off);
+    WAMRBindings::waitForDisplay();
     String res = MyKeyboard::getString(initTxt ? String(initTxt) : "", msg ? String(msg) : "Input", max_input > 0 ? max_input : 30);
     return wamr_write_str(env, out_buf, max_len, res.c_str());
 }
@@ -183,7 +193,7 @@ static int32_t w_spk_isMuted(wasm_exec_env_t env) { (void)env; return AudioEngin
 static int32_t w_mic_isAvailable(wasm_exec_env_t env) { (void)env; return Microphone::isAvailable() ? 1 : 0; }
 static int32_t w_mic_getLevel(wasm_exec_env_t env) {
     (void)env;
-    if (!Microphone::isAvailable() || !JSBindings::checkMicrophonePermission()) return 0;
+    if (!Microphone::isAvailable() || !JSBindings::checkMicrophonePermission(false)) return 0;
     return Microphone::getLevel();
 }
 static int32_t w_mic_record(wasm_exec_env_t env, uint32_t path_off, int32_t seconds) {
@@ -206,7 +216,7 @@ static int32_t w_mic_getLastError(wasm_exec_env_t env, uint32_t out_buf, uint32_
 }
 static int32_t w_mic_startStream(wasm_exec_env_t env, int32_t sampleRate) {
     (void)env;
-    if (!Microphone::isAvailable() || !JSBindings::checkMicrophonePermission()) return 0;
+    if (!Microphone::isAvailable() || !JSBindings::checkMicrophonePermission(false)) return 0;
     return Microphone::startStream((uint32_t)sampleRate) ? 1 : 0;
 }
 static void w_mic_stopStream(wasm_exec_env_t env) { (void)env; Microphone::stopStream(); }
@@ -338,17 +348,21 @@ static int32_t w_fs_listDir(wasm_exec_env_t env, uint32_t path_off, uint32_t out
     wamr_write_str(env, out_buf, max_len, joined.c_str());
     return count;
 }
+// An app gets 32 bits: what does not fit is the largest number that does
+static int32_t spaceForApp(uint64_t bytes) {
+    return bytes > INT32_MAX ? INT32_MAX : (int32_t)bytes;
+}
 static int32_t w_fs_getTotalSpace(wasm_exec_env_t env, uint32_t drv_off) {
     const char* d = wamr_get_str(env, drv_off);
-    return (int32_t)FileSystem::getTotalSpace(d ? d : "/local");
+    return spaceForApp(FileSystem::getTotalSpace(d ? d : "/local"));
 }
 static int32_t w_fs_getUsedSpace(wasm_exec_env_t env, uint32_t drv_off) {
     const char* d = wamr_get_str(env, drv_off);
-    return (int32_t)FileSystem::getUsedSpace(d ? d : "/local");
+    return spaceForApp(FileSystem::getUsedSpace(d ? d : "/local"));
 }
 static int32_t w_fs_getFreeSpace(wasm_exec_env_t env, uint32_t drv_off) {
     const char* d = wamr_get_str(env, drv_off);
-    return (int32_t)FileSystem::getFreeSpace(d ? d : "/local");
+    return spaceForApp(FileSystem::getFreeSpace(d ? d : "/local"));
 }
 static int32_t w_fs_getFileMD5(wasm_exec_env_t env, uint32_t path_off, uint32_t out_buf, uint32_t max_len) {
     const char* raw = wamr_get_str(env, path_off);

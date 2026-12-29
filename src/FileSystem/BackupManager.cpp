@@ -141,7 +141,7 @@ BackupResult BackupManager::createBackup(BackupMode mode, const String& passphra
         if (fsDir.startsWith("/sd")) fsDir = fsDir.substring(3);
         if (fsDir.length() == 0) fsDir = "/backups";
     }
-    fs::FS& targetFS = useLocal ? (fs::FS&)LittleFS : (fs::FS&)SD;
+    fs::FS& targetFS = useLocal ? (fs::FS&)LittleFS : (fs::FS&)SD_CARD;
 
     if (!targetFS.exists(fsDir.c_str())) {
         targetFS.mkdir(fsDir.c_str());
@@ -376,7 +376,7 @@ BackupResult BackupManager::createBackup(BackupMode mode, const String& passphra
     // Also update "kryon_backup_latest.kbf" pointer on SD backups
     if (!useLocal && fsDir == "/backups") {
         const char* latestPath = "/backups/kryon_backup_latest.kbf";
-        if (SD.exists(latestPath)) SD.remove(latestPath);
+        if (SD_CARD.exists(latestPath)) SD_CARD.remove(latestPath);
         FileSystem::copyFile(finalFsPath.c_str(), latestPath);
     }
 
@@ -754,7 +754,7 @@ int BackupManager::scanBackups(std::vector<BackupInfo>& outList) {
     String myLegacyFingerprint = getLegacyDeviceFingerprint();
 
     auto scanDir = [&](const char* dirPath) {
-        File dir = SD.open(dirPath);
+        File dir = SD_CARD.open(dirPath);
         if (!dir || !dir.isDirectory()) return;
 
         File f = dir.openNextFile();
@@ -765,7 +765,7 @@ int BackupManager::scanBackups(std::vector<BackupInfo>& outList) {
                 if (!fullPath.endsWith("/")) fullPath += "/";
                 fullPath += name;
 
-                File bkp = SD.open(fullPath, "r");
+                File bkp = SD_CARD.open(fullPath, "r");
                 if (bkp) {
                     char magic[13] = {0};
                     bkp.read((uint8_t*)magic, 12);
@@ -833,8 +833,8 @@ bool BackupManager::deleteBackup(const String& kbfPath) {
         if (!FileSystem::mountSD()) return false;
     }
     if (kbfPath.isEmpty() || !kbfPath.endsWith(".kbf")) return false;
-    if (SD.exists(kbfPath)) {
-        return SD.remove(kbfPath);
+    if (SD_CARD.exists(kbfPath)) {
+        return SD_CARD.remove(kbfPath);
     }
     return false;
 }
@@ -849,7 +849,7 @@ BackupResult BackupManager::restoreBackup(const String& kbfPath, const String& p
             if (!FileSystem::mountSD()) return BACKUP_ERR_NO_SD;
         }
         String sdPath = kbfPath.startsWith("/sd/") ? kbfPath.substring(3) : kbfPath;
-        bkp = SD.open(sdPath.c_str(), "r");
+        bkp = SD_CARD.open(sdPath.c_str(), "r");
     }
     if (!bkp) return BACKUP_ERR_FILE_NOT_FOUND;
 
@@ -1086,7 +1086,7 @@ BackupResult BackupManager::restoreBackup(const String& kbfPath, const String& p
 void BackupManager::executeAtomicReboot(int countdownSec) {
     // Unmount LittleFS & SD cleanly
     LittleFS.end();
-    SD.end();
+    SD_CARD.end();
 
     for (int i = countdownSec; i > 0; i--) {
         delay(1000);

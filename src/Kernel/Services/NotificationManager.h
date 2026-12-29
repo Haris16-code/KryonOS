@@ -40,14 +40,19 @@ public:
     static const int16_t CARD_R = 6;
     static const int16_t RESTING_Y = 8;
     static const int16_t HIDDEN_Y = -44;
+#if defined(DISP_HOR_RES) && (DISP_HOR_RES > 320)
+    static const int16_t SHADOW_W = DISP_HOR_RES; // the card is centred, so the whole width is kept
+#else
     static const int16_t SHADOW_W = 320;
+#endif
     static const int16_t SHADOW_H = 64;
 
     static void init();
     static int post(const String& title, const String& message, const String& iconStr = "info", uint32_t durationMs = 3000, bool playSound = false);
     static bool dismiss(uint32_t id);
     static void clearAll();
-    static void updateAndRender(TFT_eSPI* tft);
+    static void updateAndRender(TFT_eSPI* tft, bool drawDirect = true);
+    static void compositeAndPush(TFT_eSPI* tft, TFT_eSprite* srcSpr, int16_t dstX, int16_t dstY);
     static bool hasActiveNotification();
     static TFT_eSprite* getShadowSprite(TFT_eSPI* tft = nullptr);
 

@@ -82,6 +82,7 @@ struct GridMetrics {
     int cellW, cellH;
     int gridStartX, gridStartY;
     int iconSize;
+    int labelFont, labelLineH, labelCharW; // the average width of a letter
 };
 
 static GridMetrics computeMetrics(TFT_eSPI* tft) {
@@ -96,9 +97,21 @@ static GridMetrics computeMetrics(TFT_eSPI* tft) {
     if (m.sh >= 280)      m.rows = 3;
     else if (m.sh >= 200) m.rows = 2;
     else                  m.rows = 1;
+    m.labelFont = 1;
+    m.labelLineH = 10;
+    m.labelCharW = 6;
+    const bool isLarge = (min(m.sw, m.sh) >= 480); // 480x800 or 800x480: room for the icons in their own size
+    if (isLarge) {
+        m.cols = m.sw / 120;
+        m.rows = (m.sh - m.topBarH - m.dockH) / 140;
+        m.labelFont = 2;
+        m.labelLineH = 17;
+        m.labelCharW = 7;
+    }
     m.perPage = m.cols * m.rows;
 
-    if (m.sw >= 400)                         m.iconSize = 48;
+    if (isLarge)                             m.iconSize = SYS_ICON_SIZE;
+    else if (m.sw >= 400)                    m.iconSize = 48;
     else if (m.sw < 300 && m.sh >= 280)      m.iconSize = 40; // 240x320 portrait
     else if (m.sw >= 300 && m.sh >= 200)     m.iconSize = 36; // 320x240 landscape
     else                                     m.iconSize = 28; // 240x135 compact
@@ -612,7 +625,7 @@ void LauncherUI::drawGridPage(TFT_eSprite* spr, uint16_t* sprBuf, int sprW, int 
         int cellX = m.gridStartX + col * m.cellW;
         int cellY = m.gridStartY + row * m.cellH;
 
-        bool isSel = s_showSelector && (idx == selectedIndex);
+        bool isSel = false; // Selection border is composited dynamically for zero-lag navigation
         const char* rawLabel = (idx < SYS_APP_COUNT) ? sysNames[idx] : appNames[idx - SYS_APP_COUNT].c_str();
         const String& iconPath = (idx < SYS_APP_COUNT) ? String("") : appIconPaths[idx - SYS_APP_COUNT];
 
@@ -660,15 +673,15 @@ void LauncherUI::drawGridPage(TFT_eSprite* spr, uint16_t* sprBuf, int sprW, int 
             }
             spr->setTextDatum(MC_DATUM);
             spr->setTextColor(textCol, tileBg);
-            spr->drawString(mono, ix + m.iconSize / 2, iy + m.iconSize / 2, 2);
+            spr->drawString(mono, ix + m.iconSize / 2, iy + m.iconSize / 2, m.iconSize >= 64 ? 4 : 2);
         }
 
         // Word-wrapped multi-line label (fits cleanly inside cellH without clipping)
         int labelTopY = iy + m.iconSize + 3;
         int availTextH = (cellY + m.cellH - 2) - labelTopY;
-        int lineStep = 10;
+        int lineStep = m.labelLineH;
         int maxLines = max(1, min(3, availTextH / lineStep));
-        int lineMaxChars = max(6, min(22, (m.cellW - 4) / 6));
+        int lineMaxChars = max(6, min(22, (m.cellW - 4) / m.labelCharW));
 
         spr->setTextDatum(TC_DATUM);
         spr->setTextColor(isSel ? TFT_WHITE : TFT_LIGHTGREY, isSel ? C_SEL : C_BG);
@@ -707,19 +720,16 @@ void LauncherUI::drawGridPage(TFT_eSprite* spr, uint16_t* sprBuf, int sprW, int 
                 lineBuf[lineMaxChars] = '\0';
             }
 
-            spr->drawString(lineBuf, cellX + m.cellW / 2, labelTopY + line * lineStep, 1);
+            spr->drawString(lineBuf, cellX + m.cellW / 2, labelTopY + line * lineStep, m.labelFont);
             p += take;
         }
     }
 }
 
 static int ensurePageSprite(TFT_eSPI* tft, int page, int gridW, int gridH, int currentPg, int selIdx) {
-    int wantSel = s_showSelector ? selIdx : -1;
+    (void)selIdx;
     for (int i = 0; i < 2; i++) {
-        if (s_pageSpr[i] && s_pageBuf[i] &&
-            s_pageCachePage[i] == page &&
-            s_pageCacheShowSel[i] == s_showSelector &&
-            s_pageCacheSel[i] == wantSel) {
+        if (s_pageSpr[i] && s_pageBuf[i] && s_pageCachePage[i] == page) {
             return i;
         }
     }
@@ -741,7 +751,7 @@ static int ensurePageSprite(TFT_eSPI* tft, int page, int gridW, int gridH, int c
     LauncherUI::drawGridPage(s_pageSpr[slot], s_pageBuf[slot], gridW, gridH, page);
     s_pageCachePage[slot] = page;
     s_pageCacheShowSel[slot] = s_showSelector;
-    s_pageCacheSel[slot] = wantSel;
+    s_pageCacheSel[slot] = -1;
     return slot;
 }
 
@@ -898,13 +908,27 @@ void LauncherUI::drawGridFrame(bool drawTopBar, bool drawDock) {
         }
     }
 
-    // Static fast path: push cached page sprite directly
+    // Static fast path: push cached page sprite directly (or composite selection border in RAM)
     if (!s_isDragging && fabsf(s_gridAnimX - (float)(-currentPage * m.sw)) < 0.5f) {
         int slot = ensurePageSprite(tftInstance, currentPage, m.sw, gridH, currentPage, selectedIndex);
         if (slot >= 0) {
             tftInstance->resetViewport();
             tftInstance->setSwapBytes(false);
-            s_pageSpr[slot]->pushSprite(0, m.topBarH);
+            if (s_showSelector && s_gridSprite && s_gridBuf && s_pageBuf[slot]) {
+                int localSlot = selectedIndex - currentPage * m.perPage;
+                memcpy(s_gridBuf, s_pageBuf[slot], (size_t)m.sw * gridH * sizeof(uint16_t));
+                if (localSlot >= 0 && localSlot < m.perPage) {
+                    int col = localSlot % m.cols;
+                    int row = localSlot / m.cols;
+                    int cellX = m.gridStartX + col * m.cellW;
+                    int cellY = m.gridStartY + row * m.cellH;
+                    s_gridSprite->drawRoundRect(cellX + 2, cellY + 1, m.cellW - 4, m.cellH - 3, 8, TFT_CYAN);
+                    s_gridSprite->drawRoundRect(cellX + 3, cellY + 2, m.cellW - 6, m.cellH - 5, 7, TFT_CYAN);
+                }
+                s_gridSprite->pushSprite(0, m.topBarH);
+            } else {
+                s_pageSpr[slot]->pushSprite(0, m.topBarH);
+            }
             return;
         }
     }
@@ -953,6 +977,9 @@ void LauncherUI::drawGridFrame(bool drawTopBar, bool drawDock) {
 }
 
 static void startPageAnimation(int targetPage, int sw, int totalPages, TFT_eSPI* tft, const GridMetrics& m) {
+    // Pre-render target page before starting the animation timer so frame 1 doesn't stall
+    int gridH = m.sh - m.topBarH - m.dockH;
+    ensurePageSprite(tft, targetPage, sw, gridH, targetPage, 0);
     s_animStartX = s_gridAnimX;
     s_animTargetX = -(float)(targetPage * sw);
     s_animStartMs = millis();
@@ -992,6 +1019,13 @@ void LauncherUI::draw() {
     }
 
     drawGridFrame(true, true);
+
+    // Pre-render next page into second PSRAM sprite slot so the first swipe is 100% smooth
+    if (totalPages > 1) {
+        int nextPg = (currentPage + 1 < totalPages) ? (currentPage + 1) : 0;
+        int gridH = m.sh - m.topBarH - m.dockH;
+        ensurePageSprite(tftInstance, nextPg, m.sw, gridH, currentPage, selectedIndex);
+    }
 }
 
 void LauncherUI::tickAnimation() {
@@ -1222,7 +1256,7 @@ void LauncherUI::handleTouchRelease() {
 void LauncherUI::handleKey(uint8_t bk) {
     if (!tftInstance) return;
     GridMetrics m = computeMetrics(tftInstance);
-    int totalItems = 6 + appCount;
+    int totalItems = SYS_APP_COUNT + appCount;
     if (totalItems <= 0) return;
 
     s_showSelector = true;

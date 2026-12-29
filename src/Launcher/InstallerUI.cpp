@@ -31,6 +31,7 @@ static bool installNoMetadata = false;
 String syntaxErrorMessage = "";
 static AppMetadata currentAppMeta;
 static bool isUpdatingApp = false;
+static String pendingFileDest = ""; // where "Overwrite" puts a single file; empty for an app folder
 
 static inline bool isDefaultInstallSD() {
     return FileSystem::exists("/local/system/config_install_sd.txt") || FileSystem::exists("/local/config_install_sd.txt");
@@ -304,6 +305,8 @@ void InstallerUI::draw() {
         
         isUpdatingApp = false;
         installSyntaxError = false;
+        installApiError = false;
+        installNoMetadata = false;
         
         if (FileSystem::exists(destFolder.c_str())) {
             String installedJsonPath = destFolder + "app.json";
@@ -527,6 +530,8 @@ void InstallerUI::drawActionDialog() {
                 tftInstance->setTextDatum(MC_DATUM);
             } else {
                 tftInstance->drawString("Failed!", sw / 2, boxY + 50, 4);
+                tftInstance->setTextColor(TFT_WHITE, TFT_DARKGREY);
+                tftInstance->drawString("Not all files were copied.", sw / 2, boxY + 85, 2);
             }
         }
         
@@ -742,6 +747,23 @@ void InstallerUI::drawInstallProgress(int current, int total) {
 // Install Logic
 // ============================================================
 
+// "Overwrite" for a single file. performInstall() is for app folders only.
+static void overwriteFile(const String& source, const String& destination) {
+    installState = 2; // Show result
+    installResultOk = true;
+    if (source.equalsIgnoreCase(destination)) return; // already there
+
+    if (source.endsWith(".js")) {
+        syntaxErrorMessage = HarixKernel::checkSyntax(FileSystem::readTextFile(source.c_str()).c_str());
+        if (syntaxErrorMessage.length() > 0) {
+            installResultOk = false;
+            installSyntaxError = true;
+            return;
+        }
+    }
+    installResultOk = FileSystem::copyFile(source.c_str(), destination.c_str());
+}
+
 void InstallerUI::performInstall(const String& srcFolder, const String& appName, bool overwrite) {
     bool defaultSD = isDefaultInstallSD();
     if (overrideInstallTarget == 1) defaultSD = true;
@@ -750,6 +772,18 @@ void InstallerUI::performInstall(const String& srcFolder, const String& appName,
     
     String destBase = defaultSD ? "/sd/apps/" : "/local/apps/";
     String destFolder = destBase + appName + "/";
+
+    // The installer also lists the apps that are already installed. Installing one of those onto
+    // itself would delete the only copy before copying it, so there is nothing to do.
+    String source = srcFolder;
+    if (!source.endsWith("/")) source += "/";
+    bool sameFolder = defaultSD ? source.equalsIgnoreCase(destFolder) : (source == destFolder); // FAT ignores case
+    if (sameFolder) {
+        installResultOk = true;
+        installState = 2; // Show result
+        drawActionDialog();
+        return;
+    }
     
     if (overwrite) {
         // Delete existing app folder recursively
@@ -764,6 +798,12 @@ void InstallerUI::performInstall(const String& srcFolder, const String& appName,
     
     // Copy entire folder with progress callback
     installResultOk = FileSystem::copyDirectory(srcFolder.c_str(), destFolder.c_str(), installProgressCallback);
+    if (!installResultOk && !FileSystem::exists((destFolder + "main.js").c_str()) &&
+        !FileSystem::exists((destFolder + "main.wasm").c_str()) &&
+        !FileSystem::exists((destFolder + "main.aot").c_str())) {
+        // Without its app.json the unusable remainder is not listed as an app
+        FileSystem::deleteFile((destFolder + "app.json").c_str());
+    }
 
     // If moved from LFS to SD during update, remove old LFS copy
     if (installResultOk && overrideInstallTarget == 1 && defaultSD) {
@@ -842,7 +882,7 @@ void InstallerUI::drawHelp() {
 
 void InstallerUI::handleTouch(uint16_t x, uint16_t y) {
     if (currentPath == "/help/") {
-        if (y >= 285) { // BACK button
+        if (y >= tftInstance->height() - 35) { // BACK button
             currentPath = "/";
             draw();
         }
@@ -871,7 +911,12 @@ void InstallerUI::handleTouch(uint16_t x, uint16_t y) {
                     installSyntaxError = false;
                     installApiError = false;
                     installNoMetadata = false;
-                    performInstall(currentAppMeta.folderPath, currentAppMeta.packageName, true);
+                    if (pendingFileDest.length() > 0) {
+                        overwriteFile(selectedFile, pendingFileDest);
+                        drawActionDialog();
+                    } else {
+                        performInstall(currentAppMeta.folderPath, currentAppMeta.packageName, true);
+                    }
                 } else if (x >= btnNoX && x <= btnNoX + btnW) { // No
                     installState = 0;
                     showActionDialog = false;
@@ -936,6 +981,7 @@ void InstallerUI::handleTouch(uint16_t x, uint16_t y) {
                         installNoMetadata = false;
                         performInstall(currentAppMeta.folderPath, currentAppMeta.packageName, true);
                     } else if (FileSystem::exists(destFolder.c_str())) {
+                        pendingFileDest = "";
                         installState = 1; // Ask overwrite
                         drawActionDialog();
                     } else {
@@ -985,6 +1031,7 @@ void InstallerUI::handleTouch(uint16_t x, uint16_t y) {
                         installNoMetadata = false;
                         performInstall(currentAppMeta.folderPath, currentAppMeta.packageName, true);
                     } else if (FileSystem::exists(destFolder.c_str())) {
+                        pendingFileDest = "";
                         installState = 1; // Ask overwrite
                         drawActionDialog();
                     } else {
@@ -1056,6 +1103,7 @@ void InstallerUI::handleTouch(uint16_t x, uint16_t y) {
                     String otherDest = defaultSD ? "/local/apps/" + filename : "/sd/apps/" + filename;
                     
                     if (FileSystem::exists(dest.c_str()) || FileSystem::exists(otherDest.c_str())) {
+                        pendingFileDest = dest;
                         installState = 1; // Overwrite prompt
                         drawActionDialog();
                     } else {
@@ -1095,6 +1143,7 @@ void InstallerUI::handleTouch(uint16_t x, uint16_t y) {
                     String otherDest = defaultSD ? "/local/apps/" + filename : "/sd/apps/" + filename;
                     
                     if (FileSystem::exists(dest.c_str()) || FileSystem::exists(otherDest.c_str())) {
+                        pendingFileDest = dest;
                         installState = 1; // Overwrite prompt
                         drawActionDialog();
                     } else {

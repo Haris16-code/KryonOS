@@ -2,6 +2,7 @@
 #include "../../BindingBridge.h"
 #include "../../../Hal/Graphics/ImageRenderer.h"
 #include "../../../Hal/Graphics/Kryon3DEngine.h"
+#include "../../../Kernel/Services/NotificationManager.h"
 #include <esp_heap_caps.h>
 #include <math.h>
 #include <vector>
@@ -24,6 +25,10 @@ static void waitWamr3dIdle() {
     while (s_3dPushBusy && guard-- > 0) {
         vTaskDelay(pdMS_TO_TICKS(1));
     }
+}
+
+void WAMRBindings::waitForDisplay() {
+    waitWamr3dIdle();
 }
 
 static void wamr3dPushTaskFn(void* param) {
@@ -133,9 +138,7 @@ static void w_pushSprite(wasm_exec_env_t env, int32_t x, int32_t y) {
     TFT_eSPI* tft = WAMRBindings::getTFT();
     if (s_wamrSprite && tft) {
         waitWamr3dIdle();
-        tft->startWrite();
-        s_wamrSprite->pushSprite(x, y);
-        tft->endWrite();
+        NotificationManager::compositeAndPush(tft, s_wamrSprite, x, y);
     }
 }
 

@@ -71,7 +71,7 @@ static fs::FS* getTargetFS(const char* path, String& relPath) {
     if (strncmp(path, "/sd", 3) == 0 && (path[3] == '/' || path[3] == '\0')) {
         if (!sdMounted) return nullptr;
         relPath = (path[3] == '\0') ? "/" : (path + 3);
-        targetFS = &SD;
+        targetFS = &SD_CARD;
     } else if (strncmp(path, "/local", 6) == 0 && (path[6] == '/' || path[6] == '\0')) {
         relPath = (path[6] == '\0') ? "/" : (path + 6);
         targetFS = &LittleFS;
@@ -460,6 +460,7 @@ bool FileSystem::copyFile(const char* srcPath, const char* dstPath) {
     }
 
     size_t n = 0;
+    size_t expectedSize = srcFile.size();
     bool writeError = false;
     while ((n = srcFile.read(buf, actualBufSize)) > 0) {
         size_t written = dstFile.write(buf, n);
@@ -482,7 +483,16 @@ bool FileSystem::copyFile(const char* srcPath, const char* dstPath) {
 
     dstFile.flush(); // Flush FAT sector cache to physical SD card
     dstFile.close();
-    return true;
+
+    // The last block is written by flush() and close(), which report no error: check what arrived
+    File check = dstFS->open(dstRel.c_str(), FILE_READ);
+    bool complete = check && check.size() == expectedSize;
+    if (check) check.close();
+    if (!complete) {
+        Serial.println("[FS] copyFile: Destination is incomplete! Rolling back.");
+        dstFS->remove(dstRel.c_str());
+    }
+    return complete;
 }
 
 int FileSystem::countFilesInDir(const char* dirPath) {
@@ -529,6 +539,7 @@ bool FileSystem::copyDirectory(const char* srcDir, const char* destDir, void (*p
         isTopLevel = false;
     }
     
+    bool allCopied = true; // Callers delete the source after a copy, so a failure must reach them
     File file = dir.openNextFile();
     while (file) {
         String fileName = file.name();
@@ -547,10 +558,10 @@ bool FileSystem::copyDirectory(const char* srcDir, const char* destDir, void (*p
         if (file.isDirectory()) {
             bool wasTopLevel = isTopLevel;
             isTopLevel = false;
-            copyDirectory(srcFilePath.c_str(), dstFilePath.c_str(), progressCb);
+            if (!copyDirectory(srcFilePath.c_str(), dstFilePath.c_str(), progressCb)) allCopied = false;
             isTopLevel = wasTopLevel;
         } else {
-            copyFile(srcFilePath.c_str(), dstFilePath.c_str());
+            if (!copyFile(srcFilePath.c_str(), dstFilePath.c_str())) allCopied = false;
             copiedFiles++;
             if (progressCb) progressCb(copiedFiles, totalFiles);
             yield();
@@ -559,7 +570,7 @@ bool FileSystem::copyDirectory(const char* srcDir, const char* destDir, void (*p
     }
     
     isTopLevel = true;
-    return true;
+    return allCopied;
 }
 
 String FileSystem::parseJsonValue(const String& json, const char* key) {
@@ -663,7 +674,7 @@ bool FileSystem::rmdir(const char* path, bool recursive, int depth) {
 
     // Phase 3: Recurse into subdirectories with TWDT feed
     for (size_t i = 0; i < dirsToRecurse.size(); i++) {
-        String fullSub = (targetFS == &SD) ? ("/sd" + dirsToRecurse[i]) : ("/local" + dirsToRecurse[i]);
+        String fullSub = (targetFS == &SD_CARD) ? ("/sd" + dirsToRecurse[i]) : ("/local" + dirsToRecurse[i]);
         rmdir(fullSub.c_str(), true, depth + 1);
         yield();
     }
@@ -834,7 +845,7 @@ bool FileSystem::mountSD() {
 }
 
 void FileSystem::unmountSD() {
-    SD.end();
+    SD_CARD.end();
     sdMounted = false;
 }
 

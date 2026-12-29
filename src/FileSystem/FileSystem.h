@@ -5,7 +5,7 @@
 #include <FS.h>
 #include <LittleFS.h>
 #include <SPI.h>
-#include <SD.h>
+#include "SDCard.h"
 
 struct FileEntry {
     String name;
