@@ -141,14 +141,15 @@ private:
     static uint8_t s_scan_cache_idx;
 
     // Dual-tier ring buffer event queue for scan telemetry (DROP_OLDEST)
-    static DiscoveredDeviceData s_scan_queue[16];
+    static bool createQueues(); // room for 16 events each, from the first time Bluetooth is switched on
+    static DiscoveredDeviceData* s_scan_queue;
     static volatile uint8_t s_scan_head;
     static volatile uint8_t s_scan_tail;
     static volatile uint8_t s_scan_count;
     static portMUX_TYPE s_scan_mux;
 
     // Notification event ring buffer
-    static CharValueChangeEvent s_notify_queue[16];
+    static CharValueChangeEvent* s_notify_queue;
     static volatile uint8_t s_notify_head;
     static volatile uint8_t s_notify_tail;
     static volatile uint8_t s_notify_count;
