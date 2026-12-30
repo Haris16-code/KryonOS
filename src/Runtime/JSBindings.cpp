@@ -2567,7 +2567,7 @@ void JSBindings::pollActiveWebSockets(duk_context *ctx) {
 }
 
 void JSBindings::cleanup(duk_context *ctx) {
-    KryonEmu::KryonEmuEngine::getInstance().unload(); // an app that ends by the back button cannot do it itself
+    KryonEmu::KryonEmuEngine::release(); // an app that ends by the back button cannot do it itself
     s_jsExitOverlayUntil = 0;
     waitDisplayIdle();
     NotificationManager::end();
@@ -6743,7 +6743,6 @@ void JSBindings::init(duk_context *ctx, TFT_eSPI *tft) {
 #endif
 
     // --- Native Retro Console Emulator Engine (KryonEmu / System.emu) ---
-    KryonEmu::KryonEmuEngine::getInstance().init(tftInstance);
     KryonEmu::KryonEmuBindings::registerBindings(ctx);
 
     duk_pop(ctx); // pop global object

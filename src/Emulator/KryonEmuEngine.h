@@ -6,6 +6,7 @@
 #include <TFT_eSPI.h>
 #include <vector>
 #include "KryonEmuTypes.h"
+#include "../Kernel/Core/InternalMemory.h"
 #define PEANUT_GB_HEADER_ONLY 1
 #define ENABLE_SOUND 1
 #include "Cores/GameBoy/peanut_gb.h"
@@ -16,12 +17,12 @@
 
 namespace KryonEmu {
 
-class KryonEmuEngine {
+class KryonEmuEngine : public InInternalMemory {
 public:
-    static KryonEmuEngine& getInstance();
+    static KryonEmuEngine& getInstance(); // creates it: 22 KB, and 13 KB of the internal memory for its buffers
+    static void release();                // the app has ended
 
     // Engine Lifecycle & Cores
-    void init(TFT_eSPI* tft);
     std::vector<const char*> getCores();
     bool getCoreInfo(const char* coreId, CoreInfo& info);
     bool load(const char* coreId, const char* romPath, const char* options = nullptr);
@@ -128,6 +129,8 @@ public:
 private:
     KryonEmuEngine();
     ~KryonEmuEngine();
+    void init(TFT_eSPI* tft);
+    static KryonEmuEngine* s_instance;
 
     bool startTasks();
     void applyCheats();

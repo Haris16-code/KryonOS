@@ -130,15 +130,22 @@ static bool fileRemove(const char* rawPath) {
     return LittleFS.remove(p.c_str()) || SD_CARD.remove(p.c_str());
 }
 
+KryonEmuEngine* KryonEmuEngine::s_instance = nullptr;
+
 KryonEmuEngine& KryonEmuEngine::getInstance() {
-#if defined(TARGET_CYD_35C)
-    // Allocate lazily on heap so classic ESP32 DRAM (.dram0.bss) does not overflow
-    static KryonEmuEngine* instance = new KryonEmuEngine();
-    return *instance;
-#else
-    static KryonEmuEngine instance;
-    return instance;
-#endif
+    if (!s_instance) {
+        s_instance = new KryonEmuEngine();
+        s_instance->init(JSBindings::getTFT()); // the display of both runtimes
+    }
+    return *s_instance;
+}
+
+void KryonEmuEngine::release() {
+    if (!s_instance) return;
+    s_instance->unload();
+    if (s_instance->m_emuTaskHandle || s_instance->m_displayTaskHandle) return; // it did not stop in time and still needs the engine
+    delete s_instance;
+    s_instance = nullptr;
 }
 
 KryonEmuEngine::KryonEmuEngine()
@@ -192,6 +199,10 @@ KryonEmuEngine::KryonEmuEngine()
     memset(m_joypadState, 0, sizeof(m_joypadState));
     memset(&m_romInfo, 0, sizeof(m_romInfo));
     memset(&m_gb, 0, sizeof(m_gb));
+    memset(&m_apu, 0, sizeof(m_apu));
+#if !defined(KRYONOS_DISABLE_J2ME)
+    memset(&m_j2meCtx, 0, sizeof(m_j2meCtx));
+#endif
 
     // Classic Game Boy DMG Pea Soup Green Palette (RGB565)
     // 0: lightest (0x9E70), 1: light (0x8648), 2: dark (0x4B68), 3: darkest (0x1A44)
@@ -205,6 +216,9 @@ KryonEmuEngine::KryonEmuEngine()
 
 KryonEmuEngine::~KryonEmuEngine() {
     unload();
+    for (void* buffer : { (void*)m_nativeFb[0], (void*)m_nativeFb[1], (void*)m_stripBuf, (void*)m_scaledLineBuf, (void*)m_audioPcmBuf }) {
+        heap_caps_free(buffer);
+    }
     if (m_stateMutex) {
         vSemaphoreDelete(m_stateMutex);
         m_stateMutex = nullptr;
