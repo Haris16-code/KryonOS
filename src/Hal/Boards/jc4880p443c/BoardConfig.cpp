@@ -5,6 +5,7 @@
 #include "../common/ChargerDetection.h"
 #include "../../Audio/ES8311.h"
 #include <SD_MMC.h>
+#include <esp_hosted_os_abstraction.h>
 #include <esp_intr_alloc.h>
 #include <esp_memory_utils.h>
 #include <esp_wifi.h>
@@ -134,8 +135,18 @@ static bool hasMemoryFor(const char* radio, size_t bytes) {
 extern "C" bool __real_hostedInitBLE(void);
 extern "C" bool __wrap_hostedInitBLE(void) { return hasMemoryFor("Bluetooth", BLUETOOTH_BYTES) && __real_hostedInitBLE(); }
 
+// The driver copies each packet that arrives into a block of its own. While a program does not read them, they take up to 64 KB, and without
+// memory for one more the driver stops the board. So these blocks come from the PSRAM, too.
+static void* blockForPacket(size_t bytes) {
+    void* block = (bytes >= 512) ? heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM) : nullptr;
+    return block ? block : malloc(bytes);
+}
+
 extern "C" bool __real_hostedInitWiFi(void);
-extern "C" bool __wrap_hostedInitWiFi(void) { return hasMemoryFor("Wi-Fi", WIFI_BYTES) && __real_hostedInitWiFi(); }
+extern "C" bool __wrap_hostedInitWiFi(void) {
+    g_hosted_osi_funcs._h_malloc = blockForPacket;
+    return hasMemoryFor("Wi-Fi", WIFI_BYTES) && __real_hostedInitWiFi();
+}
 
 struct LinkPoolConfig { // the driver's hosted_mempool_config_t
     void* memory;
