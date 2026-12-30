@@ -48,6 +48,7 @@ public:
     static void handleTouchMove(uint16_t x, uint16_t y);
     static void handleTouchRelease();
     static void handleKey(uint8_t bk);
+    static void requestRescan();   // an app was installed or deleted: the next draw() looks which ones are there
 
     // States:
     // 0: Unified Browse Screen (Explore / Updates / My)
@@ -64,6 +65,7 @@ private:
     static AppStoreItem* catalogApps;
     static int catalogCount;
     static bool catalogLoaded;
+    static bool needsRescan;
 
     // Discovered unique categories (sorted) & category JSON URLs
     static String allCategories[APPSTORE_MAX_CATEGORIES];

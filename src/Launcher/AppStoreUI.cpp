@@ -46,6 +46,7 @@ bool AppStoreUI::isUpdateMode = false;
 AppStoreItem* AppStoreUI::catalogApps = nullptr;
 int  AppStoreUI::catalogCount = 0;
 bool AppStoreUI::catalogLoaded = false;
+bool AppStoreUI::needsRescan = false;
 
 String AppStoreUI::allCategories[APPSTORE_MAX_CATEGORIES];
 int AppStoreUI::allCategoryCount = 0;
@@ -196,6 +197,10 @@ void AppStoreUI::cleanupDir(const String& dirPath) {
 void AppStoreUI::draw() {
     if (!tftInstance) return;
     ensureCatalogAllocated();
+    if (catalogLoaded && needsRescan) {
+        scanInstalledApps();
+        rebuildFilterList();
+    }
 
     if (storeState == 0) {
         if (!catalogLoaded) {
@@ -662,7 +667,12 @@ bool AppStoreUI::fetchRootAndCategories() {
     return true;
 }
 
+void AppStoreUI::requestRescan() {
+    needsRescan = true;
+}
+
 void AppStoreUI::scanInstalledApps() {
+    needsRescan = false;
     for (int c = 0; c < catalogCount; c++) {
         catalogApps[c].installed = false;
         catalogApps[c].installedVersion[0] = '\0';
