@@ -792,8 +792,7 @@ void HelpCenterUI::handleKey(uint8_t key) { // touches the button that belongs t
 
     if (uiState == 0) { // up and down choose one of the two buttons
         if (back) {
-            extern int currentState;
-            currentState = 0; // Launcher
+            currentState = STATE_LAUNCHER;
         } else if (up || down) {
             selectedIndex = down ? 1 : 0;
             draw();

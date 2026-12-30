@@ -329,6 +329,37 @@ void SettingsUI::handleTouch(uint16_t x, uint16_t y) {
     }
 }
 
+// Nothing shows which button the keys have chosen, "Enter" touches it
+void SettingsUI::handleKey(uint8_t bk) {
+    static int s_settingsSel = 0;
+    const int TOTAL_SETTINGS_ITEMS = 10;
+    if (bk == BOARD_KEY_UP) {
+        if (s_settingsSel >= 2) s_settingsSel -= 2;
+        else if (s_settingsSel > 0) s_settingsSel--;
+    } else if (bk == BOARD_KEY_DOWN) {
+        if (s_settingsSel + 2 < TOTAL_SETTINGS_ITEMS) s_settingsSel += 2;
+        else if (s_settingsSel < TOTAL_SETTINGS_ITEMS - 1) s_settingsSel++;
+    } else if (bk == BOARD_KEY_LEFT) {
+        if (s_settingsSel > 0) s_settingsSel--;
+    } else if (bk == BOARD_KEY_RIGHT) {
+        if (s_settingsSel < TOTAL_SETTINGS_ITEMS - 1) s_settingsSel++;
+    } else if (bk == BOARD_KEY_ENTER) {
+        int16_t sw = tftInstance->width();
+        int16_t sh = tftInstance->height();
+        int btnW = (sw - 32) / 2;
+        int col0X = 10 + btnW / 2;
+        int col1X = 10 + btnW + 12 + btnW / 2;
+        int btnH = (sh < 280) ? 26 : 34;
+        int rowGap = (sh < 280) ? 5 : 8;
+        int yStart = (sh < 280) ? 40 : 42;
+        int r = s_settingsSel / 2;
+        int c = s_settingsSel % 2;
+        int yPos = yStart + r * (btnH + rowGap) + btnH / 2;
+        int xPos = (c == 0) ? col0X : col1X;
+        handleTouch(xPos, yPos);
+    }
+}
+
 // ----------------------------------------------------
 // CONNECTIONS MENU (WIFI + BLUETOOTH)
 // ----------------------------------------------------
@@ -2804,6 +2835,10 @@ void SettingsUI::handlePermissionsTouch(uint16_t x, uint16_t y) {
     if (y >= footerY) {
         currentState = STATE_SETTINGS;
     }
+}
+
+void SettingsUI::closePermissions() {
+    s_permResetConfirm = false;
 }
 
 // ----------------------------------------------------
@@ -5467,6 +5502,12 @@ void SettingsUI::feedBackupKeyboard(char c) {
         currentState = STATE_SETTINGS;
         s_backupScanned = false;
     }
+}
+
+void SettingsUI::handleBackupKey(uint8_t bk) {
+    if (bk == BOARD_KEY_UP) feedBackupKeyboard('w');
+    else if (bk == BOARD_KEY_DOWN) feedBackupKeyboard('s');
+    else if (bk == BOARD_KEY_ENTER) feedBackupKeyboard(13);
 }
 
 

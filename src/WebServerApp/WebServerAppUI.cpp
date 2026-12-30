@@ -1,6 +1,7 @@
 #include "WebServerAppUI.h"
 #include "../WebManager/WebManager.h"
 #include "../FileSystem/FileSystem.h"
+#include "../Hal/Boards/Board.h"
 #include "../Keyboard/MyKeyboard.h"
 #include "../Kernel/Screens.h"
 
@@ -215,6 +216,10 @@ void WebServerAppUI::handleTouch(uint16_t x, uint16_t y) {
     if (y >= footerY) {
         currentState = STATE_LAUNCHER;
     }
+}
+
+void WebServerAppUI::handleKey(uint8_t bk) {
+    if (bk == BOARD_KEY_ENTER) handleTouch(tftInstance->width() / 2, 135);
 }
 
 
