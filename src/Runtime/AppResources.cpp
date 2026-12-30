@@ -23,7 +23,7 @@ void AppResources::release() {
 #endif
     FramePusher::end();
     NotificationManager::end();
-    Kryon3D::Kryon3DEngine::getInstance().releaseTarget(); // the runtimes delete the sprites next
+    Kryon3D::Kryon3DEngine::release();
     ImageRenderer::setTargetSprite(nullptr);
 
     Microphone::stopStream();

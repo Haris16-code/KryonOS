@@ -45,9 +45,16 @@ static uint16_t rgb565Lerp(uint16_t a, uint16_t b, float t) {
     return (uint16_t)((r << 11) | (g << 5) | bl);
 }
 
+Kryon3DEngine* Kryon3DEngine::s_instance = nullptr;
+
 Kryon3DEngine& Kryon3DEngine::getInstance() {
-    static Kryon3DEngine inst;
-    return inst;
+    if (!s_instance) s_instance = new Kryon3DEngine();
+    return *s_instance;
+}
+
+void Kryon3DEngine::release() {
+    delete s_instance;
+    s_instance = nullptr;
 }
 
 Kryon3DEngine::Kryon3DEngine()

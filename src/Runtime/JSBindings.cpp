@@ -2473,6 +2473,7 @@ void JSBindings::pollActiveWebSockets(duk_context *ctx) {
 
 void JSBindings::cleanup(duk_context *ctx) {
     s_jsExitOverlayUntil = 0;
+    js_3d_end(ctx);
     AppResources::release();
     if (tftSprite) {
         tftSprite->deleteSprite();
@@ -2480,15 +2481,6 @@ void JSBindings::cleanup(duk_context *ctx) {
         tftSprite = nullptr;
     }
     useSprite = false;
-
-    if (sprite3D) {
-        sprite3D->deleteSprite();
-        delete sprite3D;
-        sprite3D = nullptr;
-    }
-    directDrawMode = false;
-    buffer3DWidth = 0;
-    buffer3DHeight = 0;
 
     IPCManager::clearMessageCallback();
     HTTPServerEngine::reset(ctx);
@@ -4830,16 +4822,17 @@ duk_ret_t JSBindings::js_3d_end(duk_context *ctx) {
     (void)ctx;
     FramePusher::wait();
     s_renderQueue3D.clear();
-    Kryon3D::Kryon3DEngine::getInstance().releaseTarget();
+    s_renderQueue3D.shrink_to_fit(); // js_3d_begin() has reserved the memory
+    if (Kryon3D::Kryon3DEngine::isUsed()) Kryon3D::Kryon3DEngine::getInstance().releaseTarget();
     if (sprite3D) {
         sprite3D->deleteSprite();
         delete sprite3D;
         sprite3D = nullptr;
-        buffer3DWidth = 0;
-        buffer3DHeight = 0;
-        directDrawMode = false;
-        vpX = 0; vpY = 0; vpW = 0; vpH = 0;
     }
+    buffer3DWidth = 0;
+    buffer3DHeight = 0;
+    directDrawMode = false;
+    vpX = 0; vpY = 0; vpW = 0; vpH = 0;
     return 0;
 }
 
