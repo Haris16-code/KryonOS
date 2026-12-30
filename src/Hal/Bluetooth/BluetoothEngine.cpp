@@ -309,6 +309,7 @@ bool BluetoothEngine::enable(const String& mode) {
 
     try {
         BLEDevice::init(s_deviceName.c_str());
+        if (!BLEDevice::getInitialized()) throw ESP_FAIL; // the radio is another chip on some boards, and did not start
         BLEDevice::setPower(ESP_PWR_LVL_P9);
         s_txPower = 9;
         s_enabled = true;
