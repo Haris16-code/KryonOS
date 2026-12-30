@@ -443,11 +443,6 @@ void js_cleanup_gps(duk_context *ctx) {
         duk_pop(ctx);
     }
     s_gpsWatchers.clear();
-
-    String pkg = JSBindings::getAppPackageName();
-    if (pkg.length() > 0) {
-        GPSEngine::releaseAllHolds(pkg);
-    }
 }
 
 void js_init_gps(duk_context *ctx) {

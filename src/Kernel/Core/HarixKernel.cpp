@@ -1,5 +1,6 @@
 #include "HarixKernel.h"
 #include "ErrorPage.h"
+#include "../../Runtime/AppResources.h"
 #include "../../Runtime/JSBindings.h"
 #include "../../Runtime/wamr/WAMRRuntime.h"
 #include "../../FileSystem/FileSystem.h"
@@ -374,7 +375,7 @@ void HarixKernel::runFile(const char* filePath) {
     // With the functions of the system it is about 200 KB. Where there is not that much, the app ends with a message
     if (duk_safe_call(ctx, registerFunctions, tftInstance, 0, 1) != DUK_EXEC_SUCCESS) {
         checkJSError(ctx, DUK_EXEC_ERROR);
-        NotificationManager::end();
+        AppResources::release();
         duk_destroy_heap(ctx);
         ctx = nullptr;
         return;

@@ -1,5 +1,6 @@
 #include "JSBindings.h"
 #include "BindingBridge.h"
+#include "AppResources.h"
 #include "NetworkClient.h"
 #include "WebSocketClient.h"
 #include "HTTPServerEngine.h"
@@ -2471,10 +2472,8 @@ void JSBindings::pollActiveWebSockets(duk_context *ctx) {
 }
 
 void JSBindings::cleanup(duk_context *ctx) {
-    KryonEmu::KryonEmuEngine::release(); // an app that ends by the back button cannot do it itself
     s_jsExitOverlayUntil = 0;
-    FramePusher::end();
-    NotificationManager::end();
+    AppResources::release();
     if (tftSprite) {
         tftSprite->deleteSprite();
         delete tftSprite;
@@ -2491,16 +2490,7 @@ void JSBindings::cleanup(duk_context *ctx) {
     buffer3DWidth = 0;
     buffer3DHeight = 0;
 
-    // Cleanup active HTTP/WebSocket servers, audio, microphone
-    Microphone::stopStream();
-    Microphone::stop();
-    if (hasRGBLED()) setRGBLED(0, 0, 0);
-    PWMEngine::reset();
-    I2CEngine::reset();
     IPCManager::clearMessageCallback();
-#if !defined(KRYONOS_DISABLE_LOCAL_AI)
-    LocalAI::AIEngine::release();
-#endif
     HTTPServerEngine::reset(ctx);
     for (auto* ws : g_activeWebSockets) {
         if (ws) {
@@ -2508,15 +2498,6 @@ void JSBindings::cleanup(duk_context *ctx) {
         }
     }
     g_activeWebSockets.clear();
-
-    if (BluetoothEngine::isEnabled()) {
-        BluetoothEngine::stopKeyboard();
-        BluetoothEngine::stopScan();
-        BluetoothEngine::stopAdvertising();
-        BluetoothEngine::stopServer();
-        BluetoothEngine::disable();
-    }
-
     js_cleanup_gps(ctx);
 }
 

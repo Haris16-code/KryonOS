@@ -19,10 +19,7 @@ TFT_eSprite* WAMRBindings::getActiveSprite() {
 }
 
 void wamr_display_cleanup() {
-    FramePusher::end();
-    Kryon3D::Kryon3DEngine::getInstance().releaseTarget();
     s_wamrUseSprite = false;
-    ImageRenderer::setTargetSprite(nullptr);
     if (s_wamrSprite) {
         s_wamrSprite->deleteSprite();
         delete s_wamrSprite;

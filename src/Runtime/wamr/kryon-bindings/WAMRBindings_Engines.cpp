@@ -9,13 +9,6 @@
 #endif
 #include "../../../Emulator/KryonEmuEngine.h"
 
-void wamr_engines_cleanup() {
-    KryonEmu::KryonEmuEngine::release();
-#if !defined(KRYONOS_DISABLE_LOCAL_AI)
-    LocalAI::AIEngine::release();
-#endif
-}
-
 // ============================================================================
 // Bluetooth (BluetoothEngine - Central, GATT, Advertiser, HID Keyboard)
 // ============================================================================
