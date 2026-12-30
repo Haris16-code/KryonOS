@@ -149,6 +149,7 @@ void setup() {
     initHardware();
     initDisplay();
     TouchDriver::init(&tft);
+    JSBindings::setTFT(&tft); // the settings ask about the home screen through it, also before the first app
 
     int16_t bootCX = tft.width() / 2;
     int16_t bootCY = tft.height() / 2;
