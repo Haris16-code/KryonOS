@@ -1177,6 +1177,8 @@ void LauncherUI::handleTouchRelease() {
         s_isDragging = false;
         startPageAnimation(currentPage, m.sw, totalPages, tftInstance, m);
     } else {
+        const float place = -(float)(currentPage * m.sw);
+        if (s_gridAnimX != place) startPageAnimation(currentPage, m.sw, totalPages, tftInstance, m); // the finger has stopped it
         int relX = s_touchStartX - m.gridStartX;
         int relY = s_touchStartY - (m.topBarH + m.gridStartY);
         if (relX >= 0 && relY >= 0) {
