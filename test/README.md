@@ -38,6 +38,7 @@ These applications utilize the **KryonOS API Level 4** and require **KryonOS v4.
 | `crypto` | SHA-256 runs, and text comes back unchanged from AES-256-CBC. |
 | `permissions` | "Deny", "Allow Once" and "Always Allow" do what they say, and nothing that was allowed before is lost. |
 | `sound` | A tone, a WAV and an MP3 file come out at the right pitch and to their end, and so does the sound of a notification. Only on boards with an ES8311 codec, which sends back what it plays; no speaker is needed. It also says how much of a tone the microphone hears. |
+| `volume` | Half of the volume in the settings is a quarter of the level, it is kept over a restart, and "Off" is silent. The level is measured on boards with an ES8311 codec. |
 | `microphone` | `com.kryonos.microphonetest` records a tone that the board plays; the file has the right length and header, and after "Deny" nothing can be heard or recorded. Only on boards with a microphone. How much of the tone is heard depends on the speaker and is only reported. |
 | `benchmark` | Reports the scores of KryonBench 3D. |
 | `emulator` | `com.kryonos.emulatortest` writes a tiny Game Boy program and runs it in full screen: 55 to 61 pictures in a second, also while the application draws over it, its tone of 1000 Hz reaches the codec, and a tone after it has the right pitch. |

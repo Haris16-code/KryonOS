@@ -19,6 +19,7 @@ Suites (all of them when none is named):
     crypto      com.kryonos.cryptotest
     permissions com.kryonos.permissiontest: "Deny", "Allow Once" and "Always Allow" do what they say
     sound       tones and files are played, and what reaches the codec is recorded and measured
+    volume      the one in the settings: half of it, after a restart, and off
     microphone  com.kryonos.microphonetest: a recording is made, fetched and measured
     benchmark   com.kryonos.benchmark, only reports the scores
     emulator    com.kryonos.emulatortest: a game's speed, also while the app draws, its sound, and a tone after it
@@ -1061,6 +1062,48 @@ def wav(rate, parts):
             struct.pack("<IHHIIHH", 16, 1, 1, rate, rate * 2, 2, 16) + b"data" + struct.pack("<I", len(data)) + data)
 
 
+def suite_volume(board, report, save):
+    """The volume in the settings: what a sound is like at half of it, after a restart, and switched off."""
+    def level():
+        if not (recorded := board.sound(400, "tone 1000 300")):
+            return None
+        rate, played, _ = recorded
+        parts = [loudness(played[i:i + rate // 50]) for i in range(0, len(played) - rate // 50, rate // 50)]
+        return sorted(parts)[-5]  # of 20 ms in the tone, without its ends
+
+    def choose(name):
+        for text in "Settings", "Display, Sound":
+            board.press(text)
+            time.sleep(0.5)
+        return board.press(name, 3)
+
+    def volume(expected):
+        """Is it the volume now? A press is handled a moment after its answer."""
+        end = time.time() + 3
+        while board.ask("volume") != expected:
+            if time.time() > end:
+                return False
+            time.sleep(0.1)
+        return True
+
+    board.restart()
+    time.sleep(4.5)
+    full = level()
+    report(bool(choose("50%")) and volume("50"), "The settings change the volume")
+    half = level()
+    board.restart()
+    time.sleep(4.5)
+    kept = level()
+    report(volume("50"), "It is kept over a restart")
+    report(bool(choose("Off")) and volume("0"), "They switch the sound off")
+    off = level()
+    if full is None:
+        print("  no sound on this board, or none that comes back")
+        return
+    report(0.23 < half / full < 0.27 and abs(kept - half) < half * 0.02 and off < 5, "Half of it is a quarter of the level, and Off is silent",
+           f"levels {full:.0f}, {half:.0f}, {kept:.0f} after a restart, {off:.0f}")
+
+
 def suite_sound(board, report, save):
     slow, mp3 = "/local/test_tones.wav", "/local/test_tone.mp3"
     board.put(wav(24000, [(600, 400), (1500, 100)]), slow)
@@ -1112,6 +1155,7 @@ SUITES = {"screens": (suite_screens, "com.kryonos.permissiontest", "com.kryonos.
           "notifications": (suite_notifications, "com.kryonos.notificationtest", "com.kryonos.notificationtest.wasm"),
           "permissions": (suite_permissions, "com.kryonos.permissiontest"),
           "sound": (suite_sound,),
+          "volume": (suite_volume,),
           "microphone": (suite_microphone, "com.kryonos.microphonetest"),
           "benchmark": (suite_benchmark, "com.kryonos.benchmark"),
           "emulator": (suite_emulator, "com.kryonos.emulatortest"),
