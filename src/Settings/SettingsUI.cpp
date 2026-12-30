@@ -17,6 +17,7 @@
 #include "../Kernel/WiFiManager.h"
 #include "../Kernel/Services/OTA/OTAManager.h"
 #include "../Kernel/Services/Network/TLSHelper.h"
+#include "../Kernel/Screens.h"
 #include "../Runtime/JSBindings.h"
 #include "../Runtime/wamr/kryon-bindings/WAMRBindings.h"
 #include "../Hal/Audio/AudioEngine.h"
@@ -277,7 +278,6 @@ void SettingsUI::draw() {
 
 void SettingsUI::handleTouch(uint16_t x, uint16_t y) {
     if (!tftInstance) return;
-    extern int currentState;
     int16_t sw = tftInstance->width();
     int16_t sh = tftInstance->height();
 
@@ -294,20 +294,20 @@ void SettingsUI::handleTouch(uint16_t x, uint16_t y) {
         if (y >= ry && y <= ry + btnH) {
             if (x >= col0X && x <= col0X + btnW) {
                 switch (r) {
-                    case 0: currentState = 21; break; // STATE_SETTINGS_CONNECTIONS
-                    case 1: currentState = 19; break; // STATE_SETTINGS_KEYBOARD
-                    case 2: currentState = 8; break;  // STATE_SETTINGS_APPS
-                    case 3: currentState = 9; break;  // STATE_SETTINGS_TIME
-                    case 4: currentState = 23; break; // STATE_SETTINGS_BACKUP
+                    case 0: currentState = STATE_SETTINGS_CONNECTIONS; break;
+                    case 1: currentState = STATE_SETTINGS_KEYBOARD; break;
+                    case 2: currentState = STATE_SETTINGS_APPS; break;
+                    case 3: currentState = STATE_SETTINGS_TIME; break;
+                    case 4: currentState = STATE_SETTINGS_BACKUP; break;
                 }
                 return;
             } else if (x >= col1X && x <= col1X + btnW) {
                 switch (r) {
-                    case 0: currentState = 18; break; // STATE_SETTINGS_DISPLAY
-                    case 1: currentState = 20; break; // STATE_SETTINGS_BATTERY
-                    case 2: currentState = 17; break; // STATE_SETTINGS_PERMISSIONS
-                    case 3: currentState = 7; break;  // STATE_SETTINGS_ABOUT
-                    case 4: currentState = 4; break;  // STATE_CALIBRATOR
+                    case 0: currentState = STATE_SETTINGS_DISPLAY; break;
+                    case 1: currentState = STATE_SETTINGS_BATTERY; break;
+                    case 2: currentState = STATE_SETTINGS_PERMISSIONS; break;
+                    case 3: currentState = STATE_SETTINGS_ABOUT; break;
+                    case 4: currentState = STATE_CALIBRATOR; break;
                 }
                 return;
             }
@@ -318,14 +318,14 @@ void SettingsUI::handleTouch(uint16_t x, uint16_t y) {
 #if !defined(KRYONOS_DISABLE_OTA)
     int r5y = yStart + 5 * (btnH + rowGap);
     if (y >= r5y && y <= r5y + btnH) {
-        currentState = 12; // STATE_UPDATER_MANUAL
+        currentState = STATE_UPDATER_MANUAL;
         return;
     }
 #endif
 
     // Bottom Nav: EXIT
     if (y >= sh - 35) {
-        currentState = 0; // STATE_LAUNCHER
+        currentState = STATE_LAUNCHER;
     }
 }
 
@@ -424,14 +424,13 @@ void SettingsUI::drawConnections() {
 
 void SettingsUI::handleConnectionsTouch(uint16_t x, uint16_t y) {
     if (!tftInstance) return;
-    extern int currentState;
     int16_t sw = tftInstance->width();
     int16_t sh = tftInstance->height();
 
     int footerH = (sh < 280) ? 28 : 30;
     int footerY = sh - footerH - 5;
     if (y >= footerY) {
-        currentState = 1; // STATE_SETTINGS
+        currentState = STATE_SETTINGS;
         return;
     }
 
@@ -444,13 +443,13 @@ void SettingsUI::handleConnectionsTouch(uint16_t x, uint16_t y) {
 
     if (x >= 12 && x <= 12 + cardW) {
         if (y >= y1 && y <= y1 + cardH) {
-            currentState = 6; // STATE_SETTINGS_WIFI
+            currentState = STATE_SETTINGS_WIFI;
             return;
         } else if (y >= y2 && y <= y2 + cardH) {
-            currentState = 22; // STATE_SETTINGS_BLUETOOTH
+            currentState = STATE_SETTINGS_BLUETOOTH;
             return;
         } else if (y >= y3 && y <= y3 + cardH) {
-            currentState = 24; // STATE_SETTINGS_GPS
+            currentState = STATE_SETTINGS_GPS;
             return;
         }
     }
@@ -566,7 +565,6 @@ void SettingsUI::drawGPSSettings() {
 
 void SettingsUI::handleGPSSettingsTouch(uint16_t x, uint16_t y) {
     if (!tftInstance) return;
-    extern int currentState;
     int16_t sw = tftInstance->width();
     int16_t sh = tftInstance->height();
 
@@ -577,7 +575,7 @@ void SettingsUI::handleGPSSettingsTouch(uint16_t x, uint16_t y) {
     // 1. Back button
     int bX = 12 + fBtnW + 8;
     if (y >= footerY && y <= footerY + footerH && x >= bX && x <= bX + fBtnW) {
-        currentState = 21; // STATE_SETTINGS_CONNECTIONS
+        currentState = STATE_SETTINGS_CONNECTIONS;
         return;
     }
 
@@ -675,14 +673,13 @@ void SettingsUI::drawBluetooth() {
 
 void SettingsUI::handleBluetoothTouch(uint16_t x, uint16_t y) {
     if (!tftInstance) return;
-    extern int currentState;
     int16_t sw = tftInstance->width();
     int16_t sh = tftInstance->height();
 
     int footerH = (sh < 280) ? 28 : 30;
     int footerY = sh - footerH - 5;
     if (y >= footerY) {
-        currentState = 21; // STATE_SETTINGS_CONNECTIONS
+        currentState = STATE_SETTINGS_CONNECTIONS;
         return;
     }
 
@@ -819,7 +816,6 @@ void SettingsUI::drawWiFi() {
 }
 
 void SettingsUI::handleWiFiTouch(uint16_t x, uint16_t y) {
-    extern int currentState;
     int sw = tftInstance->width();
     int sh = tftInstance->height();
     int footerY = sh - 35;
@@ -857,11 +853,11 @@ void SettingsUI::handleWiFiTouch(uint16_t x, uint16_t y) {
             // Row 2: y: 152 to 190
             else if (y >= 152 && y <= 190) {
                 if (x >= c1X && x <= c1X + colW) { // Saved
-                    currentState = 15;
+                    currentState = STATE_SETTINGS_WIFI_SAVED;
                     drawSavedNetworks();
                     return;
                 } else if (x >= c2X && x <= c2X + colW) { // Web Server
-                    currentState = 5;
+                    currentState = STATE_WEB_APP;
                     return;
                 }
             }
@@ -890,12 +886,12 @@ void SettingsUI::handleWiFiTouch(uint16_t x, uint16_t y) {
                 return;
             }
             if (x >= 12 && x <= sw - 12 && y >= 204 && y <= 238) {
-                currentState = 15; // STATE_SETTINGS_WIFI_SAVED
+                currentState = STATE_SETTINGS_WIFI_SAVED;
                 drawSavedNetworks();
                 return;
             }
             if (x >= 12 && x <= sw - 12 && y >= 244 && y <= 278) {
-                currentState = 5; // STATE_WEB_APP
+                currentState = STATE_WEB_APP;
                 return;
             }
         }
@@ -903,7 +899,7 @@ void SettingsUI::handleWiFiTouch(uint16_t x, uint16_t y) {
 
     // Bottom Nav: BACK
     if (y >= footerY) {
-        currentState = 21; // STATE_SETTINGS_CONNECTIONS
+        currentState = STATE_SETTINGS_CONNECTIONS;
     }
 }
 
@@ -991,7 +987,6 @@ void SettingsUI::drawSavedNetworks() {
 }
 
 void SettingsUI::handleSavedNetworksTouch(uint16_t x, uint16_t y) {
-    extern int currentState;
     int sw = tftInstance->width();
     int sh = tftInstance->height();
     int footerY = sh - 35;
@@ -1051,7 +1046,7 @@ void SettingsUI::handleSavedNetworksTouch(uint16_t x, uint16_t y) {
 
     // Bottom Nav: BACK
     if (y >= footerY) {
-        currentState = 6; // STATE_SETTINGS_WIFI
+        currentState = STATE_SETTINGS_WIFI;
         drawWiFi();
     }
 }
@@ -1652,7 +1647,6 @@ void SettingsUI::drawAbout() {
 }
 
 void SettingsUI::handleAboutTouch(uint16_t x, uint16_t y) {
-    extern int currentState;
     extern bool showResetDialog;
     int sw = tftInstance->width();
     int sh = tftInstance->height();
@@ -1801,7 +1795,7 @@ void SettingsUI::handleAboutTouch(uint16_t x, uint16_t y) {
     // Bottom Nav: BACK
     if (y >= footerY) {
         s_aboutSubView = ABOUT_VIEW_MAIN;
-        currentState = 1; // STATE_SETTINGS
+        currentState = STATE_SETTINGS;
     }
 }
 
@@ -2066,7 +2060,6 @@ void SettingsUI::drawManageApps() {
 }
 
 void SettingsUI::handleManageAppsTouch(uint16_t x, uint16_t y) {
-    extern int currentState;
     int sw = tftInstance->width();
     int sh = tftInstance->height();
     int footerY = sh - 35;
@@ -2195,7 +2188,7 @@ void SettingsUI::handleManageAppsTouch(uint16_t x, uint16_t y) {
         appSelected = -1;
         appMenuOpen = false;
         s_maFullRedraw = true;
-        currentState = 8; // STATE_SETTINGS_APPS
+        currentState = STATE_SETTINGS_APPS;
     }
 }
 
@@ -2261,7 +2254,6 @@ void SettingsUI::handleManageAppsTouchRelease() {
 }
 
 void SettingsUI::handleManageAppsKey(uint8_t bk) {
-    extern int currentState;
     if (!tftInstance) return;
     int sh = tftInstance->height();
     int footerY = sh - 35;
@@ -2309,7 +2301,7 @@ void SettingsUI::handleManageAppsKey(uint8_t bk) {
         appSelected = -1;
         appMenuOpen = false;
         s_maFullRedraw = true;
-        currentState = 8; // STATE_SETTINGS_APPS
+        currentState = STATE_SETTINGS_APPS;
     }
 }
 
@@ -2360,7 +2352,6 @@ void SettingsUI::drawApps() {
 }
 
 void SettingsUI::handleAppsTouch(uint16_t x, uint16_t y) {
-    extern int currentState;
     int sw = tftInstance->width();
     int sh = tftInstance->height();
     int footerY = sh - 35;
@@ -2376,7 +2367,7 @@ void SettingsUI::handleAppsTouch(uint16_t x, uint16_t y) {
         tftInstance->drawString("Scanning SD & LittleFS", sw / 2, sh / 2 + 14, 1);
 
         totalApps = -1;
-        currentState = 25; // STATE_SETTINGS_MANAGE_APPS
+        currentState = STATE_SETTINGS_MANAGE_APPS;
         return;
     }
     if (x >= 12 && x <= sw - 12 && y >= 98 && y <= 146) {
@@ -2391,11 +2382,11 @@ void SettingsUI::handleAppsTouch(uint16_t x, uint16_t y) {
         tftInstance->drawString("Scanning SD & LittleFS", sw / 2, sh / 2 + 14, 1);
 
         WAMRBindings::scanHomeLaunchers(s_homeLaunchers);
-        currentState = 26; // STATE_SETTINGS_DEFAULT_HOME
+        currentState = STATE_SETTINGS_DEFAULT_HOME;
         return;
     }
     if (y >= footerY) {
-        currentState = 1; // STATE_SETTINGS
+        currentState = STATE_SETTINGS;
     }
 }
 
@@ -2463,14 +2454,13 @@ void SettingsUI::drawDefaultHome() {
 }
 
 void SettingsUI::handleDefaultHomeTouch(uint16_t x, uint16_t y) {
-    extern int currentState;
     extern void kryon_clearCustomHomeBypass();
     int sw = tftInstance->width();
     int sh = tftInstance->height();
     int footerY = sh - 35;
 
     if (y >= footerY) {
-        currentState = 8; // STATE_SETTINGS_APPS
+        currentState = STATE_SETTINGS_APPS;
         return;
     }
 
@@ -2724,7 +2714,6 @@ void SettingsUI::drawPermissions() {
 }
 
 void SettingsUI::handlePermissionsTouch(uint16_t x, uint16_t y) {
-    extern int currentState;
     int sw = tftInstance->width();
     int sh = tftInstance->height();
     int footerY = sh - 35;
@@ -2750,7 +2739,7 @@ void SettingsUI::handlePermissionsTouch(uint16_t x, uint16_t y) {
         }
         if (y >= footerY) {
             s_permResetConfirm = false;
-            currentState = 1; // Back to Settings Menu
+            currentState = STATE_SETTINGS;
             return;
         }
         return;
@@ -2813,7 +2802,7 @@ void SettingsUI::handlePermissionsTouch(uint16_t x, uint16_t y) {
 
     // Bottom Nav: BACK
     if (y >= footerY) {
-        currentState = 1; // STATE_SETTINGS
+        currentState = STATE_SETTINGS;
     }
 }
 
@@ -2985,7 +2974,6 @@ void SettingsUI::drawTimeSettings() {
 }
 
 void SettingsUI::handleTimeTouch(uint16_t x, uint16_t y) {
-    extern int currentState;
     int sw = tftInstance->width();
     int sh = tftInstance->height();
     int footerY = sh - 35;
@@ -3041,7 +3029,7 @@ void SettingsUI::handleTimeTouch(uint16_t x, uint16_t y) {
                 drawTimeSettings();
                 return;
             } else if (x >= c2X && x <= c2X + colW && !TimeManager::ntpEnabled) { // Manual
-                currentState = 10;
+                currentState = STATE_SETTINGS_TIME_MANUAL;
                 return;
             }
         }
@@ -3059,13 +3047,13 @@ void SettingsUI::handleTimeTouch(uint16_t x, uint16_t y) {
                 TimeManager::setTimeFormat(!TimeManager::use24hFormat);
                 drawTimeSettings();
             } else if (y >= 245 && y <= 280 && !TimeManager::ntpEnabled) {
-                currentState = 10; // STATE_SETTINGS_TIME_MANUAL
+                currentState = STATE_SETTINGS_TIME_MANUAL;
             }
         }
     }
     
     if (y >= footerY) {
-        currentState = 1; // STATE_SETTINGS
+        currentState = STATE_SETTINGS;
     }
 }
 
@@ -3140,7 +3128,6 @@ void SettingsUI::drawTimeManual() {
 }
 
 void SettingsUI::handleTimeManualTouch(uint16_t x, uint16_t y) {
-    extern int currentState;
     int sw = tftInstance->width();
     int sh = tftInstance->height();
     int footerY = sh - 35;
@@ -3169,7 +3156,7 @@ void SettingsUI::handleTimeManualTouch(uint16_t x, uint16_t y) {
     if (y >= footerY) {
         TimeManager::setManualTime(mYear, mMonth, mDay, mHour, mMinute);
         loadedManual = false;
-        currentState = 9; // STATE_SETTINGS_TIME
+        currentState = STATE_SETTINGS_TIME;
     }
 }
 
@@ -3587,8 +3574,7 @@ void SettingsUI::drawUpdater(bool isBootCheck) {
     const OTAUpdateInfo& info = OTAManager::getUpdateInfo();
     
     if (isBootCheck && (!hasUpdate || info.fetchFailed)) {
-        extern int currentState;
-        currentState = 0; // STATE_LAUNCHER
+        currentState = STATE_LAUNCHER;
         return;
     }
 
@@ -3699,7 +3685,6 @@ void SettingsUI::drawUpdater(bool isBootCheck) {
 }
 
 void SettingsUI::handleUpdaterTouch(uint16_t x, uint16_t y) {
-    extern int currentState;
     int sw = tftInstance->width();
     int sh = tftInstance->height();
 
@@ -3724,7 +3709,7 @@ void SettingsUI::handleUpdaterTouch(uint16_t x, uint16_t y) {
             // Back button
             if (y >= bY && y <= bY + 36 && x >= 10 + btnW + 10 && x <= sw - 10) {
                 otaErrorShown = false;
-                currentState = updaterIsFromBoot ? 0 : 1;
+                currentState = updaterIsFromBoot ? STATE_LAUNCHER : STATE_SETTINGS;
                 return;
             }
         } else {
@@ -3745,7 +3730,7 @@ void SettingsUI::handleUpdaterTouch(uint16_t x, uint16_t y) {
             // Back to settings button (y: 272 - 310)
             if (y >= 270 && y <= 312 && x >= 15 && x <= sw - 15) {
                 otaErrorShown = false;
-                currentState = updaterIsFromBoot ? 0 : 1;
+                currentState = updaterIsFromBoot ? STATE_LAUNCHER : STATE_SETTINGS;
                 return;
             }
         }
@@ -3774,9 +3759,9 @@ void SettingsUI::handleUpdaterTouch(uint16_t x, uint16_t y) {
     int dismH = (sh < 280) ? 28 : 32;
     if (y >= dismY && y <= dismY + dismH && x >= 10 && x <= sw - 10) {
         if (updaterIsFromBoot) {
-            currentState = 0; // STATE_LAUNCHER
+            currentState = STATE_LAUNCHER;
         } else {
-            currentState = 1; // STATE_SETTINGS
+            currentState = STATE_SETTINGS;
         }
     }
 }
@@ -3853,12 +3838,11 @@ void SettingsUI::handleDisplayTouch(uint16_t x, uint16_t y) {
     if (!tftInstance) return;
     int16_t sw = tftInstance->width();
     int16_t sh = tftInstance->height();
-    extern int currentState;
 
     int footerH = (sh < 280) ? 28 : 30;
     int footerY = sh - footerH - 5;
     if (y >= footerY) {
-        currentState = 1; // STATE_SETTINGS
+        currentState = STATE_SETTINGS;
         return;
     }
 
@@ -3949,12 +3933,11 @@ void SettingsUI::handleKeyboardTouch(uint16_t x, uint16_t y) {
     if (!tftInstance) return;
     int16_t sw = tftInstance->width();
     int16_t sh = tftInstance->height();
-    extern int currentState;
 
     int footerH = (sh < 280) ? 28 : 30;
     int footerY = sh - footerH - 5;
     if (y >= footerY) {
-        currentState = 1; // STATE_SETTINGS
+        currentState = STATE_SETTINGS;
         return;
     }
 
@@ -4082,12 +4065,11 @@ void SettingsUI::handleBatteryTouch(uint16_t x, uint16_t y) {
     if (!tftInstance) return;
     int16_t sw = tftInstance->width();
     int16_t sh = tftInstance->height();
-    extern int currentState;
 
     int footerH = (sh < 280) ? 28 : 30;
     int footerY = sh - footerH - 5;
     if (y >= footerY) {
-        currentState = 1; // STATE_SETTINGS
+        currentState = STATE_SETTINGS;
     } else {
         drawBattery();
     }
@@ -5036,7 +5018,6 @@ void SettingsUI::handleBackupTouch(uint16_t x, uint16_t y) {
     if (!tftInstance || s_backupInProgress) return;
     int16_t sw = tftInstance->width();
     int16_t sh = tftInstance->height();
-    extern int currentState;
 
     // 1. Result Popup active?
     if (s_backupShowResultDialog) {
@@ -5210,7 +5191,7 @@ void SettingsUI::handleBackupTouch(uint16_t x, uint16_t y) {
     int footerY = sh - footerH - 6;
     if (y >= footerY) {
         freeCloudPsramBuffer();
-        currentState = 1; // STATE_SETTINGS
+        currentState = STATE_SETTINGS;
         s_backupScanned = false;
         return;
     }
@@ -5483,8 +5464,7 @@ void SettingsUI::feedBackupKeyboard(char c) {
         }
     } else if (c == 27 || c == 8 || c == 'q' || c == 'Q') {
         freeCloudPsramBuffer();
-        extern int currentState;
-        currentState = 1; // STATE_SETTINGS
+        currentState = STATE_SETTINGS;
         s_backupScanned = false;
     }
 }

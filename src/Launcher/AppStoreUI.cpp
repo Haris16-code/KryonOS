@@ -8,6 +8,7 @@
 #include "../Kernel/Core/HarixKernel.h"
 #include "../Kernel/Services/Network/TLSHelper.h"
 #include "../Kernel/WiFiManager.h"
+#include "../Kernel/Screens.h"
 #include "../Keyboard/MyKeyboard.h"
 #include "../Settings/TouchDriver.h"
 #include <WiFi.h>
@@ -19,8 +20,6 @@
 #include <esp_task_wdt.h>
 #include <esp_heap_caps.h>
 
-extern int currentState;
-extern int lastState;
 extern void kryon_notifyLauncherActivity();
 
 // Route ArduinoJson v7 allocations to 8MB Octal PSRAM so Internal DRAM stays free for mbedTLS
@@ -1435,7 +1434,7 @@ bool AppStoreUI::installSingleAppDirect(int catIdx, bool useInstallerUI, bool fo
     if (useInstallerUI) {
         InstallerUI::autoInstallPath = destFolder;
         lastDrawnState = -1;
-        currentState = 3; // STATE_INSTALLER
+        currentState = STATE_INSTALLER;
         storeState = 0;
         return true;
     }
@@ -1710,7 +1709,7 @@ void AppStoreUI::handleTouch(uint16_t x, uint16_t y) {
         if (y < 27) {
             if (x < 52) {
                 lastDrawnState = -1;
-                currentState = 0;
+                currentState = STATE_LAUNCHER;
                 lastState = -1;
                 return;
             }
@@ -1854,7 +1853,7 @@ void AppStoreUI::handleTouch(uint16_t x, uint16_t y) {
         if (x >= sw / 2 - 48 && x <= sw / 2 + 48 && y >= okY - 6 && y <= okY + 32) {
             lastDrawnState = -1;
             if (!catalogLoaded) {
-                currentState = 0;
+                currentState = STATE_LAUNCHER;
                 lastState = -1;
             } else {
                 storeState = 0;
@@ -2024,7 +2023,7 @@ void AppStoreUI::handleKey(uint8_t bk) {
             }
         } else if (bk == BOARD_KEY_ESC || bk == BOARD_KEY_BACK || bk == BOARD_KEY_DEL) {
             lastDrawnState = -1;
-            currentState = 0;
+            currentState = STATE_LAUNCHER;
             lastState = -1;
         }
     } else if (storeState == 1) {
@@ -2046,7 +2045,7 @@ void AppStoreUI::handleKey(uint8_t bk) {
         if (bk == BOARD_KEY_ENTER || bk == BOARD_KEY_ESC || bk == BOARD_KEY_BACK) {
             lastDrawnState = -1;
             if (!catalogLoaded) {
-                currentState = 0;
+                currentState = STATE_LAUNCHER;
                 lastState = -1;
             } else {
                 storeState = 0;

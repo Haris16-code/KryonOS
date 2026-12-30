@@ -7,6 +7,7 @@
 #include "../Kernel/TimeManager.h"
 #include "../FileSystem/FileSystem.h"
 #include "../Kernel/Services/IPCManager.h"
+#include "../Kernel/Screens.h"
 #include "../Hal/Boards/Board.h"
 #include "../Settings/TouchDriver.h"
 #include <WiFi.h>
@@ -17,8 +18,6 @@
 #include <esp_heap_caps.h>
 #include <math.h>
 
-extern int currentState;
-extern int lastState;
 
 TFT_eSPI *LauncherUI::tftInstance = nullptr;
 String LauncherUI::appPaths[50];
@@ -993,7 +992,7 @@ void LauncherUI::tickAnimation() {
 // App Launching
 // ============================================================================
 static void runApp(TFT_eSPI* tft, const String& path, bool isFolder) {
-    currentState = 2; // STATE_RUN_APP
+    currentState = STATE_RUN_APP;
     LauncherUI::freeRenderCache();
 
     String currentPath = path;
@@ -1042,7 +1041,7 @@ static void runApp(TFT_eSPI* tft, const String& path, bool isFolder) {
     if (HarixKernel::consumeExplicitExit()) {
         uint16_t ftx = 0, fty = 0;
         while (TouchDriver::getTouch(&ftx, &fty)) { delay(10); esp_task_wdt_reset(); }
-        currentState = 0;
+        currentState = STATE_LAUNCHER;
         lastState = -1;
         return;
     }
@@ -1071,13 +1070,13 @@ void LauncherUI::launchItem(int itemIdx) {
     int totalItems = SYS_APP_COUNT + appCount;
     if (itemIdx < 0 || itemIdx >= totalItems) return;
 
-    if (itemIdx == 0)      { freeRenderCache(); currentState = 13; } // STATE_APP_STORE
-    else if (itemIdx == 1) { freeRenderCache(); currentState = 3;  } // STATE_INSTALLER
-    else if (itemIdx == 2) { freeRenderCache(); currentState = 16; } // STATE_KRYON_CLOUD
+    if (itemIdx == 0)      { freeRenderCache(); currentState = STATE_APP_STORE; }
+    else if (itemIdx == 1) { freeRenderCache(); currentState = STATE_INSTALLER; }
+    else if (itemIdx == 2) { freeRenderCache(); currentState = STATE_KRYON_CLOUD; }
     else if (itemIdx == 3) { BrowserApp::launch(tftInstance);     } // Core Web Browser
-    else if (itemIdx == 4) { freeRenderCache(); currentState = 14; } // STATE_HELP_CENTER
-    else if (itemIdx == 5) { freeRenderCache(); currentState = 5;  } // STATE_WEB_APP
-    else if (itemIdx == 6) { freeRenderCache(); currentState = 1;  } // STATE_SETTINGS
+    else if (itemIdx == 4) { freeRenderCache(); currentState = STATE_HELP_CENTER; }
+    else if (itemIdx == 5) { freeRenderCache(); currentState = STATE_WEB_APP; }
+    else if (itemIdx == 6) { freeRenderCache(); currentState = STATE_SETTINGS; }
     else {
         int appIdx = itemIdx - SYS_APP_COUNT;
         runApp(tftInstance, appPaths[appIdx], appIsFolder[appIdx]);

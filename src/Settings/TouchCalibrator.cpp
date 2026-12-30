@@ -1,8 +1,8 @@
 #include "TouchCalibrator.h"
 #include "TouchDriver.h"
 #include "../FileSystem/FileSystem.h"
+#include "../Kernel/Screens.h"
 
-extern int currentState;
 
 TFT_eSPI *TouchCalibrator::tftInstance = nullptr;
 
@@ -31,6 +31,6 @@ void TouchCalibrator::runCalibration() {
 
     delay(1000);
     // Transition back to Launcher
-    currentState = 0; 
+    currentState = STATE_LAUNCHER;
 }
 

@@ -2,6 +2,7 @@
 #include "../WebManager/WebManager.h"
 #include "../FileSystem/FileSystem.h"
 #include "../Keyboard/MyKeyboard.h"
+#include "../Kernel/Screens.h"
 
 TFT_eSPI *WebServerAppUI::tftInstance = nullptr;
 
@@ -152,7 +153,6 @@ void WebServerAppUI::draw() {
 }
 
 void WebServerAppUI::handleTouch(uint16_t x, uint16_t y) {
-    extern int currentState;
     if (!tftInstance) return;
 
     int screenW = tftInstance->width();
@@ -213,7 +213,7 @@ void WebServerAppUI::handleTouch(uint16_t x, uint16_t y) {
     // Bottom Nav: EXIT
     int footerY = screenH - 33;
     if (y >= footerY) {
-        currentState = 0; // STATE_LAUNCHER
+        currentState = STATE_LAUNCHER;
     }
 }
 

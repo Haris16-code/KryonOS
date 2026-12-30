@@ -3,6 +3,7 @@
 #include "../Hal/Bluetooth/BluetoothEngine.h"
 #include "../Kernel/Services/Network/TLSHelper.h"
 #include "../Kernel/WiFiManager.h"
+#include "../Kernel/Screens.h"
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
@@ -576,7 +577,6 @@ bool HelpCenterUI::fetchOnlineContent(const String& url, const String& title) {
 }
 
 void HelpCenterUI::handleTouch(uint16_t x, uint16_t y) {
-    extern int currentState;
     if (!tftInstance) return;
     int screenW = tftInstance->width();
     int screenH = tftInstance->height();
@@ -595,7 +595,7 @@ void HelpCenterUI::handleTouch(uint16_t x, uint16_t y) {
                 uiState = 6; draw();
             }
         } else if (y >= footerY) {
-            currentState = 0; // Launcher
+            currentState = STATE_LAUNCHER;
         }
     }
     else if (uiState == 1 || uiState == 2 || uiState == 3 || uiState == 4) { // Lists

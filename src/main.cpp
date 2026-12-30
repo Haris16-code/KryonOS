@@ -14,6 +14,7 @@
 #include "Runtime/wamr/WAMRRuntime.h"
 #include "Runtime/wamr/kryon-bindings/WAMRBindings.h"
 #include "Kernel/Core/HarixKernel.h"
+#include "Kernel/Screens.h"
 #include "WebServerApp/WebServerAppUI.h"
 #include "Kernel/TimeManager.h"
 #include "Kernel/WiFiManager.h"
@@ -34,35 +35,6 @@
 #endif
 #include "Hal/Bluetooth/BluetoothEngine.h"
 #include "Hal/GPS/GPSEngine.h"
-
-// Define states
-#define STATE_LAUNCHER 0
-#define STATE_SETTINGS 1
-#define STATE_RUN_APP 2
-#define STATE_INSTALLER 3
-#define STATE_CALIBRATOR 4
-#define STATE_WEB_APP 5
-#define STATE_SETTINGS_WIFI 6
-#define STATE_SETTINGS_ABOUT 7
-#define STATE_SETTINGS_APPS 8
-#define STATE_SETTINGS_TIME 9
-#define STATE_SETTINGS_TIME_MANUAL 10
-#define STATE_UPDATER_BOOT 11
-#define STATE_UPDATER_MANUAL 12
-#define STATE_APP_STORE 13
-#define STATE_HELP_CENTER 14
-#define STATE_SETTINGS_WIFI_SAVED 15
-#define STATE_KRYON_CLOUD 16
-#define STATE_SETTINGS_PERMISSIONS 17
-#define STATE_SETTINGS_DISPLAY 18
-#define STATE_SETTINGS_KEYBOARD 19
-#define STATE_SETTINGS_BATTERY 20
-#define STATE_SETTINGS_CONNECTIONS 21
-#define STATE_SETTINGS_BLUETOOTH 22
-#define STATE_SETTINGS_BACKUP 23
-#define STATE_SETTINGS_GPS 24
-#define STATE_SETTINGS_MANAGE_APPS 25
-#define STATE_SETTINGS_DEFAULT_HOME 26
 
 int currentState = STATE_LAUNCHER;
 int lastState = -1; // To trigger draws on state change
