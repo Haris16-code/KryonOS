@@ -545,9 +545,11 @@ void KryonEmuEngine::unload() {
     if (m_j2meActive) {
         m_j2meCtx.stopReq = true;
     }
+#endif
     if (m_state == EMU_STATE_RUNNING || m_state == EMU_STATE_PAUSED) {
-        pause();
+        pause(); // waits until the game has stopped using the display, the sound and its memory
     }
+#if !defined(KRYONOS_DISABLE_J2ME)
     if (m_j2meActive) {
         int timeout = 300;
         while (m_emuTaskHandle && timeout-- > 0) {
