@@ -323,9 +323,6 @@ static void handleHardwareNavigation(BoardKey bk) {
 
     int16_t sw = tft.width();
     int16_t sh = tft.height();
-    int footerH = 30;
-    int footerY = sh - footerH - 5;
-    int midFooterY = footerY + footerH / 2;
 
     if (currentState == STATE_LAUNCHER) {
         LauncherUI::handleKey((uint8_t)bk);
@@ -362,24 +359,9 @@ static void handleHardwareNavigation(BoardKey bk) {
     } else if (currentState == STATE_APP_STORE) {
         AppStoreUI::handleKey((uint8_t)bk);
     } else if (currentState == STATE_INSTALLER) {
-        int colW = (sw - 10) / 4;
-        if (bk == BOARD_KEY_UP) {
-            InstallerUI::handleTouch(5 + colW / 2, midFooterY);
-        } else if (bk == BOARD_KEY_DOWN) {
-            InstallerUI::handleTouch(5 + colW + colW / 2, midFooterY);
-        } else if (bk == BOARD_KEY_ENTER) {
-            InstallerUI::handleTouch(5 + 2 * colW + colW / 2, midFooterY);
-        } else if (bk == BOARD_KEY_ESC || bk == BOARD_KEY_BACK || bk == BOARD_KEY_DEL) {
-            InstallerUI::handleTouch(5 + 3 * colW + colW / 2, midFooterY);
-        }
+        InstallerUI::handleKey((uint8_t)bk);
     } else if (currentState == STATE_HELP_CENTER) {
-        if (bk == BOARD_KEY_UP) {
-            HelpCenterUI::handleTouch(sw / 2, 70);
-        } else if (bk == BOARD_KEY_DOWN) {
-            HelpCenterUI::handleTouch(sw / 2, 150);
-        } else if (bk == BOARD_KEY_ESC || bk == BOARD_KEY_BACK || bk == BOARD_KEY_DEL) {
-            HelpCenterUI::handleTouch(sw - 20, midFooterY);
-        }
+        HelpCenterUI::handleKey((uint8_t)bk);
     } else if (currentState == STATE_WEB_APP) {
         if (bk == BOARD_KEY_ESC || bk == BOARD_KEY_BACK || bk == BOARD_KEY_DEL) {
             currentState = STATE_SETTINGS;

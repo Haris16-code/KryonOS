@@ -781,3 +781,36 @@ void HelpCenterUI::update() {
         }
     }
 }
+
+void HelpCenterUI::handleKey(uint8_t key) { // touches the button that belongs to the key
+    const int w = tftInstance->width();
+    const int h = tftInstance->height();
+    const bool back = (key == BOARD_KEY_ESC || key == BOARD_KEY_BACK || key == BOARD_KEY_DEL);
+    const bool enter = (key == BOARD_KEY_ENTER);
+    const bool up = (key == BOARD_KEY_UP);
+    const bool down = (key == BOARD_KEY_DOWN);
+
+    if (uiState == 0) { // up and down choose one of the two buttons
+        if (back) {
+            extern int currentState;
+            currentState = 0; // Launcher
+        } else if (up || down) {
+            selectedIndex = down ? 1 : 0;
+            draw();
+        } else if (enter) {
+            const int first = (h < 260) ? 70 : 90;
+            const int second = (h < 260) ? 125 : 150;
+            handleTouch(w / 2, (selectedIndex == 1) ? second : first);
+        }
+    } else if (uiState == 6) { // a message with "OK"
+        if (back || enter) handleTouch(w / 2, h - 55);
+    } else { // BACK, UP, SEL and DN at the bottom, without SEL where a text is shown
+        const int columns = (uiState == 5) ? 3 : 4;
+        int column = -1;
+        if (back) column = 0;
+        else if (up) column = 1;
+        else if (enter && columns == 4) column = 2;
+        else if (down) column = columns - 1;
+        if (column >= 0) handleTouch(5 + (2 * column + 1) * (w - 10) / (2 * columns), h - 20);
+    }
+}
