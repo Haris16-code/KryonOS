@@ -151,8 +151,8 @@ void HarixKernel::checkJSError(duk_context *ctx, duk_int_t result) {
         const String fullError = duk_safe_to_string(ctx, -1);
         duk_pop(ctx);
 
-        // Intercept hidden OS Exit signal
-        if (fullError.indexOf("OS_EXIT") != -1) {
+        // The app was left, while it waited or asked for a touch (OS_EXIT) or while it computed
+        if (fullError.indexOf("OS_EXIT") != -1 || fullError.indexOf("execution timeout") != -1) {
             duk_pop(ctx);
             return;
         }

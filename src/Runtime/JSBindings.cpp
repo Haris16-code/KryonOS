@@ -1808,22 +1808,36 @@ duk_ret_t JSBindings::js_micros(duk_context *ctx) {
     return 1;
 }
 
+static const uint32_t LOOK_EVERY_MS = 100;
+
+// Whether the back button or the exit corner is pressed. The corner is looked at ten times a second at most.
+static bool isLeft() {
+    static uint32_t lastLook = 0;
+    if (isBackButtonPressed()) return true;
+    if (!JSBindings::getTFT() || millis() - lastLook < LOOK_EVERY_MS) return false;
+    lastLook = millis();
+    uint16_t x = 0, y = 0;
+    return TouchDriver::getTouch(&x, &y) && isExitCorner(x, y);
+}
+
+// An app in an endless loop could only be ended with RESET. The engine asks this again and again while an app computes
+// (DUK_USE_EXEC_TIMEOUT_CHECK), and throws an error when the answer is yes. An app may catch that error, so the answer stays
+// the same until the next app.
+static bool s_leftWhileComputing = false;
+
+extern "C" int kryon_isAppLeft() {
+    s_leftWhileComputing = s_leftWhileComputing || isLeft();
+    return s_leftWhileComputing;
+}
+
 // Waits as long as the app wants. The back button and the exit corner end the app meanwhile: an app that never asks for a
 // touch could not be left on a board without that button.
 static void waitUnlessLeft(duk_context *ctx, TFT_eSPI *tft, int ms) {
-    static const uint32_t LOOK_EVERY_MS = 100;
-    static uint32_t lastLook = 0;
     const uint32_t start = millis(), wanted = max(ms, 0);
     uint32_t waited = 0;
     do {
         NotificationManager::wait(tft, min(wanted - waited, LOOK_EVERY_MS));
-        bool left = isBackButtonPressed();
-        if (!left && tft && millis() - lastLook >= LOOK_EVERY_MS) {
-            lastLook = millis();
-            uint16_t x = 0, y = 0;
-            left = TouchDriver::getTouch(&x, &y) && isExitCorner(x, y);
-        }
-        if (left) duk_error(ctx, DUK_ERR_ERROR, "OS_EXIT");
+        if (isLeft()) duk_error(ctx, DUK_ERR_ERROR, "OS_EXIT");
         waited = millis() - start;
     } while (waited < wanted);
 }
@@ -5841,6 +5855,7 @@ duk_ret_t JSBindings::js_3d_directDraw(duk_context *ctx) {
 // =====================================================
 
 void JSBindings::init(duk_context *ctx, TFT_eSPI *tft) {
+    s_leftWhileComputing = false;
     waitDisplayIdle();
     tftInstance = tft;
     NotificationManager::begin(tft);
