@@ -21,6 +21,7 @@
 #include "Launcher/HelpCenterUI.h"
 #include "Settings/TouchDriver.h"
 #include "Kernel/Services/NotificationManager.h"
+#include "Kernel/Services/Network/TLSHelper.h"
 #include "Kernel/Services/KryonCloud/KryonCloudManager.h"
 #include "Kernel/Services/KryonCloud/KryonCloudUI.h"
 #if !defined(KRYONOS_DISABLE_OTA)
@@ -177,6 +178,7 @@ void setup() {
     TimeManager::init();
     
     // Initialize Web Manager (Only if not disabled)
+    TLSHelper::begin();
     if (!FileSystem::exists("/local/nowifi.txt")) {
         tft.fillScreen(TFT_BLACK);
         tft.drawString("Connecting WiFi...", bootCX, bootCY, 2);

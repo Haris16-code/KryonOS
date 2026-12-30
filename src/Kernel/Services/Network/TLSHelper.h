@@ -7,6 +7,9 @@
 
 class TLSHelper {
 public:
+    // Once at the start: where the encryption takes its memory from
+    static void begin();
+
     // Configures WiFiClientSecure with permissive TLS, proper 30s timeout, and disables WiFi modem sleep
     static void configureTLS(WiFiClientSecure& client, const String& url);
 
