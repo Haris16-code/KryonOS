@@ -110,8 +110,15 @@ void JSBindings::fatalErrorHandler(void *udata, const char *msg) {
 // GPIO Bindings
 // =====================================================
 
+// An error in the app instead of a board that stands still
+static int requireUsablePin(duk_context *ctx, duk_idx_t index) {
+    const int pin = duk_require_int(ctx, index);
+    if (!isUsablePin(pin)) duk_error(ctx, DUK_ERR_RANGE_ERROR, "pin %d does not exist or belongs to the memory of the board", pin);
+    return pin;
+}
+
 duk_ret_t JSBindings::js_pinMode(duk_context *ctx) {
-    int pin = duk_require_int(ctx, 0);
+    int pin = requireUsablePin(ctx, 0);
     int mode = duk_require_int(ctx, 1);
     pinMode(pin, mode);
     return 0;
@@ -139,7 +146,7 @@ duk_ret_t JSBindings::js_analogRead(duk_context *ctx) {
 }
 
 duk_ret_t JSBindings::js_analogWrite(duk_context *ctx) {
-    int pin = duk_require_int(ctx, 0);
+    int pin = requireUsablePin(ctx, 0);
     int val = duk_require_int(ctx, 1);
     analogWrite(pin, val);
     return 0;

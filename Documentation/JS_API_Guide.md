@@ -320,6 +320,7 @@ KryonOS enables direct hardware control of the ESP32 microcontroller pins via `S
 #### `System.gpio.pinMode(pin, mode)`
 - **Parameters:** `pin` (Integer hardware pin number), `mode` (GPIO Constant)
 - **Description:** Sets the physical electrical state of an ESP32 pin (e.g. setting pin 2 to OUTPUT to drive an LED).
+- **Memory pins:** The pins between the chip and its own flash and PSRAM are refused with a `RangeError`, because the whole system would stop: 26 to 32 on an ESP32-S3 (and 33 to 37 with octal PSRAM), 6 to 11 on an ESP32. `System.gpio.analogWrite()` and `System.pwm` refuse them, too.
 
 #### `System.gpio.digitalWrite(pin, state)`
 - **Parameters:** `pin` (Integer), `state` (HIGH or LOW)
