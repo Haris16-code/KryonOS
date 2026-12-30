@@ -343,6 +343,10 @@ static bool downloadWithClient(HTTPClient& http, WiFiClientSecure& secureClient,
             file.close();
             http.end();
             kryon_notifyLauncherActivity();
+            if (downloaded < totalLen) {
+                dialogMessage = "Connection lost.\nPlease try again.";
+                return false;
+            }
             return true;
         } else {
             char tlsErrBuf[128] = {0};
@@ -406,8 +410,8 @@ bool AppStoreUI::downloadFile(const String& url, const String& destPath, const S
         return false;
     }
 
+    EndsWhenSilent<WiFiClientSecure> secureClient;
     HTTPClient http;
-    WiFiClientSecure secureClient;
     return downloadWithClient(http, secureClient, false, url, destPath,
                               modalMode, outCancelFlag, baseBytes, totalBytes,
                               appName, fileIdx, totalFiles, curPath, verifiedFlags,
@@ -447,8 +451,8 @@ bool AppStoreUI::fetchRootAndCategories() {
         return false;
     }
 
+    EndsWhenSilent<WiFiClientSecure> secureClient;
     HTTPClient http;
-    WiFiClientSecure secureClient;
     TLSHelper::configureTLS(secureClient, INDEX_URL);
 
     {
@@ -788,8 +792,8 @@ bool AppStoreUI::loadAppDetails(int catIdx) {
     String catUrl  = getCategoryUrl(item);
     String metaUrl = getMetaUrl(item);
 
+    EndsWhenSilent<WiFiClientSecure> secureClient;
     HTTPClient http;
-    WiFiClientSecure secureClient;
     TLSHelper::configureTLS(secureClient, metaUrl.length() > 0 ? metaUrl : catUrl);
 
     selectedFileCount = 0;
@@ -1351,8 +1355,8 @@ bool AppStoreUI::installSingleAppDirect(int catIdx, bool useInstallerUI, bool fo
     uint32_t cancelFlag = 0;
     lastDrawnState = -1;
 
+    EndsWhenSilent<WiFiClientSecure> secureClient;
     HTTPClient http;
-    WiFiClientSecure secureClient;
     TLSHelper::configureTLS(secureClient, String(item.baseUrl));
 
     for (int i = 0; i < selectedFileCount; i++) {

@@ -91,7 +91,7 @@ bool OTAManager::checkUpdate(bool isBootCheck) {
         return false;
     }
 
-    WiFiClientSecure client;
+    EndsWhenSilent<WiFiClientSecure> client;
     TLSHelper::configureTLS(client, UPDATE_MANIFEST_URL);
 
     HTTPClient http;

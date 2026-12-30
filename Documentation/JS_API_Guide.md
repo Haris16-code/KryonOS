@@ -713,6 +713,8 @@ The `Network` global object provides high-speed, secure HTTP/HTTPS REST communic
 ### 8.2 HTTP / HTTPS REST Requests
 All REST calls support TLS/HTTPS automatically (`setInsecure()` enabled) and yield to the FreeRTOS Task Watchdog Timer (TWDT) to prevent freezes.
 
+`timeoutMs` is how long to wait for the server: for the beginning of its answer, and again when it falls silent in the middle. A request that failed has a negative `status`, and `error` says why.
+
 #### `Network.get(url, [headers], [timeoutMs = 8000], [showDialog = false])`
 - **Returns:** `{ status: Number, body: String, error: String }`
 - **Example:**
@@ -739,7 +741,7 @@ All REST calls support TLS/HTTPS automatically (`setInsecure()` enabled) and yie
 
 ### 8.3 Streaming File Downloads
 #### `Network.downloadFile(url, destPath, [onProgressCallback], [timeoutMs = 15000], [showDialog = false])`
-- **Returns:** `Boolean` (`true` on success)
+- **Returns:** `Boolean` (`true` on success, `false` also when nothing arrives for `timeoutMs`)
 - **Description:** Streams chunks in 1024-byte buffers directly from network to flash storage (`/local/...`) or SD Card (`/sd/...`) without RAM bloat.
 - **Example:**
   ```javascript

@@ -387,11 +387,10 @@ bool HelpCenterUI::downloadFile(const String& url, const String& destPath, const
 
     int lastHttpCode = -1;
     for (int attempt = 1; attempt <= 2; attempt++) {
-        HTTPClient http;
+        EndsWhenSilent<WiFiClientSecure> secureClient;
+        EndsWhenSilent<WiFiClient> plainClient;
+        HTTPClient http; // after the clients: its destructor still uses the one that it was given
         TLSHelper::configureHTTP(http, 30000);
-
-        WiFiClientSecure secureClient;
-        WiFiClient plainClient;
 
         if (url.startsWith("https://")) {
             TLSHelper::configureTLS(secureClient, url);
@@ -459,6 +458,10 @@ bool HelpCenterUI::downloadFile(const String& url, const String& destPath, const
             }
             file.close();
             http.end();
+            if (downloaded < totalLen) {
+                dialogMessage = "Connection Lost!";
+                return false;
+            }
             return true;
         } else {
             char tlsErrBuf[128] = {0};

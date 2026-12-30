@@ -1108,7 +1108,7 @@ static bool fetchGitHubStarsLive() {
     }
 
     String starsUrl = "https://api.github.com/repos/Haris16-code/KryonOS/stargazers/count";
-    WiFiClientSecure client;
+    EndsWhenSilent<WiFiClientSecure> client;
     TLSHelper::configureTLS(client, starsUrl);
     client.setTimeout(2500);
 
