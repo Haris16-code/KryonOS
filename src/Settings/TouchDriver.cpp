@@ -1,5 +1,6 @@
 #include "TouchDriver.h"
 #include "../Hal/Boards/Board.h"
+#include <esp_task_wdt.h>
 
 TFT_eSPI *TouchDriver::tftInstance = nullptr;
 uint16_t TouchDriver::calData[5] = {0, 0, 0, 0, 0};
@@ -122,6 +123,14 @@ bool TouchDriver::getTouchRaw(uint16_t *x, uint16_t *y) {
 #else
     return false;
 #endif
+}
+
+void TouchDriver::waitForRelease() {
+    uint16_t x = 0, y = 0;
+    while (getTouch(&x, &y) || isBackButtonPressed()) {
+        delay(10);
+        esp_task_wdt_reset();
+    }
 }
 
 bool TouchDriver::getTouch(uint16_t *x, uint16_t *y, uint16_t threshold) {

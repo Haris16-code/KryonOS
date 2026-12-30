@@ -2789,7 +2789,7 @@ enum PermissionAnswer { PERMISSION_DENIED, PERMISSION_ONCE, PERMISSION_ALWAYS };
 static void waitForFreeScreen() {
     uint16_t x = 0, y = 0;
     for (uint32_t freeSince = millis(); millis() - freeSince < 400;) {
-        if (TouchDriver::getTouch(&x, &y)) freeSince = millis();
+        if (TouchDriver::getTouch(&x, &y) || isBackButtonPressed()) freeSince = millis();
         delay(10);
         esp_task_wdt_reset();
     }
@@ -2853,8 +2853,7 @@ static PermissionAnswer promptPermission(const char* title, const char* request,
 
     // Not every app draws its picture again, and the question must not look as if it were still open
     auto closed = [&](PermissionAnswer answer) {
-        uint16_t x = 0, y = 0;
-        while (TouchDriver::getTouch(&x, &y)) { delay(10); esp_task_wdt_reset(); }
+        TouchDriver::waitForRelease();
         tft->fillRect(boxX, boxY, boxW, boxH, TFT_BLACK);
         return answer;
     };
@@ -2879,7 +2878,7 @@ static PermissionAnswer promptPermission(const char* title, const char* request,
         BoardKey bk = getKeyInput();
         if (bk == BOARD_KEY_ENTER || bk == BOARD_KEY_A || bk == BOARD_KEY_SPACE) {
             return closed(PERMISSION_ONCE);
-        } else if (bk == BOARD_KEY_ESC || bk == BOARD_KEY_BACK) {
+        } else if (bk == BOARD_KEY_ESC || bk == BOARD_KEY_BACK || isBackButtonPressed()) {
             return closed(PERMISSION_DENIED);
         }
         delay(20);
@@ -2958,18 +2957,19 @@ bool JSBindings::promptEnableGPSMasterSwitch() {
     while (true) {
         if (TouchDriver::getTouch(&tx, &ty)) {
             if (tx >= btn1X && tx <= (btn1X + btnW) && ty >= btnY && ty <= (btnY + btnH)) {
-                while (TouchDriver::getTouch(&tx, &ty)) { delay(10); esp_task_wdt_reset(); }
+                TouchDriver::waitForRelease();
                 tft->fillRect(boxX, boxY, boxW, boxH, TFT_BLACK);
                 GPSEngine::setMasterEnabled(true);
                 return true;
             } else if (tx >= btn2X && tx <= (btn2X + btnW) && ty >= btnY && ty <= (btnY + btnH)) {
-                while (TouchDriver::getTouch(&tx, &ty)) { delay(10); esp_task_wdt_reset(); }
+                TouchDriver::waitForRelease();
                 tft->fillRect(boxX, boxY, boxW, boxH, TFT_BLACK);
                 return false;
             }
         }
         const BoardKey key = getKeyInput();
-        if (key == BOARD_KEY_ENTER || key == BOARD_KEY_ESC || key == BOARD_KEY_BACK) {
+        if (key == BOARD_KEY_ENTER || key == BOARD_KEY_ESC || key == BOARD_KEY_BACK || isBackButtonPressed()) {
+            TouchDriver::waitForRelease();
             tft->fillRect(boxX, boxY, boxW, boxH, TFT_BLACK);
             if (key == BOARD_KEY_ENTER) GPSEngine::setMasterEnabled(true);
             return key == BOARD_KEY_ENTER;
