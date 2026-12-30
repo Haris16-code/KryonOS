@@ -7,7 +7,9 @@
 #include <SD_MMC.h>
 #include <esp_intr_alloc.h>
 #include <esp_memory_utils.h>
+#include <esp_wifi.h>
 #include <soc/interrupts.h>
+#include <WiFi.h>
 #include <Wire.h>
 #include "../../Touch/GT911.h"
 
@@ -178,6 +180,36 @@ extern "C" int __wrap_esp_hosted_deinit(void) {
         if (pool) __wrap_hosted_mempool_destroy(pool); // nothing uses it any more: the driver's tasks have ended
     }
     return result;
+}
+
+// ============================================================
+// JOINING A WI-FI NETWORK
+// ============================================================
+// The ESP32-C6 of these boards comes with a firmware (ESP-Hosted 2.3.0) that puts the settings of a new network into use twice: when they
+// arrive, and again as soon as the connection stands. For that it disconnects. The Arduino core takes this for our own wish and gives up,
+// so the first attempt with a network failed. The firmware is repaired since ESP-Hosted 2.6.5, and this does it no harm.
+static volatile bool s_joins = false; // a network's settings are at the ESP32-C6, and nobody has asked to disconnect since
+
+static void connectAgain(arduino_event_id_t, arduino_event_info_t info) {
+    if (!s_joins || info.wifi_sta_disconnected.reason != WIFI_REASON_ASSOC_LEAVE) return;
+    s_joins = false;
+    esp_wifi_connect();
+}
+
+extern "C" esp_err_t __real_esp_wifi_set_config(wifi_interface_t interface, wifi_config_t* config);
+extern "C" esp_err_t __wrap_esp_wifi_set_config(wifi_interface_t interface, wifi_config_t* config) {
+    const esp_err_t result = __real_esp_wifi_set_config(interface, config);
+    if (interface != WIFI_IF_STA || result != ESP_OK) return result;
+    static bool listens = false;
+    if (!listens) listens = WiFi.onEvent(connectAgain, ARDUINO_EVENT_WIFI_STA_DISCONNECTED) != 0;
+    s_joins = true;
+    return __real_esp_wifi_set_config(interface, config); // now it sees that they are in use already, unless it was in another network before
+}
+
+extern "C" esp_err_t __real_esp_wifi_disconnect(void);
+extern "C" esp_err_t __wrap_esp_wifi_disconnect(void) {
+    s_joins = false;
+    return __real_esp_wifi_disconnect();
 }
 
 // ============================================================
