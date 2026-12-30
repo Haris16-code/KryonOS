@@ -1,6 +1,6 @@
 #include "ErrorPage.h"
 #include "../../Hal/Boards/Board.h"
-#include "../../Runtime/JSBindings.h"
+#include "../../Hal/Graphics/FramePusher.h"
 #include "../../Settings/TouchDriver.h"
 
 static constexpr int16_t MARGIN = 10;
@@ -27,7 +27,7 @@ static bool isClosed(TFT_eSPI* tft) {
 
 void ErrorPage::show(TFT_eSPI* tft, const String& title, const String& text) {
     if (!tft) return;
-    JSBindings::waitForDisplay();
+    FramePusher::wait();
     tft->resetViewport();
     tft->setTextDatum(TL_DATUM);
     tft->setTextSize(1);

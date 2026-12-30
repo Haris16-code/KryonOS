@@ -1,7 +1,7 @@
 #include "NotificationManager.h"
 #include "../../Hal/PWM/PWMEngine.h"
 #include "../../Hal/Audio/AudioEngine.h"
-#include "../../Runtime/JSBindings.h"
+#include "../../Hal/Graphics/FramePusher.h"
 
 // ── Static member definitions ────────────────────────────────────────────────
 NotificationItem NotificationManager::s_queue[NotificationManager::MAX_NOTIFICATIONS];
@@ -128,7 +128,7 @@ void NotificationManager::compositeAndPush(TFT_eSPI* tft, TFT_eSprite* srcSpr, i
 // sent only once, so nothing flickers.
 void NotificationManager::drawRows(TFT_eSPI* tft, int16_t from, int16_t to) {
     if (!tft) return;
-    JSBindings::waitForDisplay(); // the last frame may still be on its way to the display
+    FramePusher::wait(); // the last frame may still be on its way to the display
     s_lastTft = tft;
 
     uint16_t pixels[CARD_W];
@@ -380,7 +380,7 @@ void NotificationManager::wait(TFT_eSPI* tft, uint32_t ms) {
     const uint32_t start = millis();
     uint32_t waited = 0;
     do {
-        JSBindings::letGameDraw();
+        FramePusher::letGameDraw();
         const uint32_t left = ms - waited;
         if (left > 0) delay(hasActiveNotification() ? min(left, FRAME_MS) : left);
         if (hasActiveNotification() && millis() - lastUpdate >= FRAME_MS) {

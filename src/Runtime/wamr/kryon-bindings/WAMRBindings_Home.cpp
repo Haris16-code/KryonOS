@@ -6,6 +6,7 @@
 #include "../../../Settings/TouchDriver.h"
 #include "../../../Kernel/WiFiManager.h"
 #include "../../../Hal/Boards/Board.h"
+#include "../../../Hal/Graphics/FramePusher.h"
 #include "../../../Kernel/TimeManager.h"
 #include "../../../Kernel/Services/IPCManager.h"
 #include "../../../Launcher/LauncherUI.h"
@@ -164,6 +165,7 @@ bool WAMRBindings::consumePendingLaunch(String& outTarget, String& outArgsJson) 
 
 static bool showNativeConfirmDialog(TFT_eSPI* tft, const char* title, const String& line1, const String& line2, const char* okLbl, uint16_t okColor) {
     if (!tft) return false;
+    FramePusher::wait();
     uint8_t prevDatum = tft->getTextDatum();
     int sw = tft->width();
     int sh = tft->height();

@@ -3,6 +3,7 @@
 #include "../../FileSystem/FileSystem.h"
 #include "../../Settings/TouchDriver.h"
 #include "../../Hal/Boards/Board.h"
+#include "../../Hal/Graphics/FramePusher.h"
 #include "../../Kernel/Core/ErrorPage.h"
 #include <esp_heap_caps.h>
 #include <esp_task_wdt.h>
@@ -110,6 +111,7 @@ void WAMRRuntime::shutdown() {
 
 static void resetTftState(TFT_eSPI* tft) {
     if (!tft) return;
+    FramePusher::wait();
     tft->setTextDatum(TL_DATUM);
     tft->setTextSize(1);
     tft->setSwapBytes(false);

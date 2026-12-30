@@ -8,6 +8,7 @@
 #include "../Hal/Crypto/CryptoEngine.h"
 #include "../Hal/Audio/AudioEngine.h"
 #include "../Hal/Microphone/Microphone.h"
+#include "../Hal/Graphics/FramePusher.h"
 #include "../Hal/Graphics/ImageRenderer.h"
 #include "../Hal/Graphics/Kryon3DEngine.h"
 #include "../Kernel/Services/NotificationManager.h"
@@ -28,9 +29,7 @@
 #include "../Emulator/KryonEmuBindings.h"
 #include "../Emulator/KryonEmuEngine.h"
 #include "../FileSystem/Dialogs/FilePickerDialog.h"
-#include "wamr/kryon-bindings/WAMRBindings.h"
 #include "../Hal/Boards/Board.h"
-#include "../Hal/Graphics/DisplayLock.h"
 #include "../Hal/Bluetooth/BluetoothEngine.h"
 #include "../Hal/GPS/GPSEngine.h"
 #include <SPI.h>
@@ -1121,103 +1120,8 @@ duk_ret_t JSBindings::js_createSprite(duk_context *ctx) {
     return 1;
 }
 
-// =====================================================
-// Async display push (pipelined rendering)
-// Frame is copied to a back buffer, then a core-0 task streams it to the
-// panel while JS computes the next frame. No DMA / no PSRAM DMA is used.
-// Falls back to the synchronous push if the task or buffer cannot be created.
-// =====================================================
-struct AsyncPushJob { int x, y, w, h; };
-static TaskHandle_t      s_pushTask   = nullptr;
-static SemaphoreHandle_t s_pushReq    = nullptr;   // main -> task: job ready
-static SemaphoreHandle_t s_pushIdle   = nullptr;   // task -> main: display idle (given when idle)
-static uint16_t*         s_backBuf    = nullptr;
-static size_t            s_backBytes  = 0;
-static AsyncPushJob      s_pushJob    = {0, 0, 0, 0};
-static bool              s_asyncInit  = false;
-static bool              s_asyncOK    = false;
-static volatile uint32_t s_lastPushUs = 0;
-static TFT_eSPI*         s_pushTft    = nullptr;
-
-static void asyncPushTaskFn(void *arg) {
-    (void)arg;
-    for (;;) {
-        if (xSemaphoreTake(s_pushReq, portMAX_DELAY) != pdTRUE) continue;
-        uint32_t t0 = micros();
-        if (s_pushTft && s_backBuf) {
-            TFT_eSPI* tftInstance = s_pushTft;
-            bool oldSwap = tftInstance->getSwapBytes();
-            tftInstance->setSwapBytes(false);
-            tftInstance->startWrite();
-            tftInstance->pushImage(s_pushJob.x, s_pushJob.y, s_pushJob.w, s_pushJob.h, s_backBuf);
-            tftInstance->endWrite();
-            tftInstance->setSwapBytes(oldSwap);
-        }
-        s_lastPushUs = micros() - t0;
-        xSemaphoreGive(s_pushIdle);
-    }
-}
-
-static void asyncPushInit() {
-    if (s_asyncInit) return;
-    s_asyncInit = true;
-#if !defined(CONFIG_FREERTOS_UNICORE)
-    s_pushReq  = xSemaphoreCreateBinary();
-    s_pushIdle = xSemaphoreCreateBinary();
-    if (!s_pushReq || !s_pushIdle) return;
-    xSemaphoreGive(s_pushIdle);
-    if (xTaskCreatePinnedToCore(asyncPushTaskFn, "gfxPush", 4096, nullptr, 2, &s_pushTask, 0) == pdPASS) {
-        s_asyncOK = true;
-    }
-#endif
-}
-
-// Block until any in-flight frame has been fully sent to the panel.
-static void waitDisplayIdle() {
-    DisplayLock::holdForApp();
-    if (!s_asyncOK) return;
-    if (xSemaphoreTake(s_pushIdle, portMAX_DELAY) == pdTRUE) xSemaphoreGive(s_pushIdle);
-}
-
-void JSBindings::waitForDisplay() {
-    waitDisplayIdle();
-    WAMRBindings::waitForDisplay();
-}
-
-void JSBindings::letGameDraw() {
-    if (!DisplayLock::isHeldByApp()) return;
-    waitForDisplay(); // a frame of the app may still be on its way
-    DisplayLock::releaseFromApp();
-}
-
-// Queue a frame. Returns false if async is unavailable (caller must push synchronously).
-static bool asyncPushFrame(TFT_eSPI* tft, TFT_eSprite* spr, int x, int y, int rows) {
-    DisplayLock::holdForApp();
-    asyncPushInit();
-    if (!s_asyncOK || !tft || !spr || spr->getColorDepth() != 16) return false;
-    s_pushTft = tft;
-    uint16_t* src = (uint16_t*)spr->getPointer();
-    int w = spr->width();
-    if (!src || rows <= 0 || rows > spr->height()) return false;
-    size_t bytes = (size_t)w * rows * 2;
-
-    if (xSemaphoreTake(s_pushIdle, portMAX_DELAY) != pdTRUE) return false; // wait for previous frame
-    if (bytes > s_backBytes) {
-        if (s_backBuf) { heap_caps_free(s_backBuf); s_backBuf = nullptr; s_backBytes = 0; }
-        s_backBuf = (uint16_t*)heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (!s_backBuf) s_backBuf = (uint16_t*)heap_caps_malloc(bytes, MALLOC_CAP_8BIT);
-        if (!s_backBuf) { xSemaphoreGive(s_pushIdle); return false; }
-        s_backBytes = bytes;
-    }
-    memcpy(s_backBuf, src, bytes);
-    NotificationManager::compositeInto(s_backBuf, x, y, w, rows);
-    s_pushJob = { x, y, w, rows };
-    xSemaphoreGive(s_pushReq);
-    return true;
-}
-
 duk_ret_t JSBindings::js_deleteSprite(duk_context *ctx) {
-    waitDisplayIdle();
+    FramePusher::wait();
     if (tftSprite) {
         tftSprite->deleteSprite();
         delete tftSprite;
@@ -1239,7 +1143,7 @@ static void perfNotePush(uint32_t pushUs) {
                       (unsigned)frames, (unsigned)(now - winStart),
                       frames * 1000.0f / (now - winStart),
                       accUs / 1000.0f / frames,
-                      s_lastPushUs / 1000.0f,
+                      FramePusher::lastPushUs() / 1000.0f,
                       (now - winStart) / (float)frames);
         accUs = 0; frames = 0; winStart = now;
     }
@@ -1250,9 +1154,7 @@ duk_ret_t JSBindings::js_pushSprite(duk_context *ctx) {
     int x = scaleX(duk_require_int(ctx, 0));
     int y = scaleY(duk_require_int(ctx, 1));
     uint32_t t0 = micros();
-    if (!asyncPushFrame(tftInstance, tftSprite, x, y, tftSprite->height())) {
-        NotificationManager::compositeAndPush(tftInstance, tftSprite, x, y);
-    }
+    FramePusher::push(tftInstance, tftSprite, x, y);
     perfNotePush(micros() - t0);
     return 0;
 }
@@ -1270,7 +1172,7 @@ TFT_eSprite* JSBindings::getActiveSprite() {
         return sprite3D;
     }
     if (useSprite && tftSprite) return tftSprite;
-    waitDisplayIdle(); // caller is about to draw straight to the panel
+    FramePusher::wait(); // caller is about to draw straight to the panel
     return nullptr;
 }
 
@@ -1740,7 +1642,7 @@ duk_ret_t JSBindings::js_getTouch(duk_context *ctx) {
     bool touched = false;
     int lx = 0, ly = 0;
     if (isBackButtonPressed()) duk_error(ctx, DUK_ERR_ERROR, "OS_EXIT");
-    letGameDraw();
+    FramePusher::letGameDraw();
     if (tftInstance) {
         touched = TouchDriver::getTouch(&rawX, &rawY);
         int pw = jsPhysW();
@@ -1763,13 +1665,13 @@ duk_ret_t JSBindings::js_getTouch(duk_context *ctx) {
                 return 0;
             } else {
                 s_jsExitOverlayUntil = now + 3500;
-                waitDisplayIdle();
+                FramePusher::wait();
                 drawJsExitOverlay(tftInstance);
                 while (TouchDriver::getTouch(&rawX, &rawY)) { delay(10); esp_task_wdt_reset(); }
                 touched = false;
             }
         } else if (millis() < s_jsExitOverlayUntil) {
-            waitDisplayIdle();
+            FramePusher::wait();
             drawJsExitOverlay(tftInstance);
         }
 
@@ -2086,7 +1988,7 @@ duk_ret_t JSBindings::js_getAPILevel(duk_context *ctx) {
 
 void JSBindings::showWiFiAlertModal() {
     if (!tftInstance) return;
-    waitDisplayIdle();
+    FramePusher::wait();
     int sw = tftInstance->width();
     int sh = tftInstance->height();
     int boxW = 200;
@@ -2571,7 +2473,7 @@ void JSBindings::pollActiveWebSockets(duk_context *ctx) {
 void JSBindings::cleanup(duk_context *ctx) {
     KryonEmu::KryonEmuEngine::release(); // an app that ends by the back button cannot do it itself
     s_jsExitOverlayUntil = 0;
-    waitDisplayIdle();
+    FramePusher::end();
     NotificationManager::end();
     if (tftSprite) {
         tftSprite->deleteSprite();
@@ -2873,7 +2775,7 @@ static PermissionAnswer promptPermission(const char* title, const char* request,
     int btn3Y = btn2Y + btnStep;
 
     // Draw native modal dialog (centered)
-    JSBindings::waitForDisplay();
+    FramePusher::wait();
     tft->fillRoundRect(boxX, boxY, boxW, boxH, 8, TFT_DARKGREY);
     tft->drawRoundRect(boxX, boxY, boxW, boxH, 8, borderColor);
 
@@ -2983,7 +2885,7 @@ bool JSBindings::promptEnableGPSMasterSwitch() {
     int boxY = (sh - boxH) / 2;
     int cx = sw / 2;
 
-    waitForDisplay();
+    FramePusher::wait();
     tft->fillRoundRect(boxX, boxY, boxW, boxH, 8, TFT_DARKGREY);
     tft->drawRoundRect(boxX, boxY, boxW, boxH, 8, TFT_CYAN);
 
@@ -3627,7 +3529,7 @@ duk_ret_t JSBindings::js_prompt(duk_context *ctx) {
     const char *initialText = "";
     if (duk_is_string(ctx, 1)) initialText = duk_require_string(ctx, 1);
 
-    waitForDisplay();
+    FramePusher::wait();
     String result = MyKeyboard::getString(String(initialText), String(promptMsg));
     
     duk_push_string(ctx, result.c_str());
@@ -4938,16 +4840,14 @@ duk_ret_t JSBindings::js_3d_render(duk_context *ctx) {
     if (pushH <= 0 || pushH > sprite3D->height()) pushH = sprite3D->height();
 
     uint32_t perfT0 = micros();
-    if (!asyncPushFrame(tftInstance, sprite3D, dx, dy, pushH)) {
-        NotificationManager::compositeAndPush(tftInstance, sprite3D, dx, dy, pushH);
-    }
+    FramePusher::push(tftInstance, sprite3D, dx, dy, pushH);
     perfNotePush(micros() - perfT0);
     return 0;
 }
 
 duk_ret_t JSBindings::js_3d_end(duk_context *ctx) {
     (void)ctx;
-    waitDisplayIdle();
+    FramePusher::wait();
     s_renderQueue3D.clear();
     Kryon3D::Kryon3DEngine::getInstance().releaseTarget();
     if (sprite3D) {
@@ -5858,7 +5758,7 @@ duk_ret_t JSBindings::js_3d_directDraw(duk_context *ctx) {
 
 void JSBindings::init(duk_context *ctx, TFT_eSPI *tft) {
     s_leftWhileComputing = false;
-    waitDisplayIdle();
+    FramePusher::wait();
     tftInstance = tft;
     NotificationManager::begin(tft);
     s_jsNativeRes = true;

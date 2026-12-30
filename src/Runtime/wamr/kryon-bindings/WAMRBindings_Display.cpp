@@ -1,10 +1,9 @@
 #include "WAMRBindings.h"
 #include "../../BindingBridge.h"
-#include "../../../Hal/Graphics/DisplayLock.h"
+#include "../../../Hal/Graphics/FramePusher.h"
 #include "../../../Hal/Graphics/ImageRenderer.h"
 #include "../../../Hal/Graphics/Kryon3DEngine.h"
 #include "../../../Kernel/Services/NotificationManager.h"
-#include <esp_heap_caps.h>
 #include <math.h>
 #include <vector>
 #include <algorithm>
@@ -12,50 +11,15 @@
 static TFT_eSprite* s_wamrSprite = nullptr;
 static bool s_wamrUseSprite = false;
 
-// Kryon3D State for WAMR (backed by shared Kryon3DEngine + Core-0 pipelined SPI push)
+// Kryon3D State for WAMR (backed by shared Kryon3DEngine)
 static TFT_eSprite* s_3dSprite = nullptr;
-static int s_3dW = 0, s_3dH = 0;
-static uint16_t* s_3dBackBuf = nullptr;
-static size_t s_3dBackBufBytes = 0;
-static volatile bool s_3dPushBusy = false;
-static volatile int32_t s_3dPushX = 0, s_3dPushY = 0;
-static TaskHandle_t s_3dPushTask = nullptr;
-
-static void waitWamr3dIdle() {
-    DisplayLock::holdForApp();
-    int guard = 500;
-    while (s_3dPushBusy && guard-- > 0) {
-        vTaskDelay(pdMS_TO_TICKS(1));
-    }
-}
-
-void WAMRBindings::waitForDisplay() {
-    waitWamr3dIdle();
-}
-
-static void wamr3dPushTaskFn(void* param) {
-    (void)param;
-    while (true) {
-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        TFT_eSPI* tft = WAMRBindings::getTFT();
-        if (tft && s_3dBackBuf && s_3dW > 0 && s_3dH > 0) {
-            bool oldSwap = tft->getSwapBytes();
-            tft->setSwapBytes(false);
-            tft->startWrite();
-            tft->pushImage(s_3dPushX, s_3dPushY, s_3dW, s_3dH, s_3dBackBuf);
-            tft->endWrite();
-            tft->setSwapBytes(oldSwap);
-        }
-        s_3dPushBusy = false;
-    }
-}
 
 TFT_eSprite* WAMRBindings::getActiveSprite() {
     return (s_wamrUseSprite && s_wamrSprite) ? s_wamrSprite : nullptr;
 }
 
 void wamr_display_cleanup() {
-    waitWamr3dIdle();
+    FramePusher::end();
     Kryon3D::Kryon3DEngine::getInstance().releaseTarget();
     s_wamrUseSprite = false;
     ImageRenderer::setTargetSprite(nullptr);
@@ -69,21 +33,14 @@ void wamr_display_cleanup() {
         delete s_3dSprite;
         s_3dSprite = nullptr;
     }
-    if (s_3dBackBuf) {
-        heap_caps_free(s_3dBackBuf);
-        s_3dBackBuf = nullptr;
-        s_3dBackBufBytes = 0;
-    }
-    s_3dW = 0;
-    s_3dH = 0;
 }
 
-// Helper: draw to active sprite or TFT (waiting for Core-0 3D SPI push to finish before touching TFT). "top" is the first
+// Helper: draw to active sprite or TFT (waiting for the last frame before touching TFT). "top" is the first
 // row: near the top of the screen it is also drawn into the shadow sprite, so that it comes back after a notification.
 #define DRAW_TARGET(top, fn_spr, fn_tft) do { \
     if (s_wamrUseSprite && s_wamrSprite) { s_wamrSprite->fn_spr; } \
     else if (WAMRBindings::getTFT()) { \
-        waitWamr3dIdle(); \
+        FramePusher::wait(); \
         WAMRBindings::getTFT()->fn_tft; \
         if (TFT_eSprite* shadow = NotificationManager::shadowFrom(top)) shadow->fn_spr; \
     } \
@@ -143,10 +100,7 @@ static void w_bindSprite(wasm_exec_env_t env, int32_t enable) {
 static void w_pushSprite(wasm_exec_env_t env, int32_t x, int32_t y) {
     (void)env;
     TFT_eSPI* tft = WAMRBindings::getTFT();
-    if (s_wamrSprite && tft) {
-        waitWamr3dIdle();
-        NotificationManager::compositeAndPush(tft, s_wamrSprite, x, y);
-    }
+    if (s_wamrSprite && tft) FramePusher::push(tft, s_wamrSprite, x, y);
 }
 
 // ============================================================================
@@ -229,16 +183,10 @@ static int32_t w_3d_begin(wasm_exec_env_t env, int32_t w, int32_t h) {
     (void)env;
     TFT_eSPI* tft = WAMRBindings::getTFT();
     if (!tft || w <= 0 || h <= 0) return 0;
-    waitWamr3dIdle();
     if (s_3dSprite) {
         s_3dSprite->deleteSprite();
         delete s_3dSprite;
         s_3dSprite = nullptr;
-    }
-    if (s_3dBackBuf) {
-        heap_caps_free(s_3dBackBuf);
-        s_3dBackBuf = nullptr;
-        s_3dBackBufBytes = 0;
     }
     s_3dSprite = new TFT_eSprite(tft);
     s_3dSprite->setColorDepth(16);
@@ -246,15 +194,6 @@ static int32_t w_3d_begin(wasm_exec_env_t env, int32_t w, int32_t h) {
         delete s_3dSprite;
         s_3dSprite = nullptr;
         return 0;
-    }
-    s_3dW = w; s_3dH = h;
-    size_t need = (size_t)w * (size_t)h * sizeof(uint16_t);
-    s_3dBackBuf = (uint16_t*)heap_caps_malloc(need, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (s_3dBackBuf) {
-        s_3dBackBufBytes = need;
-        if (!s_3dPushTask) {
-            xTaskCreatePinnedToCore(wamr3dPushTaskFn, "wamr3dPush", 4096, nullptr, 1, &s_3dPushTask, 0);
-        }
     }
     s_3dSprite->fillSprite(0);
     Kryon3D::Kryon3DEngine::getInstance().setTarget(s_3dSprite, w, h);
@@ -270,21 +209,7 @@ static void w_3d_clear(wasm_exec_env_t env, uint32_t c) {
 static void w_3d_end(wasm_exec_env_t env, int32_t x, int32_t y) {
     (void)env;
     TFT_eSPI* tft = WAMRBindings::getTFT();
-    if (!s_3dSprite || !tft) return;
-
-    uint16_t* ptr = (uint16_t*)s_3dSprite->getPointer();
-    if (s_3dPushTask && s_3dBackBuf && ptr && s_3dBackBufBytes >= (size_t)s_3dW * (size_t)s_3dH * 2u) {
-        waitWamr3dIdle();
-        memcpy(s_3dBackBuf, ptr, (size_t)s_3dW * (size_t)s_3dH * 2u);
-        NotificationManager::compositeInto(s_3dBackBuf, x, y, s_3dW, s_3dH);
-        s_3dPushX = x;
-        s_3dPushY = y;
-        s_3dPushBusy = true;
-        xTaskNotifyGive(s_3dPushTask);
-        return;
-    }
-
-    NotificationManager::compositeAndPush(tft, s_3dSprite, x, y);
+    if (s_3dSprite && tft) FramePusher::push(tft, s_3dSprite, x, y);
 }
 
 static void w_3d_setCamera(wasm_exec_env_t env, float px, float py, float pz, float tx, float ty, float tz, float fov) {
@@ -406,8 +331,8 @@ static float w_3d_raycastAABB(wasm_exec_env_t env, float ox, float oy, float oz,
     return Kryon3D::Kryon3DEngine::getInstance().raycastAABB(ox,oy,oz, dx,dy,dz, minX,minY,minZ, maxX,maxY,maxZ);
 }
 
-static int32_t w_3d_getWidth(wasm_exec_env_t env)  { (void)env; return s_3dW; }
-static int32_t w_3d_getHeight(wasm_exec_env_t env) { (void)env; return s_3dH; }
+static int32_t w_3d_getWidth(wasm_exec_env_t env)  { (void)env; return s_3dSprite ? s_3dSprite->width() : 0; }
+static int32_t w_3d_getHeight(wasm_exec_env_t env) { (void)env; return s_3dSprite ? s_3dSprite->height() : 0; }
 
 static NativeSymbol g_display_natives[] = {
     // Sprites

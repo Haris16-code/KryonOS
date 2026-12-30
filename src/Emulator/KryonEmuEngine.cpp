@@ -1,6 +1,7 @@
 #include "KryonEmuEngine.h"
 #include "../Hal/Audio/AudioEngine.h"
 #include "../Hal/Graphics/DisplayLock.h"
+#include "../Hal/Graphics/FramePusher.h"
 #include "../Runtime/JSBindings.h"
 #include <esp_heap_caps.h>
 #include "../FileSystem/SDCard.h"
@@ -654,7 +655,7 @@ bool KryonEmuEngine::start() {
     if (m_state != EMU_STATE_LOADED && m_state != EMU_STATE_PAUSED) return false;
     const EmuState before = m_state;
     DisplayLock::start();
-    JSBindings::waitForDisplay();
+    FramePusher::wait();
     m_state = EMU_STATE_RUNNING;
     m_displayBusy = false;
     if (startTasks()) return true;
@@ -774,7 +775,7 @@ bool KryonEmuEngine::stepFrame() {
     } else if (m_emuTaskHandle) {
         showFrameOfGame();
     } else { // the app itself runs the game, frame by frame
-        JSBindings::waitForDisplay();
+        FramePusher::wait();
         renderFrameToDisplay();
     }
 

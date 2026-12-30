@@ -1,6 +1,7 @@
 #include "AIEngine.h"
 #include "../FileSystem/FileSystem.h"
 #include "../Hal/Boards/Board.h"
+#include "../Hal/Graphics/FramePusher.h"
 #include <esp_heap_caps.h>
 #include <ArduinoJson.h>
 
@@ -660,6 +661,7 @@ bool AIEngine::blitLastFrame(int x, int y) {
         if (x < 0) x = 0;
         if (y < 0) y = 0;
     }
+    FramePusher::wait();
     tft.pushImage(x, y, w, h, buf);
     return true;
 }
@@ -749,6 +751,7 @@ void AIEngine::poll(duk_context* ctx) {
                     if (drawX < 0) drawX = 0;
                     if (drawY < 0) drawY = 0;
                 }
+                FramePusher::wait();
                 tft.pushImage(drawX, drawY, evt.frame.width, evt.frame.height, (uint16_t*)evt.frame.buffer);
             }
 
