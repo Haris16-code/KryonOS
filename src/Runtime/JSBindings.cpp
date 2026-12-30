@@ -2505,6 +2505,7 @@ void JSBindings::pollActiveWebSockets(duk_context *ctx) {
 }
 
 void JSBindings::cleanup(duk_context *ctx) {
+    KryonEmu::KryonEmuEngine::getInstance().unload(); // an app that ends by the back button cannot do it itself
     s_jsExitOverlayUntil = 0;
     waitDisplayIdle();
     NotificationManager::end();
