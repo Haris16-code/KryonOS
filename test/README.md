@@ -43,6 +43,7 @@ These applications utilize the **KryonOS API Level 4** and require **KryonOS v4.
 | `emulator` | `com.kryonos.emulatortest` writes a tiny Game Boy program and runs it in full screen: 55 to 61 pictures in a second, also while the application draws over it, its tone of 1000 Hz reaches the codec, and a tone after it has the right pitch. |
 | `frames` | `com.kryonos.frametest` sends whole frames as fast as it can, in both runtimes: how many in a second is reported, and what is drawn right after a frame must not be hidden by it. |
 | `leftovers` | An application switches Bluetooth and a PWM output on, creates a texture and ends: all of it is off and its memory free again. So is the memory of a 3D picture after the back button. |
+| `bluetooth` | Bluetooth is switched on and off in the settings four times and gives its memory back each time. Without enough memory it stays off, and it can be switched on when the memory is there again. |
 | `webassembly` | KryonBench 3D runs to its end as `.wasm` and as `.aot`. Where the compiled one is for another processor, or needs more fast memory than the board has free, the `.wasm` beside it runs. |
 
 Keep your fingers off the screen meanwhile: the board also reacts to them. The tool prints a note when it sees one.

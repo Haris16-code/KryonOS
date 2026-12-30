@@ -4,6 +4,7 @@
 #include <ArduinoJson.h>
 #include <TFT_eSPI.h>
 #include <WiFi.h>
+#include <esp_heap_caps.h>
 #include <esp_rom_crc.h>
 #include <esp_timer.h>
 #include <mbedtls/base64.h>
@@ -434,6 +435,23 @@ static void command(String line) {
     } else if (name == "volume") {
         if (numbers >= 1) AudioEngine::setUserVolume(constrain(a, 0, 100));
         answer("ok " + String(AudioEngine::getUserVolume()));
+    } else if (name == "light") { // light <percent>: how bright the display is, until the next start
+        setBacklightLevel(constrain(a, 0, 100));
+        answer("ok");
+    } else if (name == "take") { // take <bytes>: how does it behave with that much less internal memory? 0 gives it back
+        static void* taken[32] = {};
+        for (void*& block : taken) {
+            heap_caps_free(block);
+            block = nullptr;
+        }
+        const uint32_t kind = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT; // all that a task can get, not only what is good for DMA
+        for (void*& block : taken) { // the largest pieces first. The largest free one cannot always be had as a whole
+            int size = min(a, (int)heap_caps_get_largest_free_block(kind));
+            while (size > 64 && !(block = heap_caps_malloc(size, kind))) size -= size / 8;
+            if (!block) break;
+            a -= size;
+        }
+        answer(a > 0 ? "failed: there is not that much" : "ok");
     } else if (name == "back") {
         if (getBackButtonPin() < 0) return answer("failed: this board has no such button");
         // A timer lets go of it, as a finger would by itself: a page that waits for that reads no touches meanwhile

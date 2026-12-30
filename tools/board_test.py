@@ -23,6 +23,7 @@ Suites (all of them when none is named):
     benchmark   com.kryonos.benchmark, only reports the scores
     emulator    com.kryonos.emulatortest: a game's speed, also while the app draws, its sound, and a tone after it
     frames      com.kryonos.frametest and its .wasm twin: whole frames as fast as they go, and what is drawn right after one
+    bluetooth   switched on and off in the settings again and again, and once without enough memory
     leftovers   com.kryonos.leftovertest.wasm: what an app has switched on is off when it has ended
     webassembly com.kryonos.benchmark.wasm and .aot run to their end
 
@@ -819,6 +820,54 @@ def suite_leftovers(board, report, save):
     report(after > fresh - MARGIN, "Its memory is free again", f"{fresh} bytes after a start, {after} after the app")
 
 
+def suite_bluetooth(board, report, save):
+    """Bluetooth is switched on and off again and again in the settings. Every time it has to work, and to give its memory back. Then it
+    is switched on without enough memory: the board has to refuse that, and to do it when the memory is there again."""
+    TIMES = 4
+
+    def memory():
+        return int(re.search(r"heap (\d+)", board.ask("info"))[1])
+
+    def switch():
+        """Presses the button and returns what the board says about it."""
+        low = board.height < 280  # as in SettingsUI::drawBluetooth()
+        board.ask(f"tap {board.width // 2} {136 + 18 if low else 156 + 21}")
+        match = board.wait_for(r"\[BluetoothEngine\] (Initialized|BLE radio turned OFF|Insufficient|Failed)", 20)
+        time.sleep(0.8)  # until this press is over
+        return match[1] if match else "no answer"
+
+    board.restart()
+    time.sleep(1)
+    for text in "Settings", "Connections", "Bluetooth Settings":
+        if not board.press(text):
+            return report(False, f'"{text}" is on the screen')
+        time.sleep(0.8)
+    board.ask("light 5")  # a radio that starts and a bright display together need more current than some USB hubs can give
+    left, said, needs = [], [], 0
+    for _ in range(TIMES):
+        before = memory()
+        said.append(switch())
+        if said[-1] == "Initialized":
+            needs = max(needs, before - memory())
+        said.append(switch())
+        if said[-2:] != ["Initialized", "BLE radio turned OFF"]:
+            break
+        left.append(memory())
+    works = len(left) == TIMES
+    report(works, f"It can be switched on and off {TIMES} times", "" if works else ", ".join(said))
+    if not works:
+        return
+    report(left[-1] > left[0] - 2048, "Its memory is free again every time", ", ".join(map(str, left)) + " bytes")
+    board.ask(f"take {memory() - needs // 2}")
+    said = switch()
+    report(said in ("Insufficient", "Failed"), f"With half of the {needs} bytes that it needs it stays off", said)
+    board.ask("take 0")
+    report(switch() == "Initialized", "With the memory back it can be switched on")
+    switch()
+    report(memory() > left[-1] - 2048, "And its memory is free again", f"{memory()} bytes")
+    board.restart()  # with the display as bright as before
+
+
 def suite_webassembly(board, report, save):
     """The same benchmark twice. Compiled for another processor, or too large for this board, it is its .wasm that runs."""
     for app, what in (("com.kryonos.benchmark.wasm", "KryonBench 3D as .wasm"),
@@ -1067,6 +1116,7 @@ SUITES = {"screens": (suite_screens, "com.kryonos.permissiontest", "com.kryonos.
           "benchmark": (suite_benchmark, "com.kryonos.benchmark"),
           "emulator": (suite_emulator, "com.kryonos.emulatortest"),
           "frames": (suite_frames, "com.kryonos.frametest", "com.kryonos.frametest.wasm"),
+          "bluetooth": (suite_bluetooth,),
           "leftovers": (suite_leftovers, "com.kryonos.leftovertest.wasm", "com.kryonos.cube3d"),
           "webassembly": (suite_webassembly, "com.kryonos.benchmark.wasm", "com.kryonos.benchmark.aot")}
 
