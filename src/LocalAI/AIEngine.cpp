@@ -39,9 +39,20 @@ AIEngine::~AIEngine() {
     }
 }
 
+AIEngine* AIEngine::s_instance = nullptr;
+
 AIEngine& AIEngine::getInstance() {
-    static AIEngine instance;
-    return instance;
+    if (!s_instance) s_instance = new AIEngine();
+    return *s_instance;
+}
+
+void AIEngine::release() {
+    if (!s_instance) return;
+    s_instance->unload();
+    for (int i = 0; i < 50 && s_instance->m_workerTaskHandle; i++) vTaskDelay(pdMS_TO_TICKS(10));
+    if (s_instance->m_workerTaskHandle) return; // it did not stop in time and still needs the engine
+    delete s_instance;
+    s_instance = nullptr;
 }
 
 bool AIEngine::init() {

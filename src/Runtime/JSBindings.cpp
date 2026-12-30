@@ -1858,7 +1858,9 @@ duk_ret_t JSBindings::js_delay(duk_context *ctx) {
         BluetoothEngine::poll();
     }
 #if !defined(KRYONOS_DISABLE_LOCAL_AI)
-    LocalAI::AIEngine::getInstance().poll(ctx);
+    if (LocalAI::AIEngine::isUsed()) {
+        LocalAI::AIEngine::getInstance().poll(ctx);
+    }
 #endif
     if (GPSEngine::isRunning()) {
         js_poll_gps(ctx);
@@ -2595,7 +2597,7 @@ void JSBindings::cleanup(duk_context *ctx) {
     I2CEngine::reset();
     IPCManager::clearMessageCallback();
 #if !defined(KRYONOS_DISABLE_LOCAL_AI)
-    LocalAI::AIEngine::getInstance().unload();
+    LocalAI::AIEngine::release();
 #endif
     HTTPServerEngine::reset(ctx);
     for (auto* ws : g_activeWebSockets) {

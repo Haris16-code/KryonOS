@@ -11,6 +11,9 @@
 
 void wamr_engines_cleanup() {
     KryonEmu::KryonEmuEngine::release();
+#if !defined(KRYONOS_DISABLE_LOCAL_AI)
+    LocalAI::AIEngine::release();
+#endif
 }
 
 // ============================================================================
