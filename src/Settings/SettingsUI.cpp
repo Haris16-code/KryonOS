@@ -19,6 +19,7 @@
 #include "../Kernel/Services/Network/TLSHelper.h"
 #include "../Runtime/JSBindings.h"
 #include "../Runtime/wamr/kryon-bindings/WAMRBindings.h"
+#include "../Hal/Audio/AudioEngine.h"
 #include "../Hal/Boards/Board.h"
 #include "../Hal/Bluetooth/BluetoothEngine.h"
 #include "../Hal/GPS/GPSEngine.h"
@@ -146,7 +147,7 @@ void SettingsUI::draw() {
 
         tftInstance->fillRoundRect(col1X, y, btnW, btnH, 4, TFT_ORANGE);
         tftInstance->setTextColor(TFT_WHITE, TFT_ORANGE);
-        tftInstance->drawString("Display Settings", col1X + btnW / 2, y + btnH / 2, 2);
+        tftInstance->drawString(hasSpeaker() ? "Display, Sound" : "Display Settings", col1X + btnW / 2, y + btnH / 2, 2);
 
         // Row 1
         y += btnH + rowGap;
@@ -216,7 +217,7 @@ void SettingsUI::draw() {
 
         tftInstance->fillRoundRect(col1X, y, btnW, btnH, 4, TFT_ORANGE);
         tftInstance->setTextColor(TFT_WHITE, TFT_ORANGE);
-        tftInstance->drawString("Display", col1X + btnW / 2, y + btnH / 2, 2);
+        tftInstance->drawString(hasSpeaker() ? "Display, Sound" : "Display", col1X + btnW / 2, y + btnH / 2, 2);
 
         // Row 1
         y += btnH + rowGap;
@@ -3784,65 +3785,60 @@ void SettingsUI::handleUpdaterTouch(uint16_t x, uint16_t y) {
 // DISPLAY SETTINGS
 // ----------------------------------------------------
 
+// The buttons of this page in their groups: brightness, screen timeout and, with a speaker, volume. Calls "title" with the
+// place of each group and "button" with that of each button, so drawing and touching always agree.
+enum { GROUP_BRIGHTNESS, GROUP_TIMEOUT, GROUP_VOLUME };
+
+template <typename Title, typename Button>
+static void forDisplayButtons(int sw, int sh, Title title, Button button) {
+    static const int VALUES[][6] = {{20, 40, 60, 80, 100}, {15, 30, 60, 120, 300, 0}, {0, 25, 50, 75, 100}};
+    const bool tall = (sh >= 280), tiny = (sh < 200);
+    const int titleH = tall ? 20 : (tiny ? 14 : 16), btnH = tall ? 28 : (tiny ? 18 : 24), space = tall ? 14 : (tiny ? 4 : 12);
+
+    int y = tall ? 42 : 30;
+    for (int group = GROUP_BRIGHTNESS; group <= (hasSpeaker() ? GROUP_VOLUME : GROUP_TIMEOUT); group++) {
+        const int count = (group == GROUP_TIMEOUT) ? 6 : 5;
+        const int cols = (group == GROUP_TIMEOUT && tall && sw < 300) ? 3 : count;
+        const int btnW = (sw - 24 - (cols - 1) * 6) / cols;
+        title(group, y);
+        y += titleH;
+        for (int i = 0; i < count; i++) {
+            if (i > 0 && i % cols == 0) y += btnH + 6;
+            button(group, VALUES[group][i], 12 + (i % cols) * (btnW + 6), y, btnW, btnH);
+        }
+        y += btnH + space;
+    }
+}
+
+static String displayValueName(int group, int value) {
+    if (group == GROUP_TIMEOUT) return (value == 0) ? "Never" : (value < 60) ? String(value) + "s" : String(value / 60) + "m";
+    return (value == 0) ? "Off" : String(value) + "%";
+}
+
 void SettingsUI::drawDisplay() {
     if (!tftInstance) return;
     int16_t sw = tftInstance->width();
     int16_t sh = tftInstance->height();
+    const int current[] = {s_displayBrightness, s_displayTimeoutSec, AudioEngine::getUserVolume()};
+    const int font = (sh < 200) ? 1 : 2; // of the buttons
 
     tftInstance->fillScreen(TFT_BLACK);
-    drawSystemTopBar(tftInstance, "Display Settings", TFT_ORANGE);
+    drawSystemTopBar(tftInstance, hasSpeaker() ? "Display, Sound" : "Display Settings", TFT_ORANGE);
 
-    // Section 1: Brightness
-    int y = 42;
-    tftInstance->setTextColor(TFT_WHITE, TFT_BLACK);
-    tftInstance->setTextDatum(TL_DATUM);
-    tftInstance->drawString("Brightness: " + String(s_displayBrightness) + "%", 12, y, 2);
-    y += 20;
-
-    int numBright = 5;
-    const int brightVals[5] = {20, 40, 60, 80, 100};
-    int bBtnW = (sw - 24 - (numBright - 1) * 6) / numBright;
-    int bBtnH = 28;
-    int startX = 12;
-
-    for (int i = 0; i < numBright; i++) {
-        int bx = startX + i * (bBtnW + 6);
-        bool active = (s_displayBrightness == brightVals[i]);
-        uint16_t bg = active ? TFT_ORANGE : TFT_DARKGREY;
-        uint16_t fg = active ? TFT_BLACK : TFT_WHITE;
-        tftInstance->fillRoundRect(bx, y, bBtnW, bBtnH, 4, bg);
-        tftInstance->setTextColor(fg, bg);
+    forDisplayButtons(sw, sh, [&](int group, int y) {
+        static const char* TITLES[] = {"Brightness: ", "Screen Timeout: ", "Volume: "};
+        tftInstance->setTextColor(TFT_WHITE, TFT_BLACK);
+        tftInstance->setTextDatum(TL_DATUM);
+        tftInstance->drawString(TITLES[group] + displayValueName(group, current[group]), 12, y, 2);
+    }, [&](int group, int value, int x, int y, int w, int h) {
+        static const uint16_t COLOURS[] = {TFT_ORANGE, TFT_CYAN, TFT_GREEN};
+        const bool active = (value == current[group]);
+        const uint16_t bg = active ? COLOURS[group] : TFT_DARKGREY;
+        tftInstance->fillRoundRect(x, y, w, h, 4, bg);
+        tftInstance->setTextColor(active ? TFT_BLACK : TFT_WHITE, bg);
         tftInstance->setTextDatum(MC_DATUM);
-        tftInstance->drawString(String(brightVals[i]) + "%", bx + bBtnW / 2, y + bBtnH / 2, 2);
-    }
-    y += bBtnH + 16;
-
-    // Section 2: Display Timeout
-    tftInstance->setTextColor(TFT_WHITE, TFT_BLACK);
-    tftInstance->setTextDatum(TL_DATUM);
-    String timeoutStr = (s_displayTimeoutSec == 0) ? "Disabled (Never)" : (s_displayTimeoutSec >= 60 ? (String(s_displayTimeoutSec / 60) + " min") : (String(s_displayTimeoutSec) + " sec"));
-    tftInstance->drawString("Screen Timeout: " + timeoutStr, 12, y, 2);
-    y += 20;
-
-    const char* timeoutLabels[6] = {"15s", "30s", "1m", "2m", "5m", "Never"};
-    const int timeoutVals[6] = {15, 30, 60, 120, 300, 0};
-    int tBtnW = (sw - 24 - 2 * 8) / 3;
-    int tBtnH = 26;
-
-    for (int r = 0; r < 2; r++) {
-        for (int c = 0; c < 3; c++) {
-            int idx = r * 3 + c;
-            int tx = startX + c * (tBtnW + 8);
-            int ty = y + r * (tBtnH + 6);
-            bool active = (s_displayTimeoutSec == timeoutVals[idx]);
-            uint16_t bg = active ? TFT_CYAN : TFT_DARKGREY;
-            uint16_t fg = active ? TFT_BLACK : TFT_WHITE;
-            tftInstance->fillRoundRect(tx, ty, tBtnW, tBtnH, 4, bg);
-            tftInstance->setTextColor(fg, bg);
-            tftInstance->setTextDatum(MC_DATUM);
-            tftInstance->drawString(timeoutLabels[idx], tx + tBtnW / 2, ty + tBtnH / 2, 2);
-        }
-    }
+        tftInstance->drawString(displayValueName(group, value), x + w / 2, y + h / 2, font);
+    });
 
     // Footer: BACK button
     int footerH = (sh < 280) ? 28 : 30;
@@ -3866,45 +3862,27 @@ void SettingsUI::handleDisplayTouch(uint16_t x, uint16_t y) {
         return;
     }
 
-    int by = 62;
-    int bBtnH = 28;
-    int numBright = 5;
-    const int brightVals[5] = {20, 40, 60, 80, 100};
-    int bBtnW = (sw - 24 - (numBright - 1) * 6) / numBright;
-    int startX = 12;
-
-    if (y >= by && y <= by + bBtnH) {
-        for (int i = 0; i < numBright; i++) {
-            int bx = startX + i * (bBtnW + 6);
-            if (x >= bx && x <= bx + bBtnW) {
-                s_displayBrightness = brightVals[i];
+    bool changed = false;
+    forDisplayButtons(sw, sh, [](int, int) {}, [&](int group, int value, int bx, int by, int w, int h) {
+        if (x < bx || x > bx + w || y < by || y > by + h) return;
+        changed = true;
+        switch (group) {
+            case GROUP_BRIGHTNESS:
+                s_displayBrightness = value;
                 setBacklightLevel(s_displayBrightness);
                 saveDisplayConfig();
-                drawDisplay();
-                return;
-            }
+                break;
+            case GROUP_TIMEOUT:
+                s_displayTimeoutSec = value;
+                saveDisplayConfig();
+                break;
+            case GROUP_VOLUME:
+                AudioEngine::setUserVolume(value);
+                AudioEngine::playTone(880, 120); // this loud
+                break;
         }
-    }
-
-    int tyStart = by + bBtnH + 16 + 20;
-    int tBtnW = (sw - 24 - 2 * 8) / 3;
-    int tBtnH = 26;
-    const int timeoutVals[6] = {15, 30, 60, 120, 300, 0};
-
-    for (int r = 0; r < 2; r++) {
-        int ty = tyStart + r * (tBtnH + 6);
-        if (y >= ty && y <= ty + tBtnH) {
-            for (int c = 0; c < 3; c++) {
-                int tx = startX + c * (tBtnW + 8);
-                if (x >= tx && x <= tx + tBtnW) {
-                    s_displayTimeoutSec = timeoutVals[r * 3 + c];
-                    saveDisplayConfig();
-                    drawDisplay();
-                    return;
-                }
-            }
-        }
-    }
+    });
+    if (changed) drawDisplay();
 }
 
 // ----------------------------------------------------

@@ -1,5 +1,6 @@
 #include "AudioEngine.h"
 #include "../../FileSystem/FileSystem.h"
+#include <Preferences.h>
 
 #if defined(TARGET_T_DECK) || defined(BOARD_SOUND_IN_BOARD_LAYER)
 #define AUDIO_ENGINE_HAS_OUTPUT
@@ -51,6 +52,8 @@ static volatile bool s_is_paused = false;
 static volatile bool s_stop_requested = false;
 static volatile bool s_is_muted = false;
 static uint8_t s_volume = 100; // 0 - 100
+static uint8_t s_user_volume = 100; // 0 - 100, from the settings
+static const char* VOLUME_STORE = "kryon_audio"; // in NVS: the start sound comes before the file systems are there
 
 #define MINIMP3_IMPLEMENTATION
 #include "minimp3.h"
@@ -91,6 +94,12 @@ static uint32_t s_tone_sample_rate = 44100;
 static float s_tone_phase = 0.0f;
 static uint8_t s_tone_volume = 100; // 0 - 100 relative to master s_volume
 
+// The factor for the samples of a sound: what the user, the app and the sound itself have set
+static float loudness(uint8_t ownVolume = 100) {
+    const float volume = s_volume * ownVolume / 10000.0f;
+    return s_is_muted ? 0.0f : volume * volume * AudioEngine::userLoudness();
+}
+
 // Software ramp-down baseline
 static int16_t s_last_sample = 0;
 
@@ -120,6 +129,12 @@ bool AudioEngine::init() {
 #if defined(AUDIO_ENGINE_HAS_OUTPUT)
     if (s_i2s_installed) return true;
     if (s_start_failed) return false;
+
+    Preferences store;
+    if (store.begin(VOLUME_STORE, true)) {
+        s_user_volume = min((int)store.getUChar("volume", 100), 100);
+        store.end();
+    }
 
 #if !defined(BOARD_SOUND_IN_BOARD_LAYER)
     // 1. Ensure peripheral power rail is energized
@@ -743,6 +758,33 @@ uint32_t AudioEngine::getPositionMs() {
 #endif
 }
 
+float AudioEngine::userLoudness() {
+#if defined(AUDIO_ENGINE_HAS_OUTPUT)
+    return s_user_volume * s_user_volume / 10000.0f; // perceptual quadratic volume curve
+#else
+    return 0.0f;
+#endif
+}
+
+void AudioEngine::setUserVolume(uint8_t percent) {
+#if defined(AUDIO_ENGINE_HAS_OUTPUT)
+    s_user_volume = constrain(percent, 0, 100);
+    Preferences store;
+    if (store.begin(VOLUME_STORE, false)) {
+        store.putUChar("volume", s_user_volume);
+        store.end();
+    }
+#endif
+}
+
+uint8_t AudioEngine::getUserVolume() {
+#if defined(AUDIO_ENGINE_HAS_OUTPUT)
+    return s_user_volume;
+#else
+    return 0;
+#endif
+}
+
 void AudioEngine::setVolume(uint8_t volumePercent) {
 #if defined(AUDIO_ENGINE_HAS_OUTPUT)
     s_volume = constrain(volumePercent, 0, 100);
@@ -985,11 +1027,7 @@ void AudioEngine::audioTask(void* parameter) {
             int numStereoPairs = (s_tone_samples_left < 256) ? s_tone_samples_left : 256;
             s_tone_samples_left -= numStereoPairs;
             float phaseInc = (2.0f * 3.14159265f * (float)s_tone_freq) / (float)s_tone_sample_rate;
-            float normVol = (float)s_volume / 100.0f;
-            float normTone = (float)s_tone_volume / 100.0f;
-            float effectiveVol = normVol * normTone;
-            // Perceptual quadratic volume curve
-            float volFactor = s_is_muted ? 0.0f : (effectiveVol * effectiveVol);
+            float volFactor = loudness(s_tone_volume);
 
             int outIdx = 0;
             for (int i = 0; i < numStereoPairs; i++) {
@@ -1130,8 +1168,7 @@ void AudioEngine::audioTask(void* parameter) {
                 size_t processed = wavInfo.dataSize - dataRemaining;
                 s_audio_position_ms = (uint32_t)(((uint64_t)processed * 1000) / s_audio_bytes_per_sec);
 
-                float normVol = (float)s_volume / 100.0f;
-                float volFactor = s_is_muted ? 0.0f : (normVol * normVol);
+                float volFactor = loudness();
                 int outIdx = 0;
 
                 if (bitsPerSample == 16) {
@@ -1334,8 +1371,7 @@ void AudioEngine::audioTask(void* parameter) {
                         s_audio_position_ms = (uint32_t)((totalSamplesDecoded * 1000ULL) / currentSampleRate);
                     }
 
-                    float normVol = (float)s_volume / 100.0f;
-                    float volFactor = s_is_muted ? 0.0f : (normVol * normVol);
+                    float volFactor = loudness();
 
                     int outIdx = 0;
                     for (int s = 0; s < samples; s++) {

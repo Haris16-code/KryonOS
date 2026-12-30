@@ -44,6 +44,11 @@ public:
     static void mute(bool m);
     static bool isMuted();
 
+    // The volume that the user has set. It limits what apps set above, and it is kept over a restart. 0: silence
+    static void setUserVolume(uint8_t percent);
+    static uint8_t getUserVolume();
+    static float userLoudness(); // the factor for samples that are sent with writeRaw()
+
     // Active I2S sample rate (Microphone shares the port when idle)
     static uint32_t getSampleRate();
     static void setIdleSampleRate(uint32_t sampleRate);

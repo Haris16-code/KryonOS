@@ -783,7 +783,7 @@ bool KryonEmuEngine::stepFrame() {
     if (m_audioPcmBuf) {
         if (!m_muted && m_volume > 0) {
             minigb_apu_audio_callback(&m_apu, m_audioPcmBuf);
-            int32_t vol = (int32_t)m_volume; // 0..100
+            int32_t vol = (int32_t)(m_volume * ::AudioEngine::userLoudness() * 2.56f); // 0..256
             size_t numFrames = m_audioPcmSamples / 2;
             static int32_t s_filter_state = 0;
 
@@ -791,8 +791,8 @@ bool KryonEmuEngine::stepFrame() {
                 int32_t left = m_audioPcmBuf[f * 2];
                 int32_t right = m_audioPcmBuf[f * 2 + 1];
 
-                // Clean mono sum with volume scaling (vol=100 maps to 1.0x, peak ~28640 / 32767 with zero clipping)
-                int32_t rawMono = ((left + right) * vol) / 200;
+                // Clean mono sum with volume scaling (vol=256 maps to 1.0x, peak ~28640 / 32767 with zero clipping)
+                int32_t rawMono = ((left + right) * vol) / 512;
 
                 // Smooth 1st-order IIR low-pass filter (~5.2 kHz cutoff) to eliminate square-wave aliasing rasp
                 s_filter_state = s_filter_state + ((rawMono - s_filter_state) >> 1);
