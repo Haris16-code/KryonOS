@@ -39,6 +39,7 @@ bool LauncherUI::needsRescan = true;
 static constexpr int PAGE_PICTURES = 3;
 static TFT_eSprite* s_pagePicture[PAGE_PICTURES] = { nullptr, nullptr, nullptr };
 static int          s_pageInPicture[PAGE_PICTURES] = { -1, -1, -1 }; // -1: none
+static int          s_neighboursToDraw = 0; // 2: the next page and the previous one, 1: only the previous one
 
 static float    s_gridAnimX = 0.0f;
 static float    s_animStartX = 0.0f;
@@ -929,6 +930,7 @@ static void startPageAnimation(int targetPage, int sw, int totalPages, TFT_eSPI*
     s_animTargetX = -(float)(targetPage * sw);
     s_animStartMs = millis();
     s_animating = true;
+    s_neighboursToDraw = 0;
     drawFooterBar(tft, m, targetPage, totalPages);
 }
 
@@ -952,29 +954,32 @@ void LauncherUI::draw() {
     s_gridAnimX = -(float)(currentPage * m.sw);
     s_animating = false;
 
-    // Pre-warm current & adjacent pages into PSRAM icon cache
-    for (int p = max(0, currentPage - 1); p <= min(totalPages - 1, currentPage + 1); p++) {
-        int start = p * m.perPage;
-        for (int s = 0; s < m.perPage && start + s < totalItems; s++) {
-            int idx = start + s;
-            String ip = (idx < SYS_APP_COUNT) ? String("") : appIconPaths[idx - SYS_APP_COUNT];
-            getOrLoadCachedIcon(idx, m.iconSize, ip);
-        }
-    }
-
     drawGridFrame(true, true);
+    s_neighboursToDraw = 2;
+}
 
-    // The next page, so that it is there when somebody turns to it
-    if (currentPage + 1 < totalPages) pagePicture(tftInstance, m, currentPage + 1);
+// The pages beside the one that is shown are drawn while nothing else happens, so that they are there when somebody
+// turns to them. Only one at a time: a touch waits for one page at most.
+static void drawNeighbour(TFT_eSPI* tft, int currentPage, int totalItems) {
+    if (s_neighboursToDraw == 0 || s_touchStartX >= 0) return;
+    const GridMetrics m = computeMetrics(tft);
+    const int page = (s_neighboursToDraw == 2) ? currentPage + 1 : currentPage - 1;
+    s_neighboursToDraw--;
+    if (page >= 0 && page * m.perPage < totalItems) pagePicture(tft, m, page);
 }
 
 void LauncherUI::tickAnimation() {
-    if (!s_animating || !tftInstance || s_isDragging) return;
+    if (!tftInstance || s_isDragging) return;
+    if (!s_animating) {
+        drawNeighbour(tftInstance, currentPage, SYS_APP_COUNT + appCount);
+        return;
+    }
     uint32_t elapsed = millis() - s_animStartMs;
     if (elapsed >= ANIM_DURATION_MS) {
         s_gridAnimX = s_animTargetX;
         s_animating = false;
         drawGridFrame(false, true);
+        s_neighboursToDraw = 2;
         return;
     }
     float t = (float)elapsed / (float)ANIM_DURATION_MS;
