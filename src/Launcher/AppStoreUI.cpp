@@ -198,6 +198,10 @@ void AppStoreUI::draw() {
     if (!tftInstance) return;
     ensureCatalogAllocated();
     if (catalogLoaded && needsRescan) {
+        tftInstance->fillScreen(TFT_BLACK);
+        tftInstance->setTextColor(TFT_WHITE, TFT_BLACK);
+        tftInstance->setTextDatum(MC_DATUM);
+        tftInstance->drawString("Checking installed apps...", tftInstance->width() / 2, tftInstance->height() / 2, 2);
         scanInstalledApps();
         rebuildFilterList();
     }
@@ -673,19 +677,30 @@ void AppStoreUI::requestRescan() {
 
 void AppStoreUI::scanInstalledApps() {
     needsRescan = false;
+    // Each folder is read once: to ask for every app of the catalog by itself takes nearly a second
+    String folders[2];
+    for (int fsIdx = 0; fsIdx < 2; fsIdx++) {
+        if (fsIdx == 0 && !FileSystem::isSDMounted()) continue;
+        File dir = FileSystem::openFile(fsIdx == 0 ? "/sd/apps" : "/local/apps");
+        if (!dir) continue;
+        for (String name = dir.getNextFileName(); name.length() > 0; name = dir.getNextFileName()) folders[fsIdx] += name + "/";
+        folders[fsIdx].toLowerCase();   // an SD card does not tell capitals from small letters
+    }
+
     for (int c = 0; c < catalogCount; c++) {
         catalogApps[c].installed = false;
         catalogApps[c].installedVersion[0] = '\0';
         catalogApps[c].hasUpdate = false;
 
         String pkg = String(catalogApps[c].packageName);
+        String folder = "/" + pkg + "/";
+        folder.toLowerCase();
         for (int fsIdx = 0; fsIdx < 2; fsIdx++) {
-            if (fsIdx == 0 && !FileSystem::isSDMounted()) continue;
+            if (folders[fsIdx].indexOf(folder) < 0) continue;
             String base = (fsIdx == 0 ? "/sd/apps/" : "/local/apps/") + pkg + "/";
-            String jsonPath = base + "app.json";
-            if (!FileSystem::exists(jsonPath.c_str())) continue;
+            String jsonStr = FileSystem::readTextFile((base + "app.json").c_str());
+            if (jsonStr.length() == 0) continue;
 
-            String jsonStr = FileSystem::readTextFile(jsonPath.c_str());
             catalogApps[c].installed = true;
             copyStr(catalogApps[c].installedVersion, sizeof(catalogApps[c].installedVersion),
                     FileSystem::parseJsonValue(jsonStr, "version").c_str());
@@ -695,8 +710,8 @@ void AppStoreUI::scanInstalledApps() {
                 mainEntry = (strcmp(catalogApps[c].runtime, "wamr") == 0) ? "main.wasm" : "main.js";
             }
             String mainPath = base + mainEntry;
-            if (catalogApps[c].appSha256[0] != '\0' && FileSystem::exists(mainPath.c_str())) {
-                String localHash = CryptoEngine::sha256File(mainPath.c_str());
+            if (catalogApps[c].appSha256[0] != '\0') {
+                String localHash = CryptoEngine::sha256File(mainPath.c_str());   // empty if there is no such file
                 if (localHash.length() > 0 && !localHash.equalsIgnoreCase(catalogApps[c].appSha256)) {
                     catalogApps[c].hasUpdate = true;
                 }
