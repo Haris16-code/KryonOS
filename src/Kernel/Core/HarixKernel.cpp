@@ -1,8 +1,8 @@
 #include "HarixKernel.h"
+#include "ErrorPage.h"
 #include "../../Runtime/JSBindings.h"
 #include "../../Runtime/wamr/WAMRRuntime.h"
 #include "../../FileSystem/FileSystem.h"
-#include "../../Settings/TouchDriver.h"
 #include "../../Hal/Microphone/Microphone.h"
 #include "../Services/NotificationManager.h"
 #include "../Services/IPCManager.h"
@@ -113,32 +113,11 @@ static void my_fatal(void *udata, const char *msg) {
     errStr += "\n================================================================================\n";
     printToAllSerials(errStr);
     
-    if (HarixKernel::tftInstance) {
-        HarixKernel::tftInstance->fillScreen(TFT_RED);
-        HarixKernel::tftInstance->setTextColor(TFT_WHITE, TFT_RED);
-        HarixKernel::tftInstance->drawString("Out Of Ram Error", 10, 20, 4);
-        HarixKernel::tftInstance->drawString("Please turn off WiFi in", 10, 60, 2);
-        HarixKernel::tftInstance->drawString("setting to free the ram", 10, 80, 2);
-        HarixKernel::tftInstance->drawString("and make this app running", 10, 100, 2);
-        
-        // Draw an 'X' to close/reboot
-        int16_t closeX = HarixKernel::tftInstance->width() - 40;
-        HarixKernel::tftInstance->fillRoundRect(closeX, 0, 40, 30, 5, TFT_WHITE);
-        HarixKernel::tftInstance->setTextColor(TFT_RED, TFT_WHITE);
-        HarixKernel::tftInstance->drawString("X", closeX + 15, 8, 2);
-        
-        // Wait for user to touch the X before rebooting!
-        uint16_t tx, ty;
-        while(true) {
-            if (TouchDriver::getTouch(&tx, &ty)) {
-                if (tx >= closeX && ty <= 40) break;
-            }
-            delay(50);
-        }
-    }
-    
     if (msg && strstr(msg, "alloc")) {
         printToAllSerials("out of memory\n");
+        ErrorPage::showOutOfMemory(HarixKernel::tftInstance);
+    } else {
+        ErrorPage::show(HarixKernel::tftInstance, "JS ENGINE ERROR", msg ? msg : "no message");
     }
     ESP.restart(); // Reboot when they close it
 }
@@ -206,28 +185,7 @@ void HarixKernel::checkJSError(duk_context *ctx, duk_int_t result) {
             oomReport += "================================================================================\n\n";
             printToAllSerials(oomReport);
 
-            if (tftInstance) {
-                tftInstance->fillScreen(TFT_RED);
-                tftInstance->setTextColor(TFT_WHITE, TFT_RED);
-                tftInstance->drawString("Out Of Ram Error", 10, 20, 4);
-                tftInstance->drawString("Please turn off WiFi in", 10, 60, 2);
-                tftInstance->drawString("setting to free the ram", 10, 80, 2);
-                tftInstance->drawString("and make this app running", 10, 100, 2);
-                
-                // Draw an 'X' to close
-                int16_t closeX = tftInstance->width() - 40;
-                tftInstance->fillRoundRect(closeX, 0, 40, 30, 5, TFT_WHITE);
-                tftInstance->setTextColor(TFT_RED, TFT_WHITE);
-                tftInstance->drawString("X", closeX + 15, 8, 2);
-                
-                uint16_t tx, ty;
-                while(true) {
-                    if (TouchDriver::getTouch(&tx, &ty)) {
-                        if (tx >= closeX && ty <= 40) break;
-                    }
-                    delay(50);
-                }
-            }
+            ErrorPage::showOutOfMemory(tftInstance);
             duk_pop(ctx);
             return;
         }
@@ -254,49 +212,12 @@ void HarixKernel::checkJSError(duk_context *ctx, duk_int_t result) {
 
         printToAllSerials(report);
 
-        if (tftInstance) {
-            tftInstance->fillScreen(TFT_RED);
-            tftInstance->setTextColor(TFT_WHITE, TFT_RED);
-            tftInstance->setTextDatum(TL_DATUM);
-            tftInstance->drawString("JS EXCEPTION!", 10, 10, 4);
-            
-            int yPos = 40;
-            if (errName.length() > 0) {
-                tftInstance->drawString(errName + ":", 10, yPos, 2);
-                yPos += 18;
-            }
-            if (fileName.length() > 0 || lineNumber > 0) {
-                String loc = (fileName.length() > 0 ? fileName : "app.js") + ":" + String(lineNumber);
-                tftInstance->drawString(loc, 10, yPos, 2);
-                yPos += 18;
-            }
-            
-            // Draw lines of message / stack
-            String displayStr = (errMsg.length() > 0) ? errMsg : fullError;
-            int startIdx = 0;
-            while (startIdx < displayStr.length() && yPos < 290) {
-                int nextNewline = displayStr.indexOf('\n', startIdx);
-                if (nextNewline == -1) nextNewline = displayStr.length();
-                String line = displayStr.substring(startIdx, nextNewline);
-                tftInstance->drawString(line, 10, yPos, 2);
-                yPos += 18;
-                startIdx = nextNewline + 1;
-            }
-
-            // Draw an 'X' to close
-            int16_t closeX = tftInstance->width() - 40;
-            tftInstance->fillRoundRect(closeX, 0, 40, 30, 5, TFT_WHITE);
-            tftInstance->setTextColor(TFT_RED, TFT_WHITE);
-            tftInstance->drawString("X", closeX + 15, 8, 2);
-            
-            uint16_t tx, ty;
-            while(true) {
-                if (TouchDriver::getTouch(&tx, &ty)) {
-                    if (tx >= closeX && ty <= 40) break;
-                }
-                delay(50);
-            }
+        String text = errName + ":\n";
+        if (fileName.length() > 0 || lineNumber > 0) {
+            text += (fileName.length() > 0 ? fileName : String("app.js")) + ":" + String(lineNumber) + "\n";
         }
+        text += errMsg.length() > 0 ? errMsg : fullError;
+        ErrorPage::show(tftInstance, "JS EXCEPTION!", text);
     }
     duk_pop(ctx); // pop result or error
 }
@@ -423,28 +344,7 @@ void HarixKernel::runFile(const char* filePath) {
     ctx = duk_create_heap(my_alloc, my_realloc, my_free, nullptr, my_fatal);
     if (!ctx) {
         printToAllSerials("Failed to create Duktape heap for app.\n");
-        if (tftInstance) {
-            tftInstance->fillScreen(TFT_RED);
-            tftInstance->setTextColor(TFT_WHITE, TFT_RED);
-            tftInstance->drawString("Out Of Ram Error", 10, 20, 4);
-            tftInstance->drawString("Please turn off WiFi in", 10, 60, 2);
-            tftInstance->drawString("setting to free the ram", 10, 80, 2);
-            tftInstance->drawString("and make this app running", 10, 100, 2);
-            
-            // Draw an 'X' to close
-            int16_t closeX = tftInstance->width() - 40;
-            tftInstance->fillRoundRect(closeX, 0, 40, 30, 5, TFT_WHITE);
-            tftInstance->setTextColor(TFT_RED, TFT_WHITE);
-            tftInstance->drawString("X", closeX + 15, 8, 2);
-            
-            uint16_t tx, ty;
-            while(true) {
-                if (TouchDriver::getTouch(&tx, &ty)) {
-                    if (tx >= closeX && ty <= 40) break;
-                }
-                delay(50);
-            }
-        }
+        ErrorPage::showOutOfMemory(tftInstance);
         return; // Soft exit back to OS
     }
 

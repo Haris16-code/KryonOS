@@ -2961,6 +2961,12 @@ bool JSBindings::promptEnableGPSMasterSwitch() {
                 return false;
             }
         }
+        const BoardKey key = getKeyInput();
+        if (key == BOARD_KEY_ENTER || key == BOARD_KEY_ESC || key == BOARD_KEY_BACK) {
+            tft->fillRect(boxX, boxY, boxW, boxH, TFT_BLACK);
+            if (key == BOARD_KEY_ENTER) GPSEngine::setMasterEnabled(true);
+            return key == BOARD_KEY_ENTER;
+        }
         delay(20);
         esp_task_wdt_reset();
     }
