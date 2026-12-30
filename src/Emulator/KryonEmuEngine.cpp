@@ -638,31 +638,38 @@ void KryonEmuEngine::emuTaskFn(void* param) {
 
 bool KryonEmuEngine::start() {
     if (m_state != EMU_STATE_LOADED && m_state != EMU_STATE_PAUSED) return false;
+    const EmuState before = m_state;
     DisplayLock::start();
     JSBindings::waitForDisplay();
     m_state = EMU_STATE_RUNNING;
     m_displayBusy = false;
+    if (startTasks()) return true;
 
+    Serial.println("[KryonEMU] Too little internal memory for the tasks of the game");
+    pause(); // one of the two may have started: it ends here
+    m_state = before;
+    DisplayLock::stop();
+    return false;
+}
+
+bool KryonEmuEngine::startTasks() {
 #if !defined(KRYONOS_DISABLE_J2ME)
     if (m_j2meActive) {
         m_j2meCtx.stopReq = false;
-        if (!m_emuTaskHandle) {
-            xTaskCreatePinnedToCore(emuTaskFn, "kryonEmuJ2me", 20480, this, 1, &m_emuTaskHandle, 1);
-        }
-        return true;
+        return m_emuTaskHandle ||
+               xTaskCreatePinnedToCore(emuTaskFn, "kryonEmuJ2me", 20480, this, 1, &m_emuTaskHandle, 1) == pdPASS;
     }
 #endif
 
     // Core 0: Asynchronous Internal-SRAM Strip Display Blit Task (priority 1)
-    if (!m_displayTaskHandle) {
-        xTaskCreatePinnedToCore(displayTaskFn, "kryonEmuDisp", 4096, this, 1, &m_displayTaskHandle, 0);
+    if (!m_displayTaskHandle &&
+        xTaskCreatePinnedToCore(displayTaskFn, "kryonEmuDisp", 4096, this, 1, &m_displayTaskHandle, 0) != pdPASS) {
+        return false;
     }
 
     // Core 1: Real-Time Game Boy CPU + APU + I2S Audio Pacing Task (priority 1, shares Core 1 fairly with JS controls)
-    if (!m_emuTaskHandle) {
-        xTaskCreatePinnedToCore(emuTaskFn, "kryonEmu", 6144, this, 1, &m_emuTaskHandle, 1);
-    }
-    return true;
+    return m_emuTaskHandle ||
+           xTaskCreatePinnedToCore(emuTaskFn, "kryonEmu", 6144, this, 1, &m_emuTaskHandle, 1) == pdPASS;
 }
 
 void KryonEmuEngine::pause() {
