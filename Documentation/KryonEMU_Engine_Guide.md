@@ -49,7 +49,8 @@ All methods are accessible under the global `KryonEmu` object or via `System.emu
 - **Description:** Halts emulation, automatically flushes battery-backed SRAM to `.sav`, and frees PSRAM memory.
 
 #### `KryonEmu.start()`
-- **Returns:** `Boolean` - Launches the background FreeRTOS emulation worker task on Core 1.
+- **Description:** Launches the background FreeRTOS emulation worker task on Core 1.
+- **Returns:** `Boolean` - `false` if no game is loaded, or if there is too little internal memory for the task. WiFi and Bluetooth take a lot of it.
 
 #### `KryonEmu.pause()` / `KryonEmu.resume()`
 - **Description:** Halts or resumes CPU/PPU execution while keeping the display glass frame intact.

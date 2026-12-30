@@ -217,9 +217,12 @@ static bool showNativeConfirmDialog(TFT_eSPI* tft, const char* title, const Stri
             }
         }
         wasTouched = touched;
+        const BoardKey key = getKeyInput();
+        if (key == BOARD_KEY_ENTER) { result = true; break; }
+        if (key == BOARD_KEY_ESC || key == BOARD_KEY_BACK || isBackButtonPressed()) break;
         delay(20);
     }
-    while (TouchDriver::getTouch(&tx, &ty)) { delay(10); esp_task_wdt_reset(); }
+    TouchDriver::waitForRelease();
     tft->setTextDatum(prevDatum);
     return result;
 }

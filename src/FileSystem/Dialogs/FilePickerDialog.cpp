@@ -3,6 +3,7 @@
 #include "../../Settings/TouchDriver.h"
 #include "../../Keyboard/MyKeyboard.h"
 #include "../../Runtime/JSBindings.h"
+#include "../../Hal/Boards/Board.h"
 #include <esp_heap_caps.h>
 #include <esp_task_wdt.h>
 #include <algorithm>
@@ -347,9 +348,41 @@ String FilePickerDialog::show(TFT_eSPI* tft, const FilePickerOptions& options) {
     uint32_t lastTouchTime = 0;
     bool wasTouched = false;
 
+    auto openFolder = [&](const String& path) {
+        currentPath = path;
+        scanDirectory(currentPath, options, items);
+        currentPage = 0;
+        selectedIdx = -1;
+        render(tft, currentPath, items, currentPage, selectedIdx, options);
+    };
+    auto openOtherDrive = [&]() {
+        const bool toCard = !currentPath.startsWith("/sd");
+        if (toCard && !FileSystem::isSDMounted()) FileSystem::mountSD();
+        openFolder(toCard ? "/sd" : "/local");
+    };
+
     // 3. Modal FreeRTOS Loop
     while (isOpen) {
         esp_task_wdt_reset();
+
+        // Without a touch screen: up and down choose, left and right change the drive, Enter opens a folder or takes the
+        // file (with nothing chosen: the folder that is shown), Esc closes
+        const BoardKey key = getKeyInput();
+        if (key == BOARD_KEY_ESC || key == BOARD_KEY_BACK || isBackButtonPressed()) break;
+        if ((key == BOARD_KEY_UP || key == BOARD_KEY_DOWN) && !items.empty()) {
+            selectedIdx = constrain(selectedIdx + (key == BOARD_KEY_DOWN ? 1 : -1), 0, (int)items.size() - 1);
+            currentPage = selectedIdx / itemsPerPage;
+            render(tft, currentPath, items, currentPage, selectedIdx, options);
+        } else if ((key == BOARD_KEY_LEFT || key == BOARD_KEY_RIGHT) && options.allowDrives) {
+            openOtherDrive();
+        } else if (key == BOARD_KEY_ENTER) {
+            if (selectedIdx >= 0 && items[selectedIdx].isDir) {
+                openFolder(items[selectedIdx].fullPath);
+            } else if (selectedIdx >= 0 || options.isDirectoryPicker) {
+                resultPath = (selectedIdx >= 0) ? items[selectedIdx].fullPath : currentPath;
+                break;
+            }
+        }
 
         bool isTouched = TouchDriver::getTouch(&tx, &ty);
         bool tapEdge = (isTouched && !wasTouched);
@@ -367,18 +400,7 @@ String FilePickerDialog::show(TFT_eSPI* tft, const FilePickerOptions& options) {
 
             // B. Drive Switcher Button (x: 32..86, y: 4..28)
             if (options.allowDrives && tx >= 32 && tx <= 86 && ty <= 30) {
-                if (currentPath.startsWith("/sd")) {
-                    currentPath = "/local";
-                } else {
-                    if (!FileSystem::isSDMounted()) {
-                        FileSystem::mountSD();
-                    }
-                    currentPath = "/sd";
-                }
-                scanDirectory(currentPath, options, items);
-                currentPage = 0;
-                selectedIdx = -1;
-                render(tft, currentPath, items, currentPage, selectedIdx, options);
+                openOtherDrive();
             }
 
             // C. File Item Tap
@@ -391,11 +413,7 @@ String FilePickerDialog::show(TFT_eSPI* tft, const FilePickerOptions& options) {
 
                     if (clickedItem.isDir) {
                         // Directory traversal
-                        currentPath = clickedItem.fullPath;
-                        scanDirectory(currentPath, options, items);
-                        currentPage = 0;
-                        selectedIdx = -1;
-                        render(tft, currentPath, items, currentPage, selectedIdx, options);
+                        openFolder(clickedItem.fullPath);
                     } else {
                         // File selection
                         if (selectedIdx == clickedIdx) {
@@ -479,11 +497,7 @@ String FilePickerDialog::show(TFT_eSPI* tft, const FilePickerOptions& options) {
         bgSnapshot = nullptr;
     }
 
-    // Flush touch queue before returning control to caller
-    while (TouchDriver::getTouch(&tx, &ty)) {
-        delay(10);
-        esp_task_wdt_reset();
-    }
+    TouchDriver::waitForRelease();
 
     return resultPath;
 }

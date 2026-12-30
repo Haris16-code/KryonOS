@@ -1398,3 +1398,32 @@ void InstallerUI::handleTouch(uint16_t x, uint16_t y) {
         return;
     }
 }
+
+void InstallerUI::handleKey(uint8_t key) { // touches the button that belongs to the key
+    const int w = tftInstance->width();
+    const int h = tftInstance->height();
+    const bool back = (key == BOARD_KEY_ESC || key == BOARD_KEY_BACK || key == BOARD_KEY_DEL);
+    const bool enter = (key == BOARD_KEY_ENTER);
+
+    if (showActionDialog) { // its buttons are in one row: Enter takes the first one, back the last one
+        const int boxW = min(280, w - 24);
+        int boxH = min(170, h - 36);
+        if (installState == 2) boxH = min(200, h - 36);
+        else if (installState == 3 || installState == 5) boxH = min(220, h - 20);
+        const int y = (h + boxH) / 2 - 30;
+        if (installState == 2) {
+            if (enter || back) handleTouch(w / 2, y); // the only one is "OK"
+        } else if (enter) {
+            handleTouch((w - boxW) / 2 + 30, y);
+        } else if (back) {
+            handleTouch((w + boxW) / 2 - 30, y);
+        }
+        return;
+    }
+
+    const int column = (w - 10) / 4; // UP, DN, SEL and BACK at the bottom
+    if (key == BOARD_KEY_UP) handleTouch(5 + column / 2, h - 20);
+    else if (key == BOARD_KEY_DOWN) handleTouch(5 + column + column / 2, h - 20);
+    else if (enter) handleTouch(5 + 2 * column + column / 2, h - 20);
+    else if (back) handleTouch(5 + 3 * column + column / 2, h - 20);
+}

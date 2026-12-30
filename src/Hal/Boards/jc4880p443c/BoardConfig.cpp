@@ -5,9 +5,12 @@
 #include "../common/ChargerDetection.h"
 #include "../../Audio/ES8311.h"
 #include <SD_MMC.h>
+#include <esp_hosted_os_abstraction.h>
 #include <esp_intr_alloc.h>
 #include <esp_memory_utils.h>
+#include <esp_wifi.h>
 #include <soc/interrupts.h>
+#include <WiFi.h>
 #include <Wire.h>
 #include "../../Touch/GT911.h"
 
@@ -106,6 +109,118 @@ extern "C" esp_err_t __wrap_esp_intr_alloc_intrstatus(int source, int flags, uin
     }
 #endif
     return __real_esp_intr_alloc_intrstatus(source, flags, statusRegister, statusMask, handler, argument, handle);
+}
+
+// ============================================================
+// THE LINK TO THE ESP32-C6: WI-FI AND BLUETOOTH
+// ============================================================
+// The driver of this link (ESP-Hosted 2.12.11, a part of the Arduino core) takes 128 KB of internal memory, 88 KB of it for two pools of
+// buffers. It forgets one of the pools whenever the link is closed. And with too little memory it reports no error: it stops the board, or
+// tries again forever. So Bluetooth could be switched on only once, and not at all while Wi-Fi was on. The linker sends these calls of the
+// driver through here (see jc4880p443c.ini): the pools go into the PSRAM, all of them are given back, and a start that cannot succeed is refused.
+static const size_t LINK_BYTES = 42000; // internal memory for the link, which Wi-Fi and Bluetooth share,
+static const size_t BLUETOOTH_BYTES = 35000; // and for each of them
+static const size_t WIFI_BYTES = 21000;
+static const size_t SPARE_BYTES = 8000;
+
+static bool hasMemoryFor(const char* radio, size_t bytes) {
+    bytes += SPARE_BYTES;
+    if (!hostedIsInitialized()) bytes += LINK_BYTES; // the first of the two opens the link
+    const size_t free = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+    if (free >= bytes) return true;
+    Serial.printf("[Board JC4880P443C] Not enough memory for %s: %u of %u bytes\n", radio, (unsigned)free, (unsigned)bytes);
+    return false;
+}
+
+extern "C" bool __real_hostedInitBLE(void);
+extern "C" bool __wrap_hostedInitBLE(void) { return hasMemoryFor("Bluetooth", BLUETOOTH_BYTES) && __real_hostedInitBLE(); }
+
+// The driver copies each packet that arrives into a block of its own. While a program does not read them, they take up to 64 KB, and without
+// memory for one more the driver stops the board. So these blocks come from the PSRAM, too.
+static void* blockForPacket(size_t bytes) {
+    void* block = (bytes >= 512) ? heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM) : nullptr;
+    return block ? block : malloc(bytes);
+}
+
+extern "C" bool __real_hostedInitWiFi(void);
+extern "C" bool __wrap_hostedInitWiFi(void) {
+    g_hosted_osi_funcs._h_malloc = blockForPacket;
+    return hasMemoryFor("Wi-Fi", WIFI_BYTES) && __real_hostedInitWiFi();
+}
+
+struct LinkPoolConfig { // the driver's hosted_mempool_config_t
+    void* memory;
+    size_t memoryBytes;
+    size_t blocks;
+    size_t blockBytes;
+    int alignment;
+    void* (*allocate)(size_t bytes, int kind);
+    void* (*allocateCleared)(size_t count, size_t bytes, int kind);
+    void* (*fill)(void* memory, int value, size_t bytes);
+    void (*release)(void* memory);
+};
+static void* s_linkPools[4] = {}; // those that the driver has not given back
+
+extern "C" void* __real_hosted_mempool_create(LinkPoolConfig* wanted);
+extern "C" void* __wrap_hosted_mempool_create(LinkPoolConfig* wanted) {
+    static const size_t LINE = CONFIG_CACHE_L2_CACHE_LINE_SIZE; // the SDIO controller reads and writes the PSRAM itself, past the cache:
+    LinkPoolConfig config = *wanted; // no block may share a line of it with another one
+    config.blockBytes = (config.blockBytes + LINE - 1) / LINE * LINE;
+    config.allocate = [](size_t bytes, int) { return heap_caps_aligned_alloc(LINE, bytes, MALLOC_CAP_SPIRAM); };
+    void* pool = __real_hosted_mempool_create(&config);
+    for (void*& place : s_linkPools) {
+        if (place) continue;
+        place = pool;
+        break;
+    }
+    return pool;
+}
+
+extern "C" void __real_hosted_mempool_destroy(void* pool);
+extern "C" void __wrap_hosted_mempool_destroy(void* pool) {
+    for (void*& place : s_linkPools) {
+        if (place == pool) place = nullptr;
+    }
+    __real_hosted_mempool_destroy(pool);
+}
+
+extern "C" int __real_esp_hosted_deinit(void);
+extern "C" int __wrap_esp_hosted_deinit(void) {
+    const int result = __real_esp_hosted_deinit();
+    for (void* pool : s_linkPools) {
+        if (pool) __wrap_hosted_mempool_destroy(pool); // nothing uses it any more: the driver's tasks have ended
+    }
+    return result;
+}
+
+// ============================================================
+// JOINING A WI-FI NETWORK
+// ============================================================
+// The ESP32-C6 of these boards comes with a firmware (ESP-Hosted 2.3.0) that puts the settings of a new network into use twice: when they
+// arrive, and again as soon as the connection stands. For that it disconnects. The Arduino core takes this for our own wish and gives up,
+// so the first attempt with a network failed. The firmware is repaired since ESP-Hosted 2.6.5, and this does it no harm.
+static volatile bool s_joins = false; // a network's settings are at the ESP32-C6, and nobody has asked to disconnect since
+
+static void connectAgain(arduino_event_id_t, arduino_event_info_t info) {
+    if (!s_joins || info.wifi_sta_disconnected.reason != WIFI_REASON_ASSOC_LEAVE) return;
+    s_joins = false;
+    esp_wifi_connect();
+}
+
+extern "C" esp_err_t __real_esp_wifi_set_config(wifi_interface_t interface, wifi_config_t* config);
+extern "C" esp_err_t __wrap_esp_wifi_set_config(wifi_interface_t interface, wifi_config_t* config) {
+    const esp_err_t result = __real_esp_wifi_set_config(interface, config);
+    if (interface != WIFI_IF_STA || result != ESP_OK) return result;
+    static bool listens = false;
+    if (!listens) listens = WiFi.onEvent(connectAgain, ARDUINO_EVENT_WIFI_STA_DISCONNECTED) != 0;
+    s_joins = true;
+    return __real_esp_wifi_set_config(interface, config); // now it sees that they are in use already, unless it was in another network before
+}
+
+extern "C" esp_err_t __real_esp_wifi_disconnect(void);
+extern "C" esp_err_t __wrap_esp_wifi_disconnect(void) {
+    s_joins = false;
+    return __real_esp_wifi_disconnect();
 }
 
 // ============================================================

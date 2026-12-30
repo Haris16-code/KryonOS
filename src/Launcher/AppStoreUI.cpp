@@ -46,6 +46,7 @@ bool AppStoreUI::isUpdateMode = false;
 AppStoreItem* AppStoreUI::catalogApps = nullptr;
 int  AppStoreUI::catalogCount = 0;
 bool AppStoreUI::catalogLoaded = false;
+bool AppStoreUI::needsRescan = false;
 
 String AppStoreUI::allCategories[APPSTORE_MAX_CATEGORIES];
 int AppStoreUI::allCategoryCount = 0;
@@ -196,6 +197,14 @@ void AppStoreUI::cleanupDir(const String& dirPath) {
 void AppStoreUI::draw() {
     if (!tftInstance) return;
     ensureCatalogAllocated();
+    if (catalogLoaded && needsRescan) {
+        tftInstance->fillScreen(TFT_BLACK);
+        tftInstance->setTextColor(TFT_WHITE, TFT_BLACK);
+        tftInstance->setTextDatum(MC_DATUM);
+        tftInstance->drawString("Checking installed apps...", tftInstance->width() / 2, tftInstance->height() / 2, 2);
+        scanInstalledApps();
+        rebuildFilterList();
+    }
 
     if (storeState == 0) {
         if (!catalogLoaded) {
@@ -343,6 +352,10 @@ static bool downloadWithClient(HTTPClient& http, WiFiClientSecure& secureClient,
             file.close();
             http.end();
             kryon_notifyLauncherActivity();
+            if (downloaded < totalLen) {
+                dialogMessage = "Connection lost.\nPlease try again.";
+                return false;
+            }
             return true;
         } else {
             char tlsErrBuf[128] = {0};
@@ -406,8 +419,8 @@ bool AppStoreUI::downloadFile(const String& url, const String& destPath, const S
         return false;
     }
 
+    EndsWhenSilent<WiFiClientSecure> secureClient;
     HTTPClient http;
-    WiFiClientSecure secureClient;
     return downloadWithClient(http, secureClient, false, url, destPath,
                               modalMode, outCancelFlag, baseBytes, totalBytes,
                               appName, fileIdx, totalFiles, curPath, verifiedFlags,
@@ -447,8 +460,8 @@ bool AppStoreUI::fetchRootAndCategories() {
         return false;
     }
 
+    EndsWhenSilent<WiFiClientSecure> secureClient;
     HTTPClient http;
-    WiFiClientSecure secureClient;
     TLSHelper::configureTLS(secureClient, INDEX_URL);
 
     {
@@ -658,20 +671,36 @@ bool AppStoreUI::fetchRootAndCategories() {
     return true;
 }
 
+void AppStoreUI::requestRescan() {
+    needsRescan = true;
+}
+
 void AppStoreUI::scanInstalledApps() {
+    needsRescan = false;
+    // Each folder is read once: to ask for every app of the catalog by itself takes nearly a second
+    String folders[2];
+    for (int fsIdx = 0; fsIdx < 2; fsIdx++) {
+        if (fsIdx == 0 && !FileSystem::isSDMounted()) continue;
+        File dir = FileSystem::openFile(fsIdx == 0 ? "/sd/apps" : "/local/apps");
+        if (!dir) continue;
+        for (String name = dir.getNextFileName(); name.length() > 0; name = dir.getNextFileName()) folders[fsIdx] += name + "/";
+        folders[fsIdx].toLowerCase();   // an SD card does not tell capitals from small letters
+    }
+
     for (int c = 0; c < catalogCount; c++) {
         catalogApps[c].installed = false;
         catalogApps[c].installedVersion[0] = '\0';
         catalogApps[c].hasUpdate = false;
 
         String pkg = String(catalogApps[c].packageName);
+        String folder = "/" + pkg + "/";
+        folder.toLowerCase();
         for (int fsIdx = 0; fsIdx < 2; fsIdx++) {
-            if (fsIdx == 0 && !FileSystem::isSDMounted()) continue;
+            if (folders[fsIdx].indexOf(folder) < 0) continue;
             String base = (fsIdx == 0 ? "/sd/apps/" : "/local/apps/") + pkg + "/";
-            String jsonPath = base + "app.json";
-            if (!FileSystem::exists(jsonPath.c_str())) continue;
+            String jsonStr = FileSystem::readTextFile((base + "app.json").c_str());
+            if (jsonStr.length() == 0) continue;
 
-            String jsonStr = FileSystem::readTextFile(jsonPath.c_str());
             catalogApps[c].installed = true;
             copyStr(catalogApps[c].installedVersion, sizeof(catalogApps[c].installedVersion),
                     FileSystem::parseJsonValue(jsonStr, "version").c_str());
@@ -681,8 +710,8 @@ void AppStoreUI::scanInstalledApps() {
                 mainEntry = (strcmp(catalogApps[c].runtime, "wamr") == 0) ? "main.wasm" : "main.js";
             }
             String mainPath = base + mainEntry;
-            if (catalogApps[c].appSha256[0] != '\0' && FileSystem::exists(mainPath.c_str())) {
-                String localHash = CryptoEngine::sha256File(mainPath.c_str());
+            if (catalogApps[c].appSha256[0] != '\0') {
+                String localHash = CryptoEngine::sha256File(mainPath.c_str());   // empty if there is no such file
                 if (localHash.length() > 0 && !localHash.equalsIgnoreCase(catalogApps[c].appSha256)) {
                     catalogApps[c].hasUpdate = true;
                 }
@@ -788,8 +817,8 @@ bool AppStoreUI::loadAppDetails(int catIdx) {
     String catUrl  = getCategoryUrl(item);
     String metaUrl = getMetaUrl(item);
 
+    EndsWhenSilent<WiFiClientSecure> secureClient;
     HTTPClient http;
-    WiFiClientSecure secureClient;
     TLSHelper::configureTLS(secureClient, metaUrl.length() > 0 ? metaUrl : catUrl);
 
     selectedFileCount = 0;
@@ -1351,8 +1380,8 @@ bool AppStoreUI::installSingleAppDirect(int catIdx, bool useInstallerUI, bool fo
     uint32_t cancelFlag = 0;
     lastDrawnState = -1;
 
+    EndsWhenSilent<WiFiClientSecure> secureClient;
     HTTPClient http;
-    WiFiClientSecure secureClient;
     TLSHelper::configureTLS(secureClient, String(item.baseUrl));
 
     for (int i = 0; i < selectedFileCount; i++) {

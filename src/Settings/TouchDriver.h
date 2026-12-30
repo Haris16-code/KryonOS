@@ -60,6 +60,8 @@ public:
     static void init(TFT_eSPI *tft);
     static bool getTouch(uint16_t *x, uint16_t *y, uint16_t threshold = 600);
     static bool getTouchRaw(uint16_t *x, uint16_t *y);
+    // Until neither a finger nor the back button is down: what has closed a dialog does nothing in the page behind it
+    static void waitForRelease();
     static void calibrateTouch(uint16_t *parameters, uint32_t color_fg, uint32_t color_bg, uint8_t size = 15);
     static void setTouch(uint16_t *parameters);
 

@@ -1,6 +1,7 @@
 #include "ImageRenderer.h"
 #include "../../FileSystem/FileSystem.h"
 #include "../../Runtime/JSBindings.h"
+#include "../../Kernel/Services/NotificationManager.h"
 #include <TJpg_Decoder.h>
 #include <PNGdec.h>
 #include <vector>
@@ -51,6 +52,7 @@ static bool tjpgOutputCallback(int16_t x, int16_t y, uint16_t w, uint16_t h, uin
         sp->pushImage(drawX, drawY, w, h, bitmap);
     } else {
         tft.pushImage(drawX, drawY, w, h, bitmap);
+        if (TFT_eSprite* shadow = NotificationManager::shadowFrom(drawY)) shadow->pushImage(drawX, drawY, w, h, bitmap);
     }
     return true;
 }
@@ -106,6 +108,16 @@ static void pushNativeLine(TFT_eSprite* sp, int x, int y, int w, uint16_t* pixel
         tft.setSwapBytes(true);
         tft.pushImage(x, y, w, 1, pixels);
         tft.setSwapBytes(oldSwap);
+        if (TFT_eSprite* shadow = NotificationManager::shadowFrom(y)) pushNativeLine(shadow, x, y, w, pixels);
+    }
+}
+
+static void drawNativePixel(TFT_eSprite* sp, int x, int y, uint16_t color) {
+    if (sp) {
+        sp->drawPixel(x, y, color);
+    } else {
+        tft.drawPixel(x, y, color);
+        if (TFT_eSprite* shadow = NotificationManager::shadowFrom(y)) shadow->drawPixel(x, y, color);
     }
 }
 
@@ -150,14 +162,12 @@ static int pngDrawCallback(PNGDRAW *pDraw) {
 
             uint16_t fgColor = tft.color565(pPix[i * 4], pPix[i * 4 + 1], pPix[i * 4 + 2]);
             if (a == 255) {
-                if (sp) sp->drawPixel(px, drawY, fgColor);
-                else tft.drawPixel(px, drawY, fgColor);
+                drawNativePixel(sp, px, drawY, fgColor);
             } else {
                 // Read background pixel for true alpha blending
                 uint16_t bgColor = sp ? sp->readPixel(px, drawY) : tft.readPixel(px, drawY);
                 uint16_t blended = blendRGB565(fgColor, bgColor, a);
-                if (sp) sp->drawPixel(px, drawY, blended);
-                else tft.drawPixel(px, drawY, blended);
+                drawNativePixel(sp, px, drawY, blended);
             }
         }
     } else {
@@ -174,9 +184,7 @@ static int pngDrawCallback(PNGDRAW *pDraw) {
             bool isOpaque = (mask[i >> 3] & (0x80 >> (i & 7))) != 0;
             if (!isOpaque) continue;
 
-            uint16_t fgColor = lineBuffer[i];
-            if (sp) sp->drawPixel(px, drawY, fgColor);
-            else tft.drawPixel(px, drawY, fgColor);
+            drawNativePixel(sp, px, drawY, lineBuffer[i]);
         }
     }
     return 1;

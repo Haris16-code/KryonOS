@@ -27,7 +27,7 @@ public:
     bool load(const char* coreId, const char* romPath, const char* options = nullptr);
     bool loadBuffer(const char* coreId, const uint8_t* buffer, size_t size, const char* options = nullptr);
     void unload();
-    bool start();
+    bool start(); // false: no game is loaded, or there is too little internal memory for its tasks
     void pause();
     void resume();
     void reset(bool hardReset = false);
@@ -129,8 +129,10 @@ private:
     KryonEmuEngine();
     ~KryonEmuEngine();
 
+    bool startTasks();
     void applyCheats();
     void renderFrameToDisplay();
+    void showFrameOfGame();
     void scaleAndBlitScanline(uint8_t line);
     String getSavePath(const char* slotOrPath, const char* ext);
     static void emuTaskFn(void* param);

@@ -21,6 +21,7 @@
 #include "Launcher/HelpCenterUI.h"
 #include "Settings/TouchDriver.h"
 #include "Kernel/Services/NotificationManager.h"
+#include "Kernel/Services/Network/TLSHelper.h"
 #include "Kernel/Services/KryonCloud/KryonCloudManager.h"
 #include "Kernel/Services/KryonCloud/KryonCloudUI.h"
 #if !defined(KRYONOS_DISABLE_OTA)
@@ -149,6 +150,7 @@ void setup() {
     initHardware();
     initDisplay();
     TouchDriver::init(&tft);
+    JSBindings::setTFT(&tft); // the settings ask about the home screen through it, also before the first app
 
     int16_t bootCX = tft.width() / 2;
     int16_t bootCY = tft.height() / 2;
@@ -176,6 +178,7 @@ void setup() {
     TimeManager::init();
     
     // Initialize Web Manager (Only if not disabled)
+    TLSHelper::begin();
     if (!FileSystem::exists("/local/nowifi.txt")) {
         tft.fillScreen(TFT_BLACK);
         tft.drawString("Connecting WiFi...", bootCX, bootCY, 2);
@@ -246,7 +249,7 @@ void setup() {
 #endif
     
     // Check for updates & send zero-auth telemetry ping on boot
-    if (currentState == STATE_LAUNCHER && WiFi.status() == WL_CONNECTED) {
+    if (currentState == STATE_LAUNCHER && WiFiManager::hasInternet()) {
 #if !defined(KRYONOS_DISABLE_OTA)
         Serial.println("DEBUG: Checking for updates...");
         if (SettingsUI::checkUpdateSilent()) {
@@ -322,9 +325,6 @@ static void handleHardwareNavigation(BoardKey bk) {
 
     int16_t sw = tft.width();
     int16_t sh = tft.height();
-    int footerH = 30;
-    int footerY = sh - footerH - 5;
-    int midFooterY = footerY + footerH / 2;
 
     if (currentState == STATE_LAUNCHER) {
         LauncherUI::handleKey((uint8_t)bk);
@@ -361,24 +361,9 @@ static void handleHardwareNavigation(BoardKey bk) {
     } else if (currentState == STATE_APP_STORE) {
         AppStoreUI::handleKey((uint8_t)bk);
     } else if (currentState == STATE_INSTALLER) {
-        int colW = (sw - 10) / 4;
-        if (bk == BOARD_KEY_UP) {
-            InstallerUI::handleTouch(5 + colW / 2, midFooterY);
-        } else if (bk == BOARD_KEY_DOWN) {
-            InstallerUI::handleTouch(5 + colW + colW / 2, midFooterY);
-        } else if (bk == BOARD_KEY_ENTER) {
-            InstallerUI::handleTouch(5 + 2 * colW + colW / 2, midFooterY);
-        } else if (bk == BOARD_KEY_ESC || bk == BOARD_KEY_BACK || bk == BOARD_KEY_DEL) {
-            InstallerUI::handleTouch(5 + 3 * colW + colW / 2, midFooterY);
-        }
+        InstallerUI::handleKey((uint8_t)bk);
     } else if (currentState == STATE_HELP_CENTER) {
-        if (bk == BOARD_KEY_UP) {
-            HelpCenterUI::handleTouch(sw / 2, 70);
-        } else if (bk == BOARD_KEY_DOWN) {
-            HelpCenterUI::handleTouch(sw / 2, 150);
-        } else if (bk == BOARD_KEY_ESC || bk == BOARD_KEY_BACK || bk == BOARD_KEY_DEL) {
-            HelpCenterUI::handleTouch(sw - 20, midFooterY);
-        }
+        HelpCenterUI::handleKey((uint8_t)bk);
     } else if (currentState == STATE_WEB_APP) {
         if (bk == BOARD_KEY_ESC || bk == BOARD_KEY_BACK || bk == BOARD_KEY_DEL) {
             currentState = STATE_SETTINGS;

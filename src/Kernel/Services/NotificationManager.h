@@ -48,13 +48,27 @@ public:
     static const int16_t SHADOW_H = 64;
 
     static void init();
+    static void begin(TFT_eSPI* tft); // An app starts. The screen is black.
+    static void end();                // It has ended: clears all notifications and frees the memory.
     static int post(const String& title, const String& message, const String& iconStr = "info", uint32_t durationMs = 3000, bool playSound = false);
     static bool dismiss(uint32_t id);
     static void clearAll();
-    static void updateAndRender(TFT_eSPI* tft, bool drawDirect = true);
-    static void compositeAndPush(TFT_eSPI* tft, TFT_eSprite* srcSpr, int16_t dstX, int16_t dstY);
+    static void updateAndRender(TFT_eSPI* tft);
+    static void wait(TFT_eSPI* tft, uint32_t ms); // delay() for apps: the card goes on moving meanwhile
     static bool hasActiveNotification();
+
+    // The card slides over whatever the app shows, and that has to come back behind it. So the shadow sprite always holds
+    // the top SHADOW_H rows of the screen. Everything that is drawn directly to the display is drawn into it as well.
     static TFT_eSprite* getShadowSprite(TFT_eSPI* tft = nullptr);
+    // The same for something whose first row is "top". nullptr: nothing to do, because it is further down or no app runs.
+    // On a board without PSRAM the sprite may not exist either. It takes 40 KB, and this function does not create it.
+    static TFT_eSprite* shadowFrom(int32_t top);
+
+    // A frame of w x h pixels is about to be sent to x, y on the display: keeps the part that the card covers, then draws
+    // the card into the frame. So it has to be a copy, not the sprite in which the app draws its next picture.
+    static void compositeInto(uint16_t* frame, int16_t x, int16_t y, int16_t w, int16_t h);
+    // Sends a sprite (or its first rows) with the card over it. The sprite itself is unchanged afterwards.
+    static void compositeAndPush(TFT_eSPI* tft, TFT_eSprite* srcSpr, int16_t dstX, int16_t dstY, int16_t rows = 0);
 
 private:
     static NotificationItem s_queue[MAX_NOTIFICATIONS];
@@ -63,15 +77,20 @@ private:
     static TFT_eSPI* s_lastTft;
     static TFT_eSprite* s_cardSprite;
     static TFT_eSprite* s_shadowSprite;
-    static uint16_t* s_savedBg;
-    static bool s_bgCaptured;
+    static bool s_drawnOver; // the app may have drawn over the card
+
+    // Pixels in memory and their place on the screen. From one row to the next it is "stride" pixels.
+    struct Picture {
+        uint16_t* pixels;
+        int16_t x, y, w, h, stride;
+    };
 
     static void ensureSprites(TFT_eSPI* tft);
-    static void captureBackground();
-    static void restoreBgRegion(TFT_eSPI* tft, int16_t y, int16_t h);
-    static void restoreBgFull(TFT_eSPI* tft);
+    static Picture card();
+    static Picture belowCard();
+    static void copyCommonPart(const Picture& from, const Picture& to);
+    static void drawRows(TFT_eSPI* tft, int16_t from, int16_t to);
     static void renderSpriteContent(const NotificationItem& item);
-    static void pushCardToScreen(TFT_eSPI* tft, int16_t y);
     static void advanceQueue(TFT_eSPI* tft);
 };
 

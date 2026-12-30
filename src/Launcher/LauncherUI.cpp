@@ -1,4 +1,5 @@
 #include "LauncherUI.h"
+#include "AppStoreUI.h"
 #include "SystemIcons.h"
 #include "SystemApps/Browser/BrowserApp.h"
 #include "SystemApps/Browser/BrowserWasm.h"
@@ -334,6 +335,7 @@ static uint16_t pickAccentColor(const String& name) {
 // ============================================================================
 void LauncherUI::requestRescan() {
     needsRescan = true;
+    AppStoreUI::requestRescan();   // it shows for each app whether it is installed
 }
 
 void LauncherUI::init(TFT_eSPI *tft) {

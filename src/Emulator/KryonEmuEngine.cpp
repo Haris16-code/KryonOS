@@ -1,5 +1,7 @@
 #include "KryonEmuEngine.h"
 #include "../Hal/Audio/AudioEngine.h"
+#include "../Hal/Graphics/DisplayLock.h"
+#include "../Runtime/JSBindings.h"
 #include <esp_heap_caps.h>
 #include "../FileSystem/SDCard.h"
 #include <LittleFS.h>
@@ -545,9 +547,11 @@ void KryonEmuEngine::unload() {
     if (m_j2meActive) {
         m_j2meCtx.stopReq = true;
     }
+#endif
     if (m_state == EMU_STATE_RUNNING || m_state == EMU_STATE_PAUSED) {
-        pause();
+        pause(); // waits until the game has stopped using the display, the sound and its memory
     }
+#if !defined(KRYONOS_DISABLE_J2ME)
     if (m_j2meActive) {
         int timeout = 300;
         while (m_emuTaskHandle && timeout-- > 0) {
@@ -557,6 +561,7 @@ void KryonEmuEngine::unload() {
         m_j2meActive = false;
     }
 #endif
+    DisplayLock::stop();
 
     emuCloseAudioHardware();
 
@@ -588,7 +593,7 @@ void KryonEmuEngine::displayTaskFn(void* param) {
         if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(50)) > 0) {
             if (engine->m_state != EMU_STATE_RUNNING) break;
             engine->m_displayBusy = true;
-            engine->renderFrameToDisplay();
+            engine->showFrameOfGame();
             engine->m_displayBusy = false;
             // Yield >= 2ms to IDLE0 on Core 0 so Task Watchdog & WiFi/system tasks run smoothly
             vTaskDelay(pdMS_TO_TICKS(2));
@@ -633,29 +638,38 @@ void KryonEmuEngine::emuTaskFn(void* param) {
 
 bool KryonEmuEngine::start() {
     if (m_state != EMU_STATE_LOADED && m_state != EMU_STATE_PAUSED) return false;
+    const EmuState before = m_state;
+    DisplayLock::start();
+    JSBindings::waitForDisplay();
     m_state = EMU_STATE_RUNNING;
     m_displayBusy = false;
+    if (startTasks()) return true;
 
+    Serial.println("[KryonEMU] Too little internal memory for the tasks of the game");
+    pause(); // one of the two may have started: it ends here
+    m_state = before;
+    DisplayLock::stop();
+    return false;
+}
+
+bool KryonEmuEngine::startTasks() {
 #if !defined(KRYONOS_DISABLE_J2ME)
     if (m_j2meActive) {
         m_j2meCtx.stopReq = false;
-        if (!m_emuTaskHandle) {
-            xTaskCreatePinnedToCore(emuTaskFn, "kryonEmuJ2me", 20480, this, 1, &m_emuTaskHandle, 1);
-        }
-        return true;
+        return m_emuTaskHandle ||
+               xTaskCreatePinnedToCore(emuTaskFn, "kryonEmuJ2me", 20480, this, 1, &m_emuTaskHandle, 1) == pdPASS;
     }
 #endif
 
     // Core 0: Asynchronous Internal-SRAM Strip Display Blit Task (priority 1)
-    if (!m_displayTaskHandle) {
-        xTaskCreatePinnedToCore(displayTaskFn, "kryonEmuDisp", 4096, this, 1, &m_displayTaskHandle, 0);
+    if (!m_displayTaskHandle &&
+        xTaskCreatePinnedToCore(displayTaskFn, "kryonEmuDisp", 4096, this, 1, &m_displayTaskHandle, 0) != pdPASS) {
+        return false;
     }
 
     // Core 1: Real-Time Game Boy CPU + APU + I2S Audio Pacing Task (priority 1, shares Core 1 fairly with JS controls)
-    if (!m_emuTaskHandle) {
-        xTaskCreatePinnedToCore(emuTaskFn, "kryonEmu", 6144, this, 1, &m_emuTaskHandle, 1);
-    }
-    return true;
+    return m_emuTaskHandle ||
+           xTaskCreatePinnedToCore(emuTaskFn, "kryonEmu", 6144, this, 1, &m_emuTaskHandle, 1) == pdPASS;
 }
 
 void KryonEmuEngine::pause() {
@@ -743,7 +757,10 @@ bool KryonEmuEngine::stepFrame() {
         if (!m_displayBusy) {
             xTaskNotifyGive(m_displayTaskHandle);
         }
-    } else {
+    } else if (m_emuTaskHandle) {
+        showFrameOfGame();
+    } else { // the app itself runs the game, frame by frame
+        JSBindings::waitForDisplay();
         renderFrameToDisplay();
     }
 
@@ -1002,6 +1019,12 @@ uint8_t KryonEmuEngine::audioRead(uint16_t addr) {
 
 void KryonEmuEngine::audioWrite(uint16_t addr, uint8_t val) {
     minigb_apu_audio_write(&m_apu, addr, val);
+}
+
+void KryonEmuEngine::showFrameOfGame() {
+    if (!DisplayLock::takeForGame()) return;
+    renderFrameToDisplay();
+    DisplayLock::giveFromGame();
 }
 
 void KryonEmuEngine::renderFrameToDisplay() {

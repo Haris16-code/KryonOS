@@ -1,4 +1,5 @@
 #include "JSBindings.h"
+#include "BindingBridge.h"
 #include "NetworkClient.h"
 #include "WebSocketClient.h"
 #include "HTTPServerEngine.h"
@@ -29,6 +30,7 @@
 #include "../FileSystem/Dialogs/FilePickerDialog.h"
 #include "wamr/kryon-bindings/WAMRBindings.h"
 #include "../Hal/Boards/Board.h"
+#include "../Hal/Graphics/DisplayLock.h"
 #include "../Hal/Bluetooth/BluetoothEngine.h"
 #include "../Hal/GPS/GPSEngine.h"
 #include <SPI.h>
@@ -110,8 +112,15 @@ void JSBindings::fatalErrorHandler(void *udata, const char *msg) {
 // GPIO Bindings
 // =====================================================
 
+// An error in the app instead of a board that stands still
+static int requireUsablePin(duk_context *ctx, duk_idx_t index) {
+    const int pin = duk_require_int(ctx, index);
+    if (!isUsablePin(pin)) duk_error(ctx, DUK_ERR_RANGE_ERROR, "pin %d does not exist or belongs to the memory of the board", pin);
+    return pin;
+}
+
 duk_ret_t JSBindings::js_pinMode(duk_context *ctx) {
-    int pin = duk_require_int(ctx, 0);
+    int pin = requireUsablePin(ctx, 0);
     int mode = duk_require_int(ctx, 1);
     pinMode(pin, mode);
     return 0;
@@ -139,7 +148,7 @@ duk_ret_t JSBindings::js_analogRead(duk_context *ctx) {
 }
 
 duk_ret_t JSBindings::js_analogWrite(duk_context *ctx) {
-    int pin = duk_require_int(ctx, 0);
+    int pin = requireUsablePin(ctx, 0);
     int val = duk_require_int(ctx, 1);
     analogWrite(pin, val);
     return 0;
@@ -1007,18 +1016,21 @@ static inline int jsPhysH() {
 }
 
 static inline int scaleX(int x) {
+    limitCoordinates(x);
     if (s_jsNativeRes) return x;
     int pw = jsPhysW();
     return (pw == JS_LOGICAL_W) ? x : (x * pw + (JS_LOGICAL_W / 2)) / JS_LOGICAL_W;
 }
 
 static inline int scaleY(int y) {
+    limitCoordinates(y);
     if (s_jsNativeRes) return y;
     int ph = jsPhysH();
     return (ph == JS_LOGICAL_H) ? y : (y * ph + (JS_LOGICAL_H / 2)) / JS_LOGICAL_H;
 }
 
 static inline int scaleW(int x, int w) {
+    limitCoordinates(x, w);
     if (w <= 0) return 0;
     if (s_jsNativeRes) return w;
     int pw = jsPhysW();
@@ -1028,6 +1040,7 @@ static inline int scaleW(int x, int w) {
 }
 
 static inline int scaleH(int y, int h) {
+    limitCoordinates(y, h);
     if (h <= 0) return 0;
     if (s_jsNativeRes) return h;
     int ph = jsPhysH();
@@ -1037,6 +1050,7 @@ static inline int scaleH(int y, int h) {
 }
 
 static inline int scaleR(int r) {
+    limitCoordinates(r);
     if (r <= 0) return 0;
     if (s_jsNativeRes) return r;
     int pw = jsPhysW();
@@ -1049,6 +1063,7 @@ static inline int scaleR(int r) {
 }
 
 static inline int scaleCornerR(int r) {
+    limitCoordinates(r);
     if (r <= 0) return 0;
     if (s_jsNativeRes) return r;
     int pw = jsPhysW();
@@ -1159,6 +1174,7 @@ static void asyncPushInit() {
 
 // Block until any in-flight frame has been fully sent to the panel.
 static void waitDisplayIdle() {
+    DisplayLock::holdForApp();
     if (!s_asyncOK) return;
     if (xSemaphoreTake(s_pushIdle, portMAX_DELAY) == pdTRUE) xSemaphoreGive(s_pushIdle);
 }
@@ -1168,8 +1184,15 @@ void JSBindings::waitForDisplay() {
     WAMRBindings::waitForDisplay();
 }
 
+void JSBindings::letGameDraw() {
+    if (!DisplayLock::isHeldByApp()) return;
+    waitForDisplay(); // a frame of the app may still be on its way
+    DisplayLock::releaseFromApp();
+}
+
 // Queue a frame. Returns false if async is unavailable (caller must push synchronously).
 static bool asyncPushFrame(TFT_eSPI* tft, TFT_eSprite* spr, int x, int y, int rows) {
+    DisplayLock::holdForApp();
     asyncPushInit();
     if (!s_asyncOK || !tft || !spr || spr->getColorDepth() != 16) return false;
     s_pushTft = tft;
@@ -1187,6 +1210,7 @@ static bool asyncPushFrame(TFT_eSPI* tft, TFT_eSprite* spr, int x, int y, int ro
         s_backBytes = bytes;
     }
     memcpy(s_backBuf, src, bytes);
+    NotificationManager::compositeInto(s_backBuf, x, y, w, rows);
     s_pushJob = { x, y, w, rows };
     xSemaphoreGive(s_pushReq);
     return true;
@@ -1226,13 +1250,8 @@ duk_ret_t JSBindings::js_pushSprite(duk_context *ctx) {
     int x = scaleX(duk_require_int(ctx, 0));
     int y = scaleY(duk_require_int(ctx, 1));
     uint32_t t0 = micros();
-    if (NotificationManager::hasActiveNotification()) {
-        waitDisplayIdle();
+    if (!asyncPushFrame(tftInstance, tftSprite, x, y, tftSprite->height())) {
         NotificationManager::compositeAndPush(tftInstance, tftSprite, x, y);
-    } else if (!asyncPushFrame(tftInstance, tftSprite, x, y, tftSprite->height())) {
-        tftInstance->startWrite();
-        tftSprite->pushSprite(x, y);
-        tftInstance->endWrite();
     }
     perfNotePush(micros() - t0);
     return 0;
@@ -1712,18 +1731,23 @@ static void drawJsExitOverlay(TFT_eSPI* tft) {
     tft->setTextDatum(prevDatum);
 }
 
+static bool isExitCorner(int x, int y) {
+    return x >= jsPhysW() - 40 && y <= 40; // top right
+}
+
 duk_ret_t JSBindings::js_getTouch(duk_context *ctx) {
     uint16_t rawX = 0, rawY = 0;
     bool touched = false;
     int lx = 0, ly = 0;
     if (isBackButtonPressed()) duk_error(ctx, DUK_ERR_ERROR, "OS_EXIT");
+    letGameDraw();
     if (tftInstance) {
         touched = TouchDriver::getTouch(&rawX, &rawY);
         int pw = jsPhysW();
         int ph = jsPhysH();
         
         // Hidden OS Exit Button (Top Right Corner: 40x40 area)
-        if (touched && (int)rawX >= (pw - 40) && (int)rawY <= 40) {
+        if (touched && isExitCorner(rawX, rawY)) {
             s_jsExitOverlayUntil = 0;
             duk_error(ctx, DUK_ERR_ERROR, "OS_EXIT");
             return 0; // Unreachable, but good practice
@@ -1784,12 +1808,42 @@ duk_ret_t JSBindings::js_micros(duk_context *ctx) {
     return 1;
 }
 
+static const uint32_t LOOK_EVERY_MS = 100;
+
+// Whether the back button or the exit corner is pressed. The corner is looked at ten times a second at most.
+static bool isLeft() {
+    static uint32_t lastLook = 0;
+    if (isBackButtonPressed()) return true;
+    if (!JSBindings::getTFT() || millis() - lastLook < LOOK_EVERY_MS) return false;
+    lastLook = millis();
+    uint16_t x = 0, y = 0;
+    return TouchDriver::getTouch(&x, &y) && isExitCorner(x, y);
+}
+
+// An app in an endless loop could only be ended with RESET. The engine asks this again and again while an app computes
+// (DUK_USE_EXEC_TIMEOUT_CHECK), and throws an error when the answer is yes. An app may catch that error, so the answer stays
+// the same until the next app.
+static bool s_leftWhileComputing = false;
+
+extern "C" int kryon_isAppLeft() {
+    s_leftWhileComputing = s_leftWhileComputing || isLeft();
+    return s_leftWhileComputing;
+}
+
+// Waits as long as the app wants. The back button and the exit corner end the app meanwhile: an app that never asks for a
+// touch could not be left on a board without that button.
+static void waitUnlessLeft(duk_context *ctx, TFT_eSPI *tft, int ms) {
+    const uint32_t start = millis(), wanted = max(ms, 0);
+    uint32_t waited = 0;
+    do {
+        NotificationManager::wait(tft, min(wanted - waited, LOOK_EVERY_MS));
+        if (isLeft()) duk_error(ctx, DUK_ERR_ERROR, "OS_EXIT");
+        waited = millis() - start;
+    } while (waited < wanted);
+}
+
 duk_ret_t JSBindings::js_delay(duk_context *ctx) {
-    int ms = duk_require_int(ctx, 0);
-    if (ms > 0 && ms < 30000) { // Safety cap at 30 seconds
-        delay(ms);
-    }
-    if (isBackButtonPressed()) duk_error(ctx, DUK_ERR_ERROR, "OS_EXIT");
+    waitUnlessLeft(ctx, tftInstance, duk_require_int(ctx, 0));
 
     // High-performance conditional polling: only poll subsystems if they are active
     if (!g_activeWebSockets.empty()) {
@@ -1810,16 +1864,8 @@ duk_ret_t JSBindings::js_delay(duk_context *ctx) {
         js_poll_gps(ctx);
     }
     
-    // Throttle notifications and periodic GC to avoid eating frame budgets
-    uint32_t now = millis();
-    static uint32_t lastNotifTime = 0;
-    if (tftInstance && NotificationManager::hasActiveNotification() && (now - lastNotifTime >= 33)) { // 30 Hz rate limit
-        waitDisplayIdle();
-        NotificationManager::updateAndRender(tftInstance, !useSprite);
-        lastNotifTime = now;
-    }
-
     // Perform manual garbage collection periodically, but NOT every frame!
+    uint32_t now = millis();
     static uint32_t lastGCTime = 0;
     if (now - lastGCTime > 2000) { // Only GC once every 2 seconds
         duk_gc(ctx, 0);
@@ -1829,10 +1875,12 @@ duk_ret_t JSBindings::js_delay(duk_context *ctx) {
 }
 
 duk_ret_t JSBindings::js_delayMicroseconds(duk_context *ctx) {
-    int us = duk_require_int(ctx, 0);
-    if (us > 0) {
-        delayMicroseconds(us);
-    }
+    const int us = duk_require_int(ctx, 0);
+    if (us <= 0) return 0;
+    const uint32_t start = micros();
+    if (us > LONGEST_BUSY_WAIT_US) waitUnlessLeft(ctx, tftInstance, us / 1000 - 1);
+    const uint32_t waited = micros() - start;
+    if (waited < (uint32_t)us) delayMicroseconds(us - waited);
     return 0;
 }
 
@@ -2414,12 +2462,12 @@ duk_ret_t JSBindings::js_ws_destructor(duk_context *ctx) {
 
     if (ws) {
         for (auto it = g_activeWebSockets.begin(); it != g_activeWebSockets.end(); ++it) {
-            if (*it == ws) {
+            if (*it == ws) { // otherwise cleanup() has deleted it already, when the app ended
                 g_activeWebSockets.erase(it);
+                delete ws;
                 break;
             }
         }
-        delete ws;
         duk_del_prop_string(ctx, 0, "\xFF\xFFws_ptr");
     }
     return 0;
@@ -2519,9 +2567,10 @@ void JSBindings::pollActiveWebSockets(duk_context *ctx) {
 }
 
 void JSBindings::cleanup(duk_context *ctx) {
+    KryonEmu::KryonEmuEngine::getInstance().unload(); // an app that ends by the back button cannot do it itself
     s_jsExitOverlayUntil = 0;
     waitDisplayIdle();
-    NotificationManager::clearAll();
+    NotificationManager::end();
     if (tftSprite) {
         tftSprite->deleteSprite();
         delete tftSprite;
@@ -2795,7 +2844,7 @@ enum PermissionAnswer { PERMISSION_DENIED, PERMISSION_ONCE, PERMISSION_ALWAYS };
 static void waitForFreeScreen() {
     uint16_t x = 0, y = 0;
     for (uint32_t freeSince = millis(); millis() - freeSince < 400;) {
-        if (TouchDriver::getTouch(&x, &y)) freeSince = millis();
+        if (TouchDriver::getTouch(&x, &y) || isBackButtonPressed()) freeSince = millis();
         delay(10);
         esp_task_wdt_reset();
     }
@@ -2859,8 +2908,7 @@ static PermissionAnswer promptPermission(const char* title, const char* request,
 
     // Not every app draws its picture again, and the question must not look as if it were still open
     auto closed = [&](PermissionAnswer answer) {
-        uint16_t x = 0, y = 0;
-        while (TouchDriver::getTouch(&x, &y)) { delay(10); esp_task_wdt_reset(); }
+        TouchDriver::waitForRelease();
         tft->fillRect(boxX, boxY, boxW, boxH, TFT_BLACK);
         return answer;
     };
@@ -2885,7 +2933,7 @@ static PermissionAnswer promptPermission(const char* title, const char* request,
         BoardKey bk = getKeyInput();
         if (bk == BOARD_KEY_ENTER || bk == BOARD_KEY_A || bk == BOARD_KEY_SPACE) {
             return closed(PERMISSION_ONCE);
-        } else if (bk == BOARD_KEY_ESC || bk == BOARD_KEY_BACK) {
+        } else if (bk == BOARD_KEY_ESC || bk == BOARD_KEY_BACK || isBackButtonPressed()) {
             return closed(PERMISSION_DENIED);
         }
         delay(20);
@@ -2964,15 +3012,22 @@ bool JSBindings::promptEnableGPSMasterSwitch() {
     while (true) {
         if (TouchDriver::getTouch(&tx, &ty)) {
             if (tx >= btn1X && tx <= (btn1X + btnW) && ty >= btnY && ty <= (btnY + btnH)) {
-                while (TouchDriver::getTouch(&tx, &ty)) { delay(10); esp_task_wdt_reset(); }
+                TouchDriver::waitForRelease();
                 tft->fillRect(boxX, boxY, boxW, boxH, TFT_BLACK);
                 GPSEngine::setMasterEnabled(true);
                 return true;
             } else if (tx >= btn2X && tx <= (btn2X + btnW) && ty >= btnY && ty <= (btnY + btnH)) {
-                while (TouchDriver::getTouch(&tx, &ty)) { delay(10); esp_task_wdt_reset(); }
+                TouchDriver::waitForRelease();
                 tft->fillRect(boxX, boxY, boxW, boxH, TFT_BLACK);
                 return false;
             }
+        }
+        const BoardKey key = getKeyInput();
+        if (key == BOARD_KEY_ENTER || key == BOARD_KEY_ESC || key == BOARD_KEY_BACK || isBackButtonPressed()) {
+            TouchDriver::waitForRelease();
+            tft->fillRect(boxX, boxY, boxW, boxH, TFT_BLACK);
+            if (key == BOARD_KEY_ENTER) GPSEngine::setMasterEnabled(true);
+            return key == BOARD_KEY_ENTER;
         }
         delay(20);
         esp_task_wdt_reset();
@@ -4882,13 +4937,7 @@ duk_ret_t JSBindings::js_3d_render(duk_context *ctx) {
 
     uint32_t perfT0 = micros();
     if (!asyncPushFrame(tftInstance, sprite3D, dx, dy, pushH)) {
-        tftInstance->startWrite();
-        if (pushH < sprite3D->height()) {
-            sprite3D->pushSprite(dx, dy, 0, 0, sprite3D->width(), pushH);
-        } else {
-            sprite3D->pushSprite(dx, dy);
-        }
-        tftInstance->endWrite();
+        NotificationManager::compositeAndPush(tftInstance, sprite3D, dx, dy, pushH);
     }
     perfNotePush(micros() - perfT0);
     return 0;
@@ -5806,8 +5855,10 @@ duk_ret_t JSBindings::js_3d_directDraw(duk_context *ctx) {
 // =====================================================
 
 void JSBindings::init(duk_context *ctx, TFT_eSPI *tft) {
+    s_leftWhileComputing = false;
     waitDisplayIdle();
     tftInstance = tft;
+    NotificationManager::begin(tft);
     s_jsNativeRes = true;
 
     // --- System Object ---
