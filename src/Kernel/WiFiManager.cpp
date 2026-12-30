@@ -70,7 +70,7 @@ bool WiFiManager::isConnected() {
 bool WiFiManager::hasInternet() {
     if (!isConnected()) return false;
     // Cache result for 30 seconds to avoid flooding check server
-    if (millis() - lastInternetCheck > 30000 || !internetReachable) {
+    if (lastInternetCheck == 0 || millis() - lastInternetCheck > 30000) {
         internetReachable = checkInternetConnectivity(2500);
         lastInternetCheck = millis();
         if (internetReachable) {
@@ -82,8 +82,40 @@ bool WiFiManager::hasInternet() {
     return internetReachable;
 }
 
+// Asks both name servers once a second for the host of CAPTIVE_PORTAL_URL, until one of them has its address.
+// HTTPClient alone finds out only after 14 to 19 s that none of them answers.
+static bool nameServerKnowsHost(uint32_t timeoutMs) {
+    // The question: number "KO", recursion wanted, one question and no answers, the name in parts with their lengths, type A, class IN
+    static const char QUESTION[] = "KO" "\1\0" "\0\1" "\0\0\0\0\0\0" "\21connectivitycheck" "\7gstatic" "\3com" "\0" "\0\1" "\0\1";
+    WiFiUDP udp;
+    udp.begin(0);
+    const unsigned long start = millis();
+    for (unsigned long asked = 0; millis() - start < timeoutMs; vTaskDelay(pdMS_TO_TICKS(20))) {
+        if (udp.parsePacket() > 0) {
+            uint8_t answer[8] = {0};
+            udp.read(answer, sizeof(answer));
+            udp.flush(); // the next answer is taken only when nothing of this one is left
+            const bool noError = (answer[3] & 0x0F) == 0;
+            const bool hasAddress = answer[6] != 0 || answer[7] != 0;
+            if (noError && hasAddress) return true;
+        }
+        if (millis() - start < asked * 1000) continue;
+        asked++;
+        for (int i = 0; i < 2; i++) {
+            const IPAddress server = WiFi.dnsIP(i);
+            if (server == IPAddress(0, 0, 0, 0)) continue;
+            udp.beginPacket(server, 53);
+            udp.write((const uint8_t*)QUESTION, sizeof(QUESTION) - 1);
+            udp.endPacket();
+        }
+    }
+    return false;
+}
+
 bool WiFiManager::checkInternetConnectivity(uint32_t timeoutMs) {
     if (WiFi.status() != WL_CONNECTED || WiFi.localIP() == IPAddress(0, 0, 0, 0)) return false;
+    const unsigned long start = millis();
+    if (!nameServerKnowsHost(timeoutMs)) return false;
 
     // Up to 2 attempts with brief gap to absorb initial DNS / ARP latency
     for (int attempt = 0; attempt < 2; attempt++) {
@@ -99,6 +131,7 @@ bool WiFiManager::checkInternetConnectivity(uint32_t timeoutMs) {
         if (httpCode == 204 || httpCode == 200) {
             return true;
         }
+        if (millis() - start > timeoutMs) return false; // nobody is there: a second attempt would only take as long again
         if (attempt == 0) {
             vTaskDelay(pdMS_TO_TICKS(250));
         }
@@ -332,11 +365,9 @@ bool WiFiManager::smartAutoConnect() {
             continue;
         }
 
-        // Test WAN internet connectivity
-        bool wanOk = checkInternetConnectivity(3500);
-        if (wanOk) {
+        // connectTo() has just tested WAN internet connectivity
+        if (internetReachable) {
             Serial.printf("[WiFiManager] Online WAN connectivity confirmed on '%s'!\n", cand.ssid.c_str());
-            internetReachable = true;
             currentState = WIFI_STATE_ONLINE;
             saveNetwork(cand.ssid, cand.password);
             return true;
@@ -372,6 +403,7 @@ void WiFiManager::backgroundLoop() {
             if (currentState != WIFI_STATE_DISCONNECTED) {
                 currentState = WIFI_STATE_DISCONNECTED;
                 internetReachable = false;
+                lastInternetCheck = 0; // ask again as soon as the link is back
                 Serial.println("[WiFiManager] WiFi link or IP lease lost.");
                 if (WebManager::isServerRunning()) {
                     WebManager::stopServer();

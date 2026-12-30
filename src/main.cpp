@@ -246,7 +246,7 @@ void setup() {
 #endif
     
     // Check for updates & send zero-auth telemetry ping on boot
-    if (currentState == STATE_LAUNCHER && WiFi.status() == WL_CONNECTED) {
+    if (currentState == STATE_LAUNCHER && WiFiManager::hasInternet()) {
 #if !defined(KRYONOS_DISABLE_OTA)
         Serial.println("DEBUG: Checking for updates...");
         if (SettingsUI::checkUpdateSilent()) {
