@@ -413,6 +413,7 @@ void loop() {
             tft.fillScreen(TFT_BLACK); // Completely wipe screen when changing states!
         }
         int oldState = currentState;
+        if (currentState != STATE_INSTALLER) InstallerUI::close();
         if (currentState == STATE_LAUNCHER) {
             String customHome;
             if (!s_bypassCustomHome && WAMRBindings::resolveHomeLauncherPath(customHome)) {

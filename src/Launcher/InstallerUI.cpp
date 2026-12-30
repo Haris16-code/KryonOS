@@ -11,7 +11,7 @@
 extern int currentState;
 
 TFT_eSPI *InstallerUI::tftInstance = nullptr;
-FileEntry InstallerUI::files[200];
+FileEntry* InstallerUI::files = nullptr;
 int InstallerUI::fileCount = 0;
 String InstallerUI::currentPath = "/";
 String InstallerUI::autoInstallPath = "";
@@ -20,8 +20,8 @@ int InstallerUI::scrollOffset = 0;
 int InstallerUI::selectedIndex = 0;
 String InstallerUI::selectedFile = "";
 bool InstallerUI::showActionDialog = false;
-String InstallerUI::displayNames[200];
-bool InstallerUI::isAppPackage[200];
+String* InstallerUI::displayNames = nullptr;
+bool* InstallerUI::isAppPackage = nullptr;
 
 static int installState = 0; // 0=None, 1=OverwritePrompt, 2=Result, 3=AppInfo, 4=Installing, 5=PermissionReview
 static bool installResultOk = false;
@@ -165,9 +165,25 @@ AppMetadata InstallerUI::parseAppJson(const String& folderPath) {
 static bool needsRescan = true;
 static String lastScannedPath = "";
 
+void InstallerUI::close() {
+    delete[] files;
+    delete[] displayNames;
+    delete[] isAppPackage;
+    files = nullptr;
+    displayNames = nullptr;
+    isAppPackage = nullptr;
+    fileCount = 0;
+    needsRescan = true;
+}
+
 void InstallerUI::scanSD() {
     if (!needsRescan && currentPath == lastScannedPath) return;
     
+    if (!files) {
+        files = new FileEntry[MAX_FILES];
+        displayNames = new String[MAX_FILES];
+        isAppPackage = new bool[MAX_FILES]();
+    }
     needsRescan = false;
     lastScannedPath = currentPath;
     if (currentPath == "/") {
@@ -187,7 +203,7 @@ void InstallerUI::scanSD() {
             isAppPackage[i] = false;
         }
     } else {
-        fileCount = FileSystem::listDirectory(currentPath.c_str(), files, 200);
+        fileCount = FileSystem::listDirectory(currentPath.c_str(), files, MAX_FILES);
         
         if (fileCount > 0) {
             int sw = tftInstance->width();
