@@ -61,6 +61,44 @@ protected:
 
     // Milliseconds after each list: the controller needs 120 to wake up.
     size_t getInitDelay(size_t list) const override { return list == 0 ? 120 : 20; }
+
+public:
+    // The display wants the two bytes of a pixel the other way round than sprites and pictures have them. LovyanGFX turns each
+    // pixel on its own, and calculates its place first. This does two at a time, which takes half as long.
+    void writeImage(uint_fast16_t x, uint_fast16_t y, uint_fast16_t w, uint_fast16_t h, lgfx::pixelcopy_t* image, bool useDma) override {
+        const bool plain = _internal_rotation == 0 && image->src_depth == lgfx::rgb565_2Byte && image->transp == lgfx::pixelcopy_t::NON_TRANSP
+                           && image->src_x32_add == 1u << lgfx::pixelcopy_t::FP_SCALE && image->src_y32_add == 0;
+        if (!plain) return lgfx::Panel_DSI::writeImage(x, y, w, h, image, useDma);
+
+        _range_mod.left = std::min<int32_t>(x, _range_mod.left); // what has to leave the cache
+        _range_mod.right = std::max<int32_t>(x + w - 1, _range_mod.right);
+        _range_mod.top = std::min<int32_t>(y, _range_mod.top);
+        _range_mod.bottom = std::max<int32_t>(y + h - 1, _range_mod.bottom);
+        const uint16_t* from = (const uint16_t*)image->src_data + image->src_y * image->src_bitwidth + image->src_x;
+        for (; h > 0; h--, y++, from += image->src_bitwidth) copyTurned((uint16_t*)_lines_buffer[y] + x, from, w);
+    }
+
+private:
+    static uint32_t turned(uint32_t twoPixels) { return ((twoPixels & 0x00FF00FF) << 8) | ((twoPixels >> 8) & 0x00FF00FF); }
+
+    static void copyTurned(uint16_t* to, const uint16_t* from, uint32_t count) {
+        if (count > 0 && ((uintptr_t)to & 2)) {
+            *to++ = __builtin_bswap16(*from++);
+            count--;
+        }
+        if (((uintptr_t)from & 2) == 0) {
+            for (; count >= 8; count -= 8, to += 8, from += 8) {
+                const uint32_t* two = (const uint32_t*)from;
+                const uint32_t a = two[0], b = two[1], c = two[2], d = two[3];
+                uint32_t* out = (uint32_t*)to;
+                out[0] = turned(a);
+                out[1] = turned(b);
+                out[2] = turned(c);
+                out[3] = turned(d);
+            }
+        }
+        for (; count > 0; count--) *to++ = __builtin_bswap16(*from++);
+    }
 };
 
 // The 480x800 MIPI-DSI panel. The picture is kept in PSRAM and sent out all the time.
