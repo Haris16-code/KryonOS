@@ -131,6 +131,7 @@ private:
 
     void applyCheats();
     void renderFrameToDisplay();
+    void showFrameOfGame();
     void scaleAndBlitScanline(uint8_t line);
     String getSavePath(const char* slotOrPath, const char* ext);
     static void emuTaskFn(void* param);

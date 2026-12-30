@@ -93,6 +93,7 @@ static int32_t w_getTouch(wasm_exec_env_t env, uint32_t x_off, uint32_t y_off) {
     int32_t* py = (int32_t*)wamr_get_ptr(env, y_off, sizeof(int32_t));
     if (!px || !py) return 0;
     uint16_t tx = 0, ty = 0;
+    JSBindings::letGameDraw();
     if (TouchDriver::getTouch(&tx, &ty)) {
         extern void kryon_notifyLauncherActivity();
         kryon_notifyLauncherActivity();

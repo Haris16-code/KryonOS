@@ -29,6 +29,7 @@
 #include "../FileSystem/Dialogs/FilePickerDialog.h"
 #include "wamr/kryon-bindings/WAMRBindings.h"
 #include "../Hal/Boards/Board.h"
+#include "../Hal/Graphics/DisplayLock.h"
 #include "../Hal/Bluetooth/BluetoothEngine.h"
 #include "../Hal/GPS/GPSEngine.h"
 #include <SPI.h>
@@ -1166,6 +1167,7 @@ static void asyncPushInit() {
 
 // Block until any in-flight frame has been fully sent to the panel.
 static void waitDisplayIdle() {
+    DisplayLock::holdForApp();
     if (!s_asyncOK) return;
     if (xSemaphoreTake(s_pushIdle, portMAX_DELAY) == pdTRUE) xSemaphoreGive(s_pushIdle);
 }
@@ -1175,8 +1177,15 @@ void JSBindings::waitForDisplay() {
     WAMRBindings::waitForDisplay();
 }
 
+void JSBindings::letGameDraw() {
+    if (!DisplayLock::isHeldByApp()) return;
+    waitForDisplay(); // a frame of the app may still be on its way
+    DisplayLock::releaseFromApp();
+}
+
 // Queue a frame. Returns false if async is unavailable (caller must push synchronously).
 static bool asyncPushFrame(TFT_eSPI* tft, TFT_eSprite* spr, int x, int y, int rows) {
+    DisplayLock::holdForApp();
     asyncPushInit();
     if (!s_asyncOK || !tft || !spr || spr->getColorDepth() != 16) return false;
     s_pushTft = tft;
@@ -1720,6 +1729,7 @@ duk_ret_t JSBindings::js_getTouch(duk_context *ctx) {
     bool touched = false;
     int lx = 0, ly = 0;
     if (isBackButtonPressed()) duk_error(ctx, DUK_ERR_ERROR, "OS_EXIT");
+    letGameDraw();
     if (tftInstance) {
         touched = TouchDriver::getTouch(&rawX, &rawY);
         int pw = jsPhysW();

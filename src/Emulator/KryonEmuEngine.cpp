@@ -1,5 +1,7 @@
 #include "KryonEmuEngine.h"
 #include "../Hal/Audio/AudioEngine.h"
+#include "../Hal/Graphics/DisplayLock.h"
+#include "../Runtime/JSBindings.h"
 #include <esp_heap_caps.h>
 #include "../FileSystem/SDCard.h"
 #include <LittleFS.h>
@@ -559,6 +561,7 @@ void KryonEmuEngine::unload() {
         m_j2meActive = false;
     }
 #endif
+    DisplayLock::stop();
 
     emuCloseAudioHardware();
 
@@ -590,7 +593,7 @@ void KryonEmuEngine::displayTaskFn(void* param) {
         if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(50)) > 0) {
             if (engine->m_state != EMU_STATE_RUNNING) break;
             engine->m_displayBusy = true;
-            engine->renderFrameToDisplay();
+            engine->showFrameOfGame();
             engine->m_displayBusy = false;
             // Yield >= 2ms to IDLE0 on Core 0 so Task Watchdog & WiFi/system tasks run smoothly
             vTaskDelay(pdMS_TO_TICKS(2));
@@ -635,6 +638,8 @@ void KryonEmuEngine::emuTaskFn(void* param) {
 
 bool KryonEmuEngine::start() {
     if (m_state != EMU_STATE_LOADED && m_state != EMU_STATE_PAUSED) return false;
+    DisplayLock::start();
+    JSBindings::waitForDisplay();
     m_state = EMU_STATE_RUNNING;
     m_displayBusy = false;
 
@@ -745,7 +750,10 @@ bool KryonEmuEngine::stepFrame() {
         if (!m_displayBusy) {
             xTaskNotifyGive(m_displayTaskHandle);
         }
-    } else {
+    } else if (m_emuTaskHandle) {
+        showFrameOfGame();
+    } else { // the app itself runs the game, frame by frame
+        JSBindings::waitForDisplay();
         renderFrameToDisplay();
     }
 
@@ -1004,6 +1012,12 @@ uint8_t KryonEmuEngine::audioRead(uint16_t addr) {
 
 void KryonEmuEngine::audioWrite(uint16_t addr, uint8_t val) {
     minigb_apu_audio_write(&m_apu, addr, val);
+}
+
+void KryonEmuEngine::showFrameOfGame() {
+    if (!DisplayLock::takeForGame()) return;
+    renderFrameToDisplay();
+    DisplayLock::giveFromGame();
 }
 
 void KryonEmuEngine::renderFrameToDisplay() {

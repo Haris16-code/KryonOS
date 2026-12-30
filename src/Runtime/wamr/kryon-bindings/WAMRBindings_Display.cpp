@@ -1,5 +1,6 @@
 #include "WAMRBindings.h"
 #include "../../BindingBridge.h"
+#include "../../../Hal/Graphics/DisplayLock.h"
 #include "../../../Hal/Graphics/ImageRenderer.h"
 #include "../../../Hal/Graphics/Kryon3DEngine.h"
 #include "../../../Kernel/Services/NotificationManager.h"
@@ -21,6 +22,7 @@ static volatile int32_t s_3dPushX = 0, s_3dPushY = 0;
 static TaskHandle_t s_3dPushTask = nullptr;
 
 static void waitWamr3dIdle() {
+    DisplayLock::holdForApp();
     int guard = 500;
     while (s_3dPushBusy && guard-- > 0) {
         vTaskDelay(pdMS_TO_TICKS(1));

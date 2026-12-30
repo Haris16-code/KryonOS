@@ -380,6 +380,7 @@ void NotificationManager::wait(TFT_eSPI* tft, uint32_t ms) {
     const uint32_t start = millis();
     uint32_t waited = 0;
     do {
+        JSBindings::letGameDraw();
         const uint32_t left = ms - waited;
         if (left > 0) delay(hasActiveNotification() ? min(left, FRAME_MS) : left);
         if (hasActiveNotification() && millis() - lastUpdate >= FRAME_MS) {

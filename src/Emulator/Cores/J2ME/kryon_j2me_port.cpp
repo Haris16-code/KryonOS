@@ -1,6 +1,7 @@
 #include "kryon_j2me_port.h"
 #include <esp_heap_caps.h>
 #include "../../../FileSystem/SDCard.h"
+#include "../../../Hal/Graphics/DisplayLock.h"
 #include <LittleFS.h>
 #include <string.h>
 #include <stdio.h>
@@ -153,8 +154,9 @@ static int j2me_display_init(void* ud, int* w, int* h, int* stride, void** pixel
     *stride = ctx->fbW * 2;
     *pixels = ctx->fb;
     compute_disp_rect(ctx);
-    if (ctx->tft) {
+    if (ctx->tft && DisplayLock::takeForGame(1000)) {
         ctx->tft->fillRect(ctx->vpX, ctx->vpY, ctx->vpW, ctx->vpH, TFT_BLACK);
+        DisplayLock::giveFromGame();
     }
     return NJ_PIXFMT_RGB565;
 }
@@ -163,6 +165,7 @@ static void j2me_display_present(void* ud, int rx, int ry, int rw, int rh) {
     KryonJ2meContext* ctx = (KryonJ2meContext*)ud;
     if (!ctx || !ctx->tft || !ctx->fb || !ctx->stripBuf || ctx->stopReq) return;
     if (*ctx->statePtr == EMU_STATE_PAUSED) return;
+    if (!DisplayLock::takeForGame()) return;
 
     compute_disp_rect(ctx);
     (void)rx; (void)ry; (void)rw; (void)rh;
@@ -204,6 +207,7 @@ static void j2me_display_present(void* ud, int rx, int ry, int rw, int rh) {
     }
 
     ctx->tft->setSwapBytes(oldSwap);
+    DisplayLock::giveFromGame();
 }
 
 static void sync_joypad_events(KryonJ2meContext* ctx) {
