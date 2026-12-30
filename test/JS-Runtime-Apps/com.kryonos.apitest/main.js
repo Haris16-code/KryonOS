@@ -175,6 +175,16 @@
         return "T:" + (touch ? "Y" : "N") + " KB:" + (kb ? "Y" : "N") + " TB:" + (tb ? "Y" : "N");
     });
 
+    addTest("DEVICE", "Device.hasRGB() / setRGB()", function () {
+        if (typeof Device === "undefined" || typeof Device.setRGB !== "function") return { skip: true, msg: "Device API absent" };
+        var led = Device.hasRGB();
+        var answers = [Device.setRGB(0, 0, 30), Device.setRGB(-1, 999, 0), Device.setRGB(0, 0, 0)];
+        for (var i = 0; i < answers.length; i++) {
+            if (answers[i] !== led) throw new Error("setRGB said " + answers[i] + ", hasRGB " + led);
+        }
+        return led ? "RGB LED" : "None on this board";
+    });
+
     // ========================================================================
     // 3. FILESYSTEM (FS) APIS
     // ========================================================================
@@ -240,6 +250,18 @@
         return "Flash Free: " + freeKb + " KB";
     });
 
+    addTest("FS", "Files on the SD card", function () {
+        if (!FS.isSDMounted()) return { skip: true, msg: "No card" };
+        var path = "/sd/__api_test_probe.tmp", payload = "KryonOS_API_Test_Vector_42!";
+        if (!FS.writeTextFile(path, payload)) throw new Error("The card is mounted, but no file can be written");
+        var readBack = FS.readTextFile(path);
+        if (!FS.deleteFile(path) || FS.exists(path)) throw new Error("deleteFile failed");
+        if (readBack !== payload) throw new Error("Got '" + readBack + "'");
+        var total = FS.getTotalSpace("/sd"), used = FS.getUsedSpace("/sd"), free = FS.getFreeSpace("/sd");
+        if (total <= 0 || used + free !== total) throw new Error("Used " + used + " and free " + free + " of " + total);
+        return "Card: " + (total / 1e9).toFixed(1) + " GB";
+    });
+
     // ========================================================================
     // 4. HARDWARE CRYPTOGRAPHY (CRYPTO) APIS
     // ========================================================================
@@ -299,16 +321,12 @@
         return "Volume API OK (Cur: " + origVol + ")";
     });
 
-    addTest("AUDIO", "Speaker.tone() / stop()", function () {
-        if (typeof Speaker === "undefined" || typeof Speaker.tone !== "function") return { skip: true, msg: "Speaker tone missing" };
-        try {
-            Speaker.tone(1200, 20); // 20ms gentle chirp
-            if (typeof Speaker.stop === "function") {
-                Speaker.stop();
-            }
-        } catch (e) {
-            throw new Error("Tone error: " + e);
-        }
+    addTest("AUDIO", "Speaker.playTone() / stop()", function () {
+        if (!Device.hasSpeaker()) return { skip: true, msg: "No speaker" };
+        if (!Speaker.playTone(1200, 200)) throw new Error("The tone is refused");
+        if (!Speaker.isPlaying()) throw new Error("The tone does not play");
+        Speaker.stop();
+        if (Speaker.isPlaying()) throw new Error("stop() does not stop it");
         return "Audio chirp executed";
     });
 
@@ -814,6 +832,10 @@
                 suiteTotalDurationMs = System.millis() - suiteStartTime;
                 appState = STATE_RESULTS;
                 drawResultsScreen();
+                for (var i = 0; i < testResults.length; i++) {
+                    if (testResults[i].status === "FAIL") console.log("[ApiTest] FAIL " + testResults[i].name + ": " + testResults[i].msg);
+                }
+                console.log("[ApiTest] " + testResults.length + " tests, " + passCount + " passed, " + skipCount + " skipped, " + failCount + " failed");
             }
         }
 

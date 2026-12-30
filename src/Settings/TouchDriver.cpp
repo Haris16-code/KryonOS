@@ -1,5 +1,6 @@
 #include "TouchDriver.h"
 #include "../Hal/Boards/Board.h"
+#include "../Kernel/Services/TestConsole.h"
 #include <esp_task_wdt.h>
 
 TFT_eSPI *TouchDriver::tftInstance = nullptr;
@@ -134,6 +135,17 @@ void TouchDriver::waitForRelease() {
 }
 
 bool TouchDriver::getTouch(uint16_t *x, uint16_t *y, uint16_t threshold) {
+#if defined(KRYONOS_TEST_CONSOLE)
+    if (TestConsole::getTouch(x, y)) return true;
+    const bool touched = readTouch(x, y, threshold);
+    if (touched) TestConsole::reportFinger(*x, *y);
+    return touched;
+#else
+    return readTouch(x, y, threshold);
+#endif
+}
+
+bool TouchDriver::readTouch(uint16_t *x, uint16_t *y, uint16_t threshold) {
     // 60 Hz rate limiter to eliminate bus contention and bitbang stalls
     static uint32_t s_lastTouchMs = 0;
     static bool s_cachedTouched = false;

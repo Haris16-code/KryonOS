@@ -1,0 +1,11 @@
+{
+  "name": "Picture Test",
+  "packageName": "com.kryonos.imagetest",
+  "version": "1.0.0",
+  "author": "KryonOS Team",
+  "description": "Draws PNG, BMP and JPEG pictures of many kinds and widths, and below each one the same pattern with fillRect(). The two must look the same. tools/board_test.py compares them pixel by pixel.",
+  "type": "Utility",
+  "category": "Diagnostics",
+  "api": 3,
+  "main": "main.js"
+}

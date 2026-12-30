@@ -1,0 +1,11 @@
+{
+  "name": "Permission Test",
+  "packageName": "com.kryonos.permissiontest",
+  "version": "1.0.0",
+  "author": "KryonOS Team",
+  "description": "Writes a file outside its own folder, for which the system asks the user.",
+  "type": "Utility",
+  "category": "Diagnostics",
+  "api": 3,
+  "main": "main.js"
+}

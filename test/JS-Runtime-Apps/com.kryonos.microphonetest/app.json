@@ -1,0 +1,11 @@
+{
+  "name": "Voice Recorder",
+  "packageName": "com.kryonos.microphonetest",
+  "version": "1.0.0",
+  "author": "KryonOS Team",
+  "description": "Records the microphone to a WAV file and plays it again.",
+  "type": "Utility",
+  "category": "Diagnostics",
+  "api": 3,
+  "main": "main.js"
+}
