@@ -56,7 +56,7 @@ int AppStoreUI::categoryUrlCount = 0;
 int AppStoreUI::filteredIndices[APPSTORE_MAX_APPS];
 int AppStoreUI::filteredCount = 0;
 
-AppStoreFileEntry AppStoreUI::selectedFiles[APPSTORE_MAX_FILES];
+AppStoreFileEntry* AppStoreUI::selectedFiles = nullptr;
 int AppStoreUI::selectedFileCount = 0;
 
 int AppStoreUI::activeTab = 0;
@@ -101,6 +101,11 @@ void AppStoreUI::ensureCatalogAllocated() {
         void* mem = heap_caps_calloc(APPSTORE_MAX_APPS, sizeof(AppStoreItem), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         if (!mem) mem = calloc(APPSTORE_MAX_APPS, sizeof(AppStoreItem));
         catalogApps = (AppStoreItem*)mem;
+    }
+    if (!selectedFiles) {
+        void* mem = heap_caps_calloc(APPSTORE_MAX_FILES, sizeof(AppStoreFileEntry), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!mem) mem = calloc(APPSTORE_MAX_FILES, sizeof(AppStoreFileEntry));
+        selectedFiles = (AppStoreFileEntry*)mem;
     }
 }
 

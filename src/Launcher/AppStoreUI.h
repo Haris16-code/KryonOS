@@ -78,7 +78,7 @@ private:
     static int filteredCount;
 
     // Selected App's file manifest (loaded on-demand for Detail / Install)
-    static AppStoreFileEntry selectedFiles[APPSTORE_MAX_FILES];
+    static AppStoreFileEntry* selectedFiles; // room for APPSTORE_MAX_FILES, allocated together with the catalog
     static int selectedFileCount;
 
     // Browse UI State
