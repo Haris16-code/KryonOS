@@ -1,0 +1,54 @@
+---
+title: Introduction to KryonOS
+description: Welcome to the technical documentation for KryonOS v4.0.0 (API Level 4).
+category: Overview
+order: 1
+icon: Cpu
+rootGroup: core
+---
+# KryonOS System Documentation
+
+Welcome to the technical documentation for **KryonOS v4.0.0 (API Level 4)** — featuring both the **Duktape JavaScript Runtime** and the **WebAssembly Micro Runtime (WAMR)** for `.wasm` and `.aot` applications.
+
+---
+
+## Choose Your App Runtime
+
+| Runtime | Language(s) | Execution | Best For | Documentation |
+| :--- | :--- | :--- | :--- | :--- |
+| **WAMR Runtime** | C, C++, Rust, Zig, AssemblyScript | Fast Interpreter (`.wasm`) & Xtensa AOT (`.aot`) | 5x–100x+ speed, 3D games, DSP, emulators, custom launchers | **[Open WAMR Runtime Docs →](/docs/wamr)** |
+| **JS Runtime** | JavaScript (ES5.1+) | Duktape VM (`.js`) | Rapid scripting, UI apps, quick prototyping | **[Open JS Runtime Docs →](/docs/javascript-api)** |
+
+> You can switch between **WAMR** and **JS** anytime by selecting **Developer & APIs** in the **Section** dropdown and using the **Runtime** dropdown below it.
+
+---
+
+## Master Documentation Index
+
+### 1. Application & System Development Guides
+* **[JavaScript API Guide](/docs/javascript-api)**: Reference for all KryonOS JavaScript APIs (`System`, `FS`, `GUI`, `Sound`, `Net`, `Crypto`, `Sensor`, `Bluetooth`, `Keyboard`, `Trackball`).
+  * Features complete coverage of **Bluetooth 5.0 & BLE HID Keyboard** emulation (`Bluetooth.BLE.Keyboard`) for wireless typing on phones and computers.
+* **[WebAssembly Micro Runtime (WAMR)](/docs/wamr)**: Build and run `.wasm` (Fast Interpreter) and `.aot` (Xtensa AOT) apps in C, C++, Rust, Zig, or AssemblyScript at **5x–100x+** speed alongside JS.
+* **[App Development Guide](/docs/app-development)**: Tutorial for building, packaging, and installing native JavaScript applications, including multi-resolution T-Deck Plus (`320x240`) UI design and wireless HID keyboard examples.
+* **[Kryon3D Graphics Engine](/docs/javascript-api/kryon3d)**: 3D vector graphics, software rasterization, pipelined dual-core push (v4.0.0), matrix math, OBJ loading, and Gouraud shading.
+* **[KryonEMU Retro Console Engine](/docs/javascript-api/kryonemu)**: Hardware-accelerated retro console emulation (`"gb"` Game Boy DMG/CGB and `"j2me"` NanoJ2ME `.jar` MIDlets), audio APU synthesis, multi-slot save states, and joypad mapping.
+
+---
+
+### 2. [On-Device Artificial Intelligence (OnDeviceAI-Docs)](/docs/on-device-ai)
+Documentation hub for on-device neural networks, model architectures, and training pipelines:
+* **[Text Models Studio (Text-Models)](/docs/on-device-ai/text-models)**:
+  * **Google Colab Notebook**: [`KryonAI_3M_Model_Trainer.ipynb`](https://github.com/Haris16-code/KryonOS/blob/main/Documentation/OnDeviceAI-Docs/Text-Models/KryonAI_3M_Model_Trainer.ipynb) (T4 GPU training on Hugging Face datasets).
+  * **Python Script**: [`KryonAI_Colab_Trainer.py`](https://github.com/Haris16-code/KryonOS/blob/main/Documentation/OnDeviceAI-Docs/Text-Models/KryonAI_Colab_Trainer.py) (INT8 quantization & self-contained `.krai` exporter).
+  * **Model Guide**: [`Text-Models/README.md`](/docs/on-device-ai/text-models) (All-in-one `.krai` header, memory layout, and SIMD acceleration).
+* **[Image Models Studio (Image-Models)](/docs/on-device-ai/image-models)**:
+  * **Google Colab Notebook**: [`KryonImage_3M_Model_Trainer.ipynb`](https://github.com/Haris16-code/KryonOS/blob/main/Documentation/OnDeviceAI-Docs/Image-Models/KryonImage_3M_Model_Trainer.ipynb) (T4 GPU conditional sprite generator training).
+  * **Python Script**: [`KryonImage_Colab_Trainer.py`](https://github.com/Haris16-code/KryonOS/blob/main/Documentation/OnDeviceAI-Docs/Image-Models/KryonImage_Colab_Trainer.py) (INT8 quantization & conditional `.krai` exporter).
+  * **Model Guide**: [`Image-Models/README.md`](/docs/on-device-ai/image-models) (Pokemon sprite datasets, deconvolutional architecture, DMA blits).
+* **[Local AI JavaScript & Kernel API](/docs/on-device-ai/local-ai-api)**: `System.ai` API reference, Core 1 worker tasking, and PSRAM memory allocation.
+
+---
+
+### 3. Hardware & Architecture
+* **[ESP32-S3 N16R8 Hardware Guide (ESP32_S3_N16R8_Guide.md)](/docs/esp32-s3-n16r8)**: Pinout configurations, Octal SPI PSRAM setup, LittleFS partitioning, and DMA display configuration.
+* **[Hardware Architecture (Hardware_Architecture.md)](/docs/hardware-architecture)**: Dual-core architecture, memory hierarchy, bus topology, peripheral interfaces, and support for LilyGO T-Deck Plus, M5Stack Cardputer, CYD, and T-HMI.
