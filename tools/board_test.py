@@ -22,6 +22,7 @@ Suites (all of them when none is named):
     microphone  com.kryonos.microphonetest: a recording is made, fetched and measured
     benchmark   com.kryonos.benchmark, only reports the scores
     emulator    com.kryonos.emulatortest: a game's speed, also while the app draws, its sound, and a tone after it
+    frames      com.kryonos.frametest and its .wasm twin: whole frames as fast as they go, and what is drawn right after one
     webassembly com.kryonos.benchmark.wasm and .aot run to their end
 
 The exit code is 0 when everything passed. Needs pyserial.
@@ -740,6 +741,30 @@ def suite_emulator(board, report, save):
     report(ended and not wrong, "The back button ends it too", f"{wrong} pixels of the home screen are wrong" * bool(wrong))
 
 
+def suite_frames(board, report, save):
+    """Whole frames of an app one after the other, and squares that it draws over the last one without waiting. The same in
+    both runtimes."""
+    SQUARES, SIDE, RED = 8, 12, 0xF800  # as in the two apps
+    for app, runtime in ("com.kryonos.frametest", "JavaScript"), ("com.kryonos.frametest.wasm", "WebAssembly"):
+        board.run(app)
+        match = board.wait_for(r"\[FrameTest\] (?:ms for (\d+) frames: (\d+)|no memory)", 60)
+        if match and not match[1]:
+            print(f"        {runtime}: no memory for a frame on this board")
+            continue
+        if not match:
+            report(False, runtime, "did not finish")
+            continue
+        time.sleep(0.5)
+        hidden = 0
+        for i in range(SQUARES):
+            rows = board.screen(board.width - 2 * SIDE, i * board.height // SQUARES, SIDE, SIDE)
+            hidden += any(colour != RED for row in rows for colour in row)
+        report(not hidden, f"{runtime}: what is drawn after a frame is over it",
+               f"{hidden} of {SQUARES} squares are hidden" if hidden else f"{1000 * int(match[1]) / int(match[2]):.1f} frames a second")
+        board.ask(f"tap {board.width // 2} {board.height // 2}")
+        report(bool(board.wait_for(r"\[TEST\] app ended", 10)), "It ends")
+
+
 def suite_webassembly(board, report, save):
     """The same benchmark twice. Compiled for another processor, or too large for this board, it is its .wasm that runs."""
     for app, what in (("com.kryonos.benchmark.wasm", "KryonBench 3D as .wasm"),
@@ -987,6 +1012,7 @@ SUITES = {"screens": (suite_screens, "com.kryonos.permissiontest", "com.kryonos.
           "microphone": (suite_microphone, "com.kryonos.microphonetest"),
           "benchmark": (suite_benchmark, "com.kryonos.benchmark"),
           "emulator": (suite_emulator, "com.kryonos.emulatortest"),
+          "frames": (suite_frames, "com.kryonos.frametest", "com.kryonos.frametest.wasm"),
           "webassembly": (suite_webassembly, "com.kryonos.benchmark.wasm", "com.kryonos.benchmark.aot")}
 
 
