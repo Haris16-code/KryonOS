@@ -133,12 +133,32 @@ void HarixKernel::init(TFT_eSPI *tft) {
 
 void HarixKernel::checkJSError(duk_context *ctx, duk_int_t result) {
     if (result != 0) {
+        duk_dup(ctx, -1); // duk_safe_to_string() replaces the error with its text
+        const String fullError = duk_safe_to_string(ctx, -1);
+        duk_pop(ctx);
+
+        // Intercept hidden OS Exit signal
+        if (fullError.indexOf("OS_EXIT") != -1) {
+            duk_pop(ctx);
+            return;
+        }
+
+        // Intercept OOM signals. The details of an error need memory, too, so nothing else is asked before
+        if (fullError.indexOf("alloc") != -1 || fullError.indexOf("out of memory") != -1) {
+            String oomReport = "\n================================================================================\n";
+            oomReport += "[KryonOS JS Error] OUT OF MEMORY (Heap Exhausted)\n";
+            oomReport += "================================================================================\n\n";
+            printToAllSerials(oomReport);
+            ErrorPage::showOutOfMemory(tftInstance);
+            duk_pop(ctx);
+            return;
+        }
+
         String errName = "Error";
         String errMsg = "";
         String fileName = "";
         int lineNumber = -1;
         String stackTrace = "";
-        String fullError = "";
 
         if (duk_is_error(ctx, -1)) {
             if (duk_get_prop_string(ctx, -1, "name")) {
@@ -165,29 +185,8 @@ void HarixKernel::checkJSError(duk_context *ctx, duk_int_t result) {
                 stackTrace = duk_safe_to_string(ctx, -1);
             }
             duk_pop(ctx);
-
-            fullError = duk_safe_to_string(ctx, -1);
         } else {
-            fullError = duk_safe_to_string(ctx, -1);
             errMsg = fullError;
-        }
-
-        // Intercept hidden OS Exit signal
-        if (fullError.indexOf("OS_EXIT") != -1 || errMsg.indexOf("OS_EXIT") != -1) {
-            duk_pop(ctx);
-            return;
-        }
-
-        // Intercept OOM signals
-        if (fullError.indexOf("alloc") != -1 || fullError.indexOf("out of memory") != -1 || errMsg.indexOf("out of memory") != -1) {
-            String oomReport = "\n================================================================================\n";
-            oomReport += "[KryonOS JS Error] OUT OF MEMORY (Heap Exhausted)\n";
-            oomReport += "================================================================================\n\n";
-            printToAllSerials(oomReport);
-
-            ErrorPage::showOutOfMemory(tftInstance);
-            duk_pop(ctx);
-            return;
         }
 
         // Output rich formatted error to all Serial Monitors (USB CDC and Hardware UART)
@@ -322,6 +321,11 @@ String HarixKernel::checkSyntax(const char* jsCode) {
     return params.result;
 }
 
+static duk_ret_t registerFunctions(duk_context *ctx, void *tft) {
+    JSBindings::init(ctx, (TFT_eSPI *)tft);
+    return 0;
+}
+
 void HarixKernel::runFile(const char* filePath) {
     s_explicitExit = false;
     if (filePath) {
@@ -341,15 +345,28 @@ void HarixKernel::runFile(const char* filePath) {
         ctx = nullptr;
     }
 
-    ctx = duk_create_heap(my_alloc, my_realloc, my_free, nullptr, my_fatal);
+    // What the engine takes before its first protected call has to be there: an error in that part has no way out but
+    // my_fatal(), which restarts the board
+    static constexpr size_t ENGINE_MEMORY = 72 * 1024; // it takes 66 KB
+    if (ESP.getFreeHeap() + ESP.getFreePsram() >= ENGINE_MEMORY) {
+        ctx = duk_create_heap(my_alloc, my_realloc, my_free, nullptr, my_fatal);
+    }
     if (!ctx) {
         printToAllSerials("Failed to create Duktape heap for app.\n");
         ErrorPage::showOutOfMemory(tftInstance);
         return; // Soft exit back to OS
     }
 
-    JSBindings::init(ctx, tftInstance);
-    
+    // With the functions of the system it is about 200 KB. Where there is not that much, the app ends with a message
+    if (duk_safe_call(ctx, registerFunctions, tftInstance, 0, 1) != DUK_EXEC_SUCCESS) {
+        checkJSError(ctx, DUK_EXEC_ERROR);
+        NotificationManager::end();
+        duk_destroy_heap(ctx);
+        ctx = nullptr;
+        return;
+    }
+    duk_pop(ctx);
+
     // Configure strict app filesystem sandbox root
     {
         String pathStr = String(filePath);
