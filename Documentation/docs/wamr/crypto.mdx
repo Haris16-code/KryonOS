@@ -1,0 +1,24 @@
+---
+title: "Hardware Cryptography"
+description: "SHA-256/512, HMAC-SHA256, AES-CBC encryption, hardware TRNG random bytes, and RSA verification in WAMR."
+category: "Storage & Security"
+order: 41
+icon: "ShieldCheck"
+rootGroup: "wamr"
+---
+
+# Hardware Cryptography ([`sdk/kryon_wasm.h`](https://github.com/Haris16-code/KryonOS/blob/main/sdk/kryon_wasm.h))
+
+Powered by ESP32 hardware `mbedTLS` acceleration.
+
+---
+
+## 1. Hashing, Encryption & Random
+
+- `int32_t kryon_cryptoSha256(const char* inStr, char* outBuf, uint32_t maxLen)` — Computes lowercase hex SHA-256 digest.
+- `int32_t kryon_cryptoSha512(const char* inStr, char* outBuf, uint32_t maxLen)` — Computes lowercase hex SHA-512 digest.
+- `int32_t kryon_cryptoHmacSha256(const char* key, const char* msg, char* outBuf, uint32_t maxLen)` — Computes HMAC-SHA256.
+- `int32_t kryon_cryptoAesEncrypt(const char* pt, const char* key, const char* iv, char* outBuf, uint32_t maxLen)` — AES-CBC encryption.
+- `int32_t kryon_cryptoAesDecrypt(const char* ct, const char* key, const char* iv, char* outBuf, uint32_t maxLen)` — AES-CBC decryption.
+- `int32_t kryon_cryptoRandomBytes(int32_t len, uint8_t* outBuf, uint32_t maxLen)` — Fills `outBuf` with hardware TRNG random bytes.
+- `int32_t kryon_cryptoRsaVerify(const char* pubKey, const char* msg, const char* sig)` — Verifies RSA signatures.

@@ -1,0 +1,148 @@
+---
+title: Quickstart & Flashing
+description: Step-by-step guide to installing and flashing KryonOS on your ESP32 board.
+category: Getting Started
+order: 2
+icon: Rocket
+rootGroup: core
+---
+
+Get started with **KryonOS** by flashing the pre-built firmware binary bundle or compiling directly from source using Arduino IDE or PlatformIO.
+
+---
+
+## Hardware Requirements
+
+Before flashing, ensure you have:
+1. **Target Board**: Standard ESP32 Dev Module, ESP32-S3, CYD (ESP32-2432S028R), or M5Stack Cardputer.
+2. **Display**: 2.8" ILI9341 SPI TFT (240x320) with XPT2046 resistive touch controller (if using standard DevKit).
+3. **USB Cable**: High-quality USB-C or Micro-USB data cable (verify it provides data sync, not power-only).
+4. **Operating System**: Linux, macOS, or Windows 10/11 with CP210x or CH340 USB-UART drivers installed.
+
+---
+
+## Binary Memory Layout
+
+When flashing pre-compiled firmware binaries via `esptool.py` or the Web Flasher, the flash memory is organized as follows:
+
+<table>
+  <thead>
+    <tr>
+      <th>Offset Address</th>
+      <th>Binary File</th>
+      <th>Description</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>0x1000</code></td>
+      <td><code>bootloader.bin</code></td>
+      <td>2nd-stage ESP32 Bootloader</td>
+    </tr>
+    <tr>
+      <td><code>0x8000</code></td>
+      <td><code>partitions.bin</code></td>
+      <td>Huge APP Partition Table (3MB App / 1MB SPIFFS)</td>
+    </tr>
+    <tr>
+      <td><code>0xe000</code></td>
+      <td><code>boot_app0.bin</code></td>
+      <td>OTA Data Initialization Slot</td>
+    </tr>
+    <tr>
+      <td><code>0x10000</code></td>
+      <td><code>kryonos_firmware.bin</code></td>
+      <td>KryonOS Core Firmware & Duktape Runtime</td>
+    </tr>
+    <tr>
+      <td><code>0x310000</code></td>
+      <td><code>spiffs.bin</code></td>
+      <td>Default User Scripts & System UI Assets</td>
+    </tr>
+  </tbody>
+</table>
+
+---
+
+## Flashing Instructions
+
+<Tabs items={["Web Serial Flasher", "esptool.py (CLI)", "Arduino IDE 2.x"]}>
+  <Tab value="Web Serial Flasher">
+    The fastest way to install KryonOS without installing Python or IDEs:
+    1. Connect your ESP32 board via USB to your computer.
+    2. Open Google Chrome, Microsoft Edge, or Opera (Web Serial API support required).
+    3. Navigate to the **Web Flasher** tab on your KryonOS Web dashboard.
+    4. Select your board profile (**ESP32 DevKit**, **CYD 2.8"**, or **Cardputer**).
+    5. Click **Connect & Flash Firmware** and select your USB COM port in the browser popup.
+    6. Flashing completes automatically in ~45 seconds at 921600 baud.
+  </Tab>
+
+  <Tab value="esptool.py (CLI)">
+    Install the Espressif flashing tool using Python pip:
+
+    ```bash
+    pip install esptool
+    ```
+
+    Erase the flash memory for a clean installation:
+
+    ```bash
+    esptool.py --chip esp32 --port /dev/ttyUSB0 erase_flash
+    ```
+
+    Flash the binary bundle to the ESP32:
+
+    ```bash
+    esptool.py --chip esp32 --port /dev/ttyUSB0 --baud 921600 write_flash -z \
+      0x1000 bootloader.bin \
+      0x8000 partitions.bin \
+      0xe000 boot_app0.bin \
+      0x10000 kryonos_firmware.bin \
+      0x310000 spiffs.bin
+    ```
+
+    <Callout type="info" title="ESP32-S3 Flash Offset">
+      For ESP32-S3 boards (e.g. Cardputer, LilyGO T-HMI), use `--chip esp32s3` and set the bootloader offset to `0x0000`.
+    </Callout>
+  </Tab>
+
+  <Tab value="Arduino IDE 2.x">
+    <Steps>
+      <Step title="Add ESP32 Board Package">
+        Go to **File > Preferences** and add:
+        ```
+        https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json
+        ```
+      </Step>
+      <Step title="Install Required Libraries">
+        In the Library Manager, install:
+        - `TFT_eSPI` (v2.5.43+)
+        - `ArduinoJson` (v6.21.3+)
+        - `XPT2046_Touchscreen`
+      </Step>
+      <Step title="Configure Board Settings">
+        Under the **Tools** menu, configure:
+        - **Board**: `ESP32 Dev Module` (or `ESP32S3 Dev Module`)
+        - **Flash Size**: `4MB (32Mb)` or `8MB`
+        - **Partition Scheme**: `Huge APP (3MB No OTA/1MB SPIFFS)`
+        - **Upload Speed**: `921600`
+      </Step>
+      <Step title="Compile and Upload">
+        Open `KryonOS.ino` from the cloned repository and click **Upload**.
+      </Step>
+    </Steps>
+  </Tab>
+</Tabs>
+
+---
+
+## Initial Wi-Fi & Cloud Pairing
+
+Once flashing finishes and the device reboots:
+
+1. **Boot Splash**: The screen displays the KryonOS logo, RAM allocation, and Duktape engine version.
+2. **Access Point Mode**: If no Wi-Fi credentials are saved in NVS, the board creates an open AP: `KryonOS-Setup-XXXX`.
+3. **Captive Portal**: Connect from your smartphone or laptop, open `http://192.168.4.1`, and select your Wi-Fi SSID.
+4. **Pairing Code**: The display renders an **8-character pairing code** (e.g. `7K4P-92QX`).
+5. **Dashboard Registration**: Go to [Devices Dashboard](/dashboard) on the web, click **Pair Device**, and input your code.
+

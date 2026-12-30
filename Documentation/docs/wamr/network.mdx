@@ -1,0 +1,41 @@
+---
+title: "Network & HTTP Client"
+description: "Wi-Fi diagnostics, HTTP/HTTPS GET and POST requests, and file downloads in WAMR."
+category: "Connectivity & Networking"
+order: 50
+icon: "Globe"
+rootGroup: "wamr"
+---
+
+# Network & HTTP Client ([`sdk/kryon_wasm.h`](https://github.com/Haris16-code/KryonOS/blob/main/sdk/kryon_wasm.h))
+
+> **Note for `.aot` apps:** Prefer `.wasm` for network-heavy applications so `.aot` Internal IRAM allocation does not compete with Wi-Fi/LwIP DMA and `HTTPClient` socket buffers.
+
+---
+
+## 1. Wi-Fi & HTTP/HTTPS API
+
+- `int32_t kryon_netIsConnected(void)` / `int32_t kryon_netHasInternet(void)` / `int32_t kryon_netGetRSSI(void)`
+- `int32_t kryon_netGetIP(char* outBuf, uint32_t maxLen)` / `int32_t kryon_netGetSSID(char* outBuf, uint32_t maxLen)`
+- `int32_t kryon_netGet(const char* url, char* outBuf, uint32_t maxLen)` — Performs an HTTP/HTTPS GET and writes the response body into `outBuf`.
+- `int32_t kryon_netPost(const char* url, const char* body, char* outBuf, uint32_t maxLen)` — Performs an HTTP/HTTPS POST.
+- `int32_t kryon_netDownloadFile(const char* url, const char* dstPath)` — Streams a remote file directly to sandboxed `dstPath` (`1` on success).
+
+```c
+#include "kryon_wasm.h"
+
+int main(void) {
+    char buf[1024];
+    if (kryon_netIsConnected()) {
+        int32_t len = kryon_netGet("https://httpbin.org/get", buf, sizeof(buf) - 1);
+        if (len > 0) {
+            buf[len] = '\0';
+            kryon_print(buf);
+            kryon_notify("Network", "GET succeeded!", "", 2000, 1);
+        }
+    } else {
+        kryon_notify("Network", "Wi-Fi not connected", "", 2000, 0);
+    }
+    return 0;
+}
+```

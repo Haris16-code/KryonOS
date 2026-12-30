@@ -1,0 +1,33 @@
+---
+title: "FastMath & 3D Vector Math"
+description: "Hardware-accelerated trigonometry, interpolation, random numbers, and 3D vector/matrix math in WAMR."
+category: "Graphics & UI"
+order: 23
+icon: "Calculator"
+rootGroup: "wamr"
+---
+
+# FastMath & 3D Vector Math ([`sdk/kryon_wasm.h`](https://github.com/Haris16-code/KryonOS/blob/main/sdk/kryon_wasm.h))
+
+---
+
+## 1. Scalar & Trigonometry Helpers
+
+- `float kryon_mathSin(float x)` / `float kryon_mathCos(float x)` / `float kryon_mathTan(float x)`
+- `float kryon_mathAsin(float x)` / `float kryon_mathAcos(float x)` / `float kryon_mathAtan2(float y, float x)`
+- `float kryon_mathSqrt(float x)` / `float kryon_mathHypot(float x, float y)`
+- `float kryon_mathClamp(float v, float lo, float hi)`
+- `float kryon_mathLerp(float a, float b, float t)`
+- `float kryon_mathMap(float v, float inMin, float inMax, float outMin, float outMax)`
+- `float kryon_mathRandom(void)` — Random float in `[0.0, 1.0)`.
+- `int32_t kryon_mathRandomRange(int32_t lo, int32_t hi)` — Random integer in `[lo, hi]`.
+
+---
+
+## 2. 3D Vectors & 4×4 Matrices
+
+- `float kryon_mathVec3Distance(float x0, float y0, float z0, float x1, float y1, float z1)` — Euclidean distance between two 3D points.
+- `float kryon_mathDot3(float x0, float y0, float z0, float x1, float y1, float z1)` — 3D dot product.
+- `void kryon_mathCross3(float x0, float y0, float z0, float x1, float y1, float z1, float* outVec3)` — 3D cross product written to `outVec3[3]`.
+- `void kryon_mathMat4Identity(float* outMat16)` — Initializes `outMat16[16]` to the 4×4 identity matrix.
+- `void kryon_mathMat4Multiply(const float* a16, const float* b16, float* outMat16)` — Multiplies two 4×4 matrices `a16 * b16` into `outMat16`.

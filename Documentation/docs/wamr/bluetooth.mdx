@@ -1,0 +1,55 @@
+---
+title: "Bluetooth & BLE HID Subsystem"
+description: "BLE 5.0 scanning, GATT client, and wireless BLE HID Keyboard emulation in WAMR."
+category: "Connectivity & Networking"
+order: 53
+icon: "Bluetooth"
+rootGroup: "wamr"
+---
+
+# Bluetooth & BLE HID ([`sdk/kryon_wasm.h`](https://github.com/Haris16-code/KryonOS/blob/main/sdk/kryon_wasm.h))
+
+---
+
+## 1. BLE Adapter, Scanning & GATT Client
+
+- `int32_t kryon_bleEnable(void)` / `void kryon_bleDisable(void)` / `void kryon_blePoll(void)` / `int32_t kryon_bleGetState(void)`
+- `void kryon_bleSetDeviceName(const char* name)` / `int32_t kryon_bleGetDeviceName(char* outBuf, uint32_t maxLen)`
+- `int32_t kryon_bleGetMacAddress(char* outBuf, uint32_t maxLen)`
+- `int32_t kryon_bleScanStart(int32_t durMs)` / `void kryon_bleScanStop(void)` / `int32_t kryon_bleIsScanning(void)`
+- `int32_t kryon_blePopDiscovered(char* addrBuf, char* nameBuf, uint32_t bufLen, int32_t* outRssi)` — Pops the next discovered BLE advertisement.
+- `int32_t kryon_bleConnect(const char* addr)` / `void kryon_bleDisconnect(int32_t connHandle)` / `int32_t kryon_bleIsConnected(int32_t connHandle)`
+- `int32_t kryon_bleGetRSSI(int32_t connHandle)` / `int32_t kryon_bleSetMTU(int32_t connHandle, int32_t mtu)`
+- `int32_t kryon_bleGetServices(int32_t connHandle, char* outBuf, uint32_t maxLen)`
+- `int32_t kryon_bleReadChar(...)` / `int32_t kryon_bleWriteChar(...)` / `int32_t kryon_bleSubscribeChar(...)`
+
+---
+
+## 2. Wireless BLE HID Keyboard
+
+Turn your KryonOS device into a wireless Bluetooth keyboard for phones, tablets, and PCs:
+
+- `int32_t kryon_bleKbStart(const char* deviceName)` / `void kryon_bleKbStop(void)` / `int32_t kryon_bleKbIsConnected(void)`
+- `int32_t kryon_bleKbSendKey(uint8_t keycode, uint8_t modifiers)`
+- `int32_t kryon_bleKbWrite(const char* text)`
+- `int32_t kryon_bleKbSendSpecial(uint8_t key)` / `int32_t kryon_bleKbSendMedia(uint16_t key)`
+
+```c
+#include "kryon_wasm.h"
+
+int main(void) {
+    kryon_bleKbStart("KryonOS KeyPad");
+    while (!kryon_shouldExit()) {
+        if (kryon_bleKbIsConnected()) {
+            int32_t tx, ty;
+            if (kryon_getTouch(&tx, &ty)) {
+                kryon_bleKbWrite("Hello from KryonOS WAMR!\n");
+                kryon_delay(300);
+            }
+        }
+        kryon_delay(20);
+    }
+    kryon_bleKbStop();
+    return 0;
+}
+```

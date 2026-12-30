@@ -1,0 +1,136 @@
+---
+title: "I2C TwoWire Engine"
+description: "Hardware I2C bus scanning, register reads, and sensor communication."
+category: "Hardware & Peripherals"
+order: 32
+icon: "Cable"
+rootGroup: "developer"
+---
+## 13. I2C Hardware TwoWire Engine (`I2C` & `System.i2c`)
+
+KryonOS exposes full hardware I2C master control for communicating with sensors (MPU6050, BMP280, ADS1115), OLED displays (SSD1306), RTC modules (DS3231), and GPIO expanders (PCF8574).
+
+### Key Features:
+- **Automatic 50ms Hardware Timeout**: Prevents bus hang / TWDT panics if a slave holds SDA low or disconnects.
+- **Repeated-Start Support**: Uses non-stop I2C transitions for register reads without resetting sensor state pointers.
+- **Hardware Pin Protection**: Automatically blocks and protects internal Flash/PSRAM bus lines and ILI9341/Touch SPI pins (GPIO 4–14, 26–37) from being hijacked by I2C.
+- **9-Clock Cycle 100 kHz Bus Recovery**: Restores stuck slave ICs upon `I2C.reset()` by bit-banging SCL 9 times (5µs low / 5µs high) and issuing a clean hardware STOP condition.
+- **Prefix-Preserving Buffer Chunking**: Automatically fragments large byte streams (e.g. SSD1306 1024-byte OLED framebuffers) into 32-byte hardware packets while preserving and re-issuing the control byte prefix (e.g. `0x40` Data / `0x00` Cmd) across every packet to prevent display corruption.
+- **Dual Global Access**: Accessible via either `I2C.*` or `System.i2c.*`.
+
+<Callout type="warn">
+  **Recommended Safe Pins (ESP32-S3 DevKitC-1):**
+  - **SDA**: `GPIO 1` (or 15, 17, 47)
+  - **SCL**: `GPIO 2` (or 16, 18, 48)
+  
+  **Reserved Hardware Pins (Protected by KryonOS HAL):**
+  - **GPIO 4–14**: Dedicated to ILI9341 SPI Display (`TFT_CS=10`, `TFT_DC=9`, `TFT_RST=8`, `TFT_MOSI=11`, `TFT_SCLK=12`, `TFT_MISO=13`) and XPT2046 Touch (`TOUCH_CS=7`, `TOUCH_CLK=4`, `TOUCH_DIN=5`, `TOUCH_DO=6`, `TOUCH_IRQ=14`).
+  - **GPIO 26–37**: Internal Octal PSRAM & Flash memory.
+  - **GPIO 19–20**: USB CDC / JTAG serial.
+</Callout>
+
+### API Methods
+
+| Method | Parameters | Return Type | Description |
+| :--- | :--- | :--- | :--- |
+| `I2C.begin(sda, scl, [freq])` | `sda: Number`, `scl: Number`, `freq: Number` (default: 400000) | `Boolean` | Initializes I2C bus on custom GPIO pins with specified clock speed (e.g. 100000 or 400000 Hz). |
+| `I2C.end()` | None | `Boolean` | Deinitializes I2C hardware bus and releases GPIO pins. |
+| `I2C.scan()` | None | `Array<Number>` | Scans all 127 standard 7-bit addresses (0x01–0x7F) and returns an array of responding addresses. |
+| `I2C.ping(devAddr)` | `devAddr: Number` | `Boolean` | Performs a zero-byte probe to check if a specific peripheral is online and acknowledging. |
+| `I2C.readReg(devAddr, regAddr)` | `devAddr: Number`, `regAddr: Number` | `Number` | Reads a single 8-bit register using Repeated-Start. Returns byte integer (0-255) or `-1` on error. |
+| `I2C.writeReg(devAddr, regAddr, val)` | `devAddr: Number`, `regAddr: Number`, `val: Number` | `Boolean` | Writes a single byte into target register. Returns `true` on ACK. |
+| `I2C.readReg16(devAddr, regAddr, [le])`| `devAddr: Number`, `regAddr: Number`, `le: Boolean` (def: false) | `Number` | Reads a 16-bit word. Set `le` to `true` for Little-Endian or `false` for Big-Endian. Returns `-1` on error. |
+| `I2C.writeReg16(devAddr, regAddr, val, [le])`| `devAddr: Number`, `regAddr: Number`, `val: Number`, `le: Boolean` | `Boolean` | Writes a 16-bit word with specified endianness. |
+| `I2C.readRegBytes(devAddr, regAddr, len)`| `devAddr: Number`, `regAddr: Number`, `len: Number` | `Array<Number> \| null` | Burst reads `len` sequential bytes from start register. Returns array of bytes or `null` on error. |
+| `I2C.write(devAddr, dataArray)` | `devAddr: Number`, `dataArray: Array<Number>` | `Boolean` | Writes raw stream of bytes with automatic prefix-preserving 32-byte chunking for large buffers (OLEDs, DACs). |
+| `I2C.read(devAddr, len)` | `devAddr: Number`, `len: Number` | `Array<Number> \| null` | Reads raw stream of `len` bytes from device without specifying a register address. Returns `null` on error. |
+| `I2C.reset()` | None | `Void` | Hardware reset: releases lockups, pulses SCL 9 times to unwedge slaves, and resets bus state. |
+
+---
+
+### Examples
+
+#### 1. Bus Discovery & Device Scanner
+```javascript
+// Initialize bus on SDA: GPIO 1, SCL: GPIO 2 at 400kHz
+I2C.begin(1, 2, 400000);
+
+// Scan for connected devices
+var devices = I2C.scan();
+console.log("Found " + devices.length + " I2C devices:");
+
+for (var i = 0; i < devices.length; i++) {
+    var addr = devices[i];
+    var hex = "0x" + (addr < 16 ? "0" : "") + addr.toString(16).toUpperCase();
+    console.log(" - Device at " + hex);
+}
+```
+
+#### 2. Reading MPU6050 6-DOF IMU Sensor
+```javascript
+I2C.begin(1, 2, 400000);
+
+var MPU_ADDR = 0x68;
+
+// Check WHO_AM_I register (0x75, should return 0x68)
+var whoAmI = I2C.readReg(MPU_ADDR, 0x75);
+if (whoAmI === 0x68) {
+    console.log("MPU6050 detected!");
+    
+    // Wake up MPU6050: clear sleep mode (bit 6) in PWR_MGMT_1 (0x6B)
+    I2C.writeReg(MPU_ADDR, 0x6B, 0x00);
+    System.delay(50);
+    
+    // Read 6-byte burst: Accel X, Y, Z registers (0x3B..0x40)
+    var data = I2C.readRegBytes(MPU_ADDR, 0x3B, 6);
+    if (data) {
+        var rawX = (data[0] << 8) | data[1];
+        var rawY = (data[2] << 8) | data[3];
+        var rawZ = (data[4] << 8) | data[5];
+        
+        // Convert to signed 16-bit
+        if (rawX > 32767) rawX -= 65536;
+        if (rawY > 32767) rawY -= 65536;
+        if (rawZ > 32767) rawZ -= 65536;
+        
+        console.log("Accel (g):", rawX / 16384.0, rawY / 16384.0, rawZ / 16384.0);
+    }
+}
+```
+
+#### 3. BMP280 Temperature / Barometric Pressure Sensor
+```javascript
+I2C.begin(1, 2, 400000);
+
+var BMP_ADDR = 0x76;
+
+// Verify chip ID (reg 0xD0 should return 0x58)
+var chipId = I2C.readReg(BMP_ADDR, 0xD0);
+if (chipId === 0x58) {
+    console.log("BMP280 verified!");
+    
+    // Configure normal mode, 16x oversampling in ctrl_meas (0xF4)
+    I2C.writeReg(BMP_ADDR, 0xF4, 0x57);
+}
+```
+
+#### 4. SSD1306 OLED Display Large Buffer Streaming
+```javascript
+I2C.begin(1, 2, 400000);
+
+var OLED_ADDR = 0x3C;
+
+// 1. Send single-byte command sequence (prefix 0x00)
+I2C.write(OLED_ADDR, [0x00, 0xAE, 0x20, 0x00, 0xAF]); // Display ON, Horizontal mode
+
+// 2. Stream a full 1024-byte framebuffer (prefix 0x40 for Data RAM)
+// KryonOS automatically chunks this into 32-byte packets while prepending 0x40 to every chunk!
+var frameBuffer = [0x40]; // First byte is Data Control Prefix
+for (var i = 0; i < 1024; i++) {
+    frameBuffer.push(0xAA); // Checkerboard pattern
+}
+
+I2C.write(OLED_ADDR, frameBuffer);
+```
+
+---

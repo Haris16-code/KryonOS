@@ -1,0 +1,62 @@
+---
+title: "Custom Home Launcher Role APIs"
+description: "Build custom KryonOS Home Launchers in WebAssembly (.wasm) with app discovery, widget slots, and Safe Mode protection."
+category: "System & Core APIs"
+order: 14
+icon: "LayoutDashboard"
+rootGroup: "wamr"
+---
+
+# Custom Home Launcher Role APIs (`.wasm` Only)
+
+In **KryonOS v4.0.0**, WAMR Non-AOT (`.wasm`) apps can replace the default OS home screen by declaring `"role": "home_launcher"` and `"main": "main.wasm"` in `app.json`.
+
+---
+
+## 1. Enabling a Custom Home Launcher
+
+Add `"role": "home_launcher"` to your `app.json` manifest:
+
+```json
+{
+    "name": "My Custom Launcher",
+    "packageName": "com.example.launcher",
+    "version": "1.0.0",
+    "author": "Your Name",
+    "type": "Application",
+    "role": "home_launcher",
+    "api_level": 4,
+    "main": "main.wasm",
+    "icon": "assets/icon.raw",
+    "iconBg": "#0EA5E9"
+}
+```
+
+Users can select it in **Settings → Apps → Default apps → Home app**, or your app can prompt the user directly via `kryon_sysRoleRequest("home_launcher")`.
+
+---
+
+## 2. Launcher Host APIs ([`sdk/kryon_wasm.h`](https://github.com/Haris16-code/KryonOS/blob/main/sdk/kryon_wasm.h))
+
+### App Discovery & Lifecycle
+- `int32_t kryon_sysAppsList(char* outJson, uint32_t maxLen)` — Returns JSON metadata for all installed apps **plus** built-in System Apps (`sys.appstore`, `sys.installer`, `sys.kryoncloud`, `sys.helpcenter`, `sys.webserver`, `sys.settings`).
+- `int32_t kryon_sysAppsLaunch(const char* appId, const char* argsJson)` — Launches an app by `packageName` or system ID.
+- `int32_t kryon_sysAppsUninstall(const char* appId)` — Uninstalls a user application.
+- `int32_t kryon_sysAppsInfo(const char* appId, char* outJson, uint32_t maxLen)` — Queries detailed metadata (`id`, `path`, `size_bytes`, `metadata`) for a specific app.
+- `int32_t kryon_sysAppsGetIcon(const char* appId, uint16_t* outRgb565, uint32_t maxPixels, int32_t targetSize)` — Loads built-in `64×64` `PROGMEM` system app icons (`LauncherUI::getSystemAppIcon`, using `0x0000` as transparent background) or installed `.raw`/`.bin`/`K565` app icons and scales them to `targetSize × targetSize` (`0` uses native dimension). Returns output dimension `outSize > 0` on success, `0` if unavailable, or `-1` on invalid caller/buffer/size.
+
+### Widget Slots
+- `int32_t kryon_sysWidgetsList(char* outJson, uint32_t maxLen)` — Lists available OS widget slots.
+- `int32_t kryon_sysWidgetsGetData(const char* widgetId, char* outJson, uint32_t maxLen)` — Fetches live widget data JSON.
+- `int32_t kryon_sysWidgetsOnClick(const char* widgetId)` — Dispatches a tap/click event to the widget provider.
+
+### Role Request
+- `int32_t kryon_sysRoleRequest(const char* role)` — Prompts a native confirmation modal for `"home_launcher"` and saves `default_home_id` in NVS if approved.
+
+---
+
+## 3. Boot Pre-Cache, Display Sleep & Safe Mode
+
+- **OS Boot Pre-Cache:** KryonOS displays a native boot progress bar and pre-caches `kryon_sysAppsList()` in RAM before starting the custom launcher for instant app grid rendering.
+- **Screen Timeout:** KryonOS enforces `SettingsUI::getDisplayTimeoutSec()` display sleep and wake automatically while your custom launcher is active.
+- **Safe Mode Escape Hatch:** Holding the **top-left corner** of the touchscreen or a hardware key during boot restores **`KryonOS Default`**, preventing a buggy custom launcher from locking out the device.

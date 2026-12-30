@@ -1,0 +1,21 @@
+---
+title: "WebSocket Client"
+description: "Real-time bidirectional ws:// and wss:// WebSocket client in WAMR."
+category: "Connectivity & Networking"
+order: 51
+icon: "Plug"
+rootGroup: "wamr"
+---
+
+# WebSocket Client ([`sdk/kryon_wasm.h`](https://github.com/Haris16-code/KryonOS/blob/main/sdk/kryon_wasm.h))
+
+---
+
+## 1. WebSocket API
+
+- `int32_t kryon_wsCreate(const char* url, const char* protocol)` — Opens a WebSocket (`ws://` or `wss://`) and returns a handle (`>= 0`, or `-1`).
+- `void kryon_wsPoll(int32_t handle)` — Must be called periodically to pump socket events.
+- `int32_t kryon_wsGetReadyState(int32_t handle)` — Returns `0` (connecting), `1` (open), `2` (closing), `3` (closed).
+- `int32_t kryon_wsPopEvent(int32_t handle, char* outBuf, uint32_t maxLen)` — Pops the next queued event JSON/payload.
+- `void kryon_wsSend(int32_t handle, const char* data)` / `void kryon_wsSendBinary(int32_t handle, const uint8_t* buf, uint32_t len)`
+- `void kryon_wsClose(int32_t handle, int32_t code, const char* reason)` / `void kryon_wsDestroy(int32_t handle)`

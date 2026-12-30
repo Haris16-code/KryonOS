@@ -1,0 +1,48 @@
+---
+title: "System, Time & Notifications"
+description: "Core timing, OS lifecycle, RTC date/time, serial logging, and system toast notifications in WAMR."
+category: "System & Core APIs"
+order: 12
+icon: "Terminal"
+rootGroup: "wamr"
+---
+
+# System, Time & Notifications ([`sdk/kryon_wasm.h`](https://github.com/Haris16-code/KryonOS/blob/main/sdk/kryon_wasm.h))
+
+All host functions are imported from WebAssembly module `"kryon"`. Always poll `kryon_shouldExit()` in your main loop and call `kryon_delay(ms)` each frame so FreeRTOS tasks and watchdog timers stay healthy.
+
+---
+
+## 1. Timing & Lifecycle
+
+| Function | Signature | Description |
+| :--- | :--- | :--- |
+| `kryon_millis` | `uint32_t kryon_millis(void)` | Milliseconds since device boot. Use for delta-time physics and frame pacing. |
+| `kryon_micros` | `uint32_t kryon_micros(void)` | Microseconds since device boot (rolls over every ~71.5 minutes). |
+| `kryon_delay` | `void kryon_delay(uint32_t ms)` | Sleeps for `ms` milliseconds and yields to the FreeRTOS scheduler. |
+| `kryon_delayMicroseconds` | `void kryon_delayMicroseconds(uint32_t us)` | High-resolution busy-wait delay in microseconds. |
+| `kryon_shouldExit` | `int32_t kryon_shouldExit(void)` | Returns `1` when the user taps the top-right `[X]` OS exit zone or presses the board exit trigger; `0` otherwise. |
+| `kryon_exit` | `void kryon_exit(void)` | Cleanly terminates the running `.wasm` or `.aot` app and returns to KryonOS. |
+| `kryon_print` | `void kryon_print(const char* msg)` | Prints a debug message to the USB Serial console (`115200` baud). |
+| `kryon_getOSVersion` | `int32_t kryon_getOSVersion(char* outBuf, uint32_t maxLen)` | Writes the OS version string (e.g., `"4.1.0"`) into `outBuf` and returns length written. |
+| `kryon_getAPILevel` | `int32_t kryon_getAPILevel(void)` | Returns the current KryonOS API level integer (`4`). |
+| `kryon_restart` | `void kryon_restart(void)` | Reboots the ESP32 (`ESP.restart()`). |
+
+---
+
+## 2. RTC Date & Time
+
+- `int32_t kryon_getTime(char* outBuf, uint32_t maxLen)` — Writes the formatted local time string (respecting 12h/24h setting) into `outBuf`.
+- `int32_t kryon_getDate(char* outBuf, uint32_t maxLen)` — Writes the formatted local date string into `outBuf`.
+- `int32_t kryon_getYear(void)` — Numeric RTC year (e.g., `2026`).
+- `int32_t kryon_getMonth(void)` — Numeric RTC month (`1–12`).
+- `int32_t kryon_getDay(void)` — Numeric RTC day of month (`1–31`).
+- `int32_t kryon_getSeconds(void)` — Numeric RTC second (`0–59`).
+
+---
+
+## 3. System Toast Notifications
+
+- `int32_t kryon_notify(const char* title, const char* msg, const char* icon, uint32_t durMs, int32_t sound)` — Displays a floating system toast notification and returns its notification ID.
+- `int32_t kryon_notifyDismiss(uint32_t id)` — Dismisses a specific notification by ID.
+- `void kryon_notifyClearAll(void)` — Clears all active/queued notifications.

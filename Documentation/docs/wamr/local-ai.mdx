@@ -1,0 +1,26 @@
+---
+title: "On-Device Local AI Bindings"
+description: "Run INT8 .krai neural inference (text generation and 96x96 image synthesis) locally on ESP32-S3 from WAMR."
+category: "Cloud & AI"
+order: 61
+icon: "Brain"
+rootGroup: "wamr"
+---
+
+# On-Device Local AI Bindings ([`sdk/kryon_wasm.h`](https://github.com/Haris16-code/KryonOS/blob/main/sdk/kryon_wasm.h))
+
+Run INT8 quantized `.krai` neural models locally on ESP32-S3 Octal PSRAM directly from `.wasm` and `.aot` applications.
+
+---
+
+## 1. LocalAI API
+
+- `int32_t kryon_aiLoad(const char* path)` — Loads a `.krai` model into PSRAM (`1` on success).
+- `void kryon_aiUnload(void)` — Frees the loaded model from PSRAM.
+- `int32_t kryon_aiIsLoaded(void)` — Returns `1` if a model is loaded and ready.
+- `int32_t kryon_aiStep(int32_t tokenId)` — Advances one inference token/step asynchronously.
+- `int32_t kryon_aiDecode(int32_t tokenId, char* outBuf, uint32_t maxLen)` — Decodes a generated token ID into text.
+- `void kryon_aiSetParam(const char* key, float val)` — Configures sampling/inference parameters (e.g., `"temperature"`, `"top_k"`).
+- `int32_t kryon_aiBlitFrame(int32_t x, int32_t y)` — Blits a generated RGB565 image frame directly to `(x, y)` on the display.
+- `void kryon_aiReset(void)` — Resets KV cache / generation state.
+- `int32_t kryon_aiGetLastError(char* outBuf, uint32_t maxLen)` — Retrieves the last inference error message.

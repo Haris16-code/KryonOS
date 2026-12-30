@@ -1,0 +1,27 @@
+---
+title: "GPS & GNSS Location Services"
+description: "GNSS coordinates, satellite status, RTC time sync, distance, bearing, and geofencing in WAMR."
+category: "Connectivity & Networking"
+order: 54
+icon: "Navigation"
+rootGroup: "wamr"
+---
+
+# GPS & GNSS Location Services ([`sdk/kryon_wasm.h`](https://github.com/Haris16-code/KryonOS/blob/main/sdk/kryon_wasm.h))
+
+Calling `kryon_gpsEnable`, `kryon_gpsGetLocation`, `kryon_gpsHasFix`, or `kryon_gpsGetStatus` triggers the native **Location Permission** modal on first use.
+
+---
+
+## 1. GPS & Geofencing API
+
+- `int32_t kryon_gpsIsAvailable(void)` / `int32_t kryon_gpsIsEnabled(void)`
+- `int32_t kryon_gpsEnable(void)` / `void kryon_gpsDisable(void)`
+- `int32_t kryon_gpsHasFix(void)` — Returns `1` when a valid satellite fix is active.
+- `int32_t kryon_gpsGetLocation(float* outLat, float* outLon, float* outAlt, float* outSpeed)` — Writes current GPS coordinates, altitude, and speed.
+- `int32_t kryon_gpsGetStatus(int32_t* outSats, float* outHdop)` — Writes satellite count and HDOP.
+- `int32_t kryon_gpsSyncTime(void)` — Syncs the device RTC from GPS UTC time.
+- `float kryon_gpsDistanceBetween(float lat1, float lon1, float lat2, float lon2)` — Great-circle distance in meters.
+- `float kryon_gpsCourseTo(float lat1, float lon1, float lat2, float lon2)` — Bearing in degrees (`0–360`).
+- `int32_t kryon_gpsIsInsideCircle(float lat, float lon, float cLat, float cLon, float radiusM)` — Geofence helper (`1` if inside).
+- `int32_t kryon_gpsSetRate(int32_t hz)` / `int32_t kryon_gpsGetBaud(void)`

@@ -1,0 +1,25 @@
+---
+title: "I2C Bus Engine"
+description: "Hardware I2C bus scanning, 8/16-bit register reads/writes, and raw master transfers in WAMR."
+category: "Hardware & Peripherals"
+order: 32
+icon: "Cable"
+rootGroup: "wamr"
+---
+
+# I2C Bus Engine ([`sdk/kryon_wasm.h`](https://github.com/Haris16-code/KryonOS/blob/main/sdk/kryon_wasm.h))
+
+Communicate with external I2C sensors, OLEDs, IMUs, and RTC chips from `.wasm` and `.aot` apps.
+
+---
+
+## 1. Bus & Register API
+
+- `int32_t kryon_i2cBegin(int32_t sda, int32_t scl, int32_t freq)` — Initializes the I2C bus on `sda`/`scl` at `freq` Hz (e.g., `100000` or `400000`).
+- `void kryon_i2cEnd(void)` / `void kryon_i2cReset(void)` — Releases or resets the I2C bus.
+- `int32_t kryon_i2cScan(char* outBuf, uint32_t maxLen)` — Scans addresses `0x01–0x7F` and writes detected addresses into `outBuf`.
+- `int32_t kryon_i2cPing(int32_t addr)` — Returns `1` if device `addr` ACKs.
+- `int32_t kryon_i2cReadReg(int32_t addr, int32_t reg)` / `int32_t kryon_i2cWriteReg(int32_t addr, int32_t reg, int32_t val)` — Reads or writes an 8-bit register.
+- `int32_t kryon_i2cReadReg16(int32_t addr, int32_t reg, int32_t littleEndian)` / `int32_t kryon_i2cWriteReg16(int32_t addr, int32_t reg, int32_t val, int32_t littleEndian)` — Reads or writes a 16-bit register.
+- `int32_t kryon_i2cReadRegBytes(int32_t addr, int32_t reg, int32_t len, uint8_t* outBuf)` — Burst-reads `len` bytes starting at `reg`.
+- `int32_t kryon_i2cWrite(int32_t addr, const uint8_t* buf, int32_t len)` / `int32_t kryon_i2cRead(int32_t addr, int32_t len, uint8_t* outBuf)` — Raw I2C master write/read.

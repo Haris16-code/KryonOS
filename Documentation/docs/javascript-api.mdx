@@ -1,0 +1,37 @@
+---
+title: "JavaScript API Reference"
+description: "Complete KryonOS v4.0.0 (API Level 4) Duktape JavaScript runtime and hardware API overview."
+category: "JS Runtime & Core"
+order: 10
+icon: "Code"
+rootGroup: "developer"
+---
+# KryonOS JavaScript Engine - Comprehensive Reference Manual
+
+Welcome to the **KryonOS JavaScript API Reference**. This document provides deep technical details on the underlying JavaScript engine specifications, performance characteristics, and every native API exposed by the C++ Kernel for interacting with the ESP32 hardware.
+
+---
+## KryonOS JS Runtime Version
+### JS Runtime: v4.0.0
+### API Level: 4
+---
+
+## 1. Engine Specifications & ECMAScript Compliance
+
+**KryonOS JavaScript Runtime** uses the **Duktape 2.x**
+
+### 1.1 ECMAScript Compliance
+- **ES5 / ES5.1 Compliant:** The engine is fully compliant with the ECMAScript 5.1 specification. 
+- **Partial ES6 (ES2015) Support:** Supports modern built-ins such as `TypedArrays` (Uint8Array, Int32Array, etc.), `Promise`, `Proxy`, and `Reflect`.
+- **Unsupported Modern Syntax:** Because it prioritizes ultra-low memory, modern syntactic sugar is **NOT SUPPORTED**. You cannot use:
+  - Arrow functions `() => {}`
+  - `let` and `const` (Use `var`)
+  - ES6 `class` definitions (Use traditional prototype-based inheritance)
+  - Template literals `` `string ${var}` ``
+
+### 1.2 Memory & Performance Limits
+- **Execution Strategy:** Bytecode compiled natively and executed by a virtual stack machine.
+- **Garbage Collection (GC):** Implements Mark-and-Sweep GC. The OS will automatically execute GC sweeps when you call `System.delay(ms)`, drastically reducing memory fragmentation.
+- **Maximum Heap Size:** ~90KB of usable free RAM per script (when WiFi is disabled). Always minimize dynamic array allocations inside high-speed animation loops.
+
+---

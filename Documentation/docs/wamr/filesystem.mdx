@@ -1,0 +1,35 @@
+---
+title: "Sandboxed FileSystem (FS)"
+description: "Sandboxed LittleFS & MicroSD file I/O, directory management, MD5 checksums, and native file picker in WAMR."
+category: "Storage & Security"
+order: 40
+icon: "HardDrive"
+rootGroup: "wamr"
+---
+
+# Sandboxed FileSystem ([`sdk/kryon_wasm.h`](https://github.com/Haris16-code/KryonOS/blob/main/sdk/kryon_wasm.h))
+
+Relative paths resolve inside the app's private data folder; `/sd/...` and `/local/...` paths trigger the KryonOS **Storage Permission** modal and block OS system paths (`FileSystem::isSystemPath()`).
+
+---
+
+## 1. Text & Binary File I/O
+
+- `int32_t kryon_fsReadText(const char* path, char* outBuf, uint32_t maxLen)` — Reads a text file into `outBuf` and returns bytes read (`-1` on error).
+- `int32_t kryon_fsWriteText(const char* path, const char* data)` — Writes (or overwrites) `data` to `path`.
+- `int32_t kryon_fsAppendText(const char* path, const char* data)` — Appends `data` to `path`.
+- `int32_t kryon_fsReadBinary(const char* path, uint8_t* outBuf, uint32_t maxLen)` — Reads up to `maxLen` binary bytes into `outBuf` (returns bytes read or `-1`).
+- `int32_t kryon_fsWriteBinary(const char* path, const uint8_t* buf, uint32_t len)` — Writes `len` binary bytes to `path` (`1` on success).
+
+---
+
+## 2. Files, Directories & Drives
+
+- `int32_t kryon_fsExists(const char* path)` / `kryon_fsIsFile(const char* path)` / `kryon_fsIsDirectory(const char* path)`
+- `int32_t kryon_fsGetFileSize(const char* path)` / `int32_t kryon_fsGetFileMD5(const char* path, char* outBuf, uint32_t maxLen)`
+- `int32_t kryon_fsDelete(const char* path)` / `kryon_fsMkdir(const char* path)` / `kryon_fsRmdir(const char* path, int32_t recursive)`
+- `int32_t kryon_fsCopyFile(const char* src, const char* dst)` / `kryon_fsRenameFile(const char* src, const char* dst)`
+- `int32_t kryon_fsListDir(const char* path, char* outBuf, uint32_t maxLen)` — Writes directory listing JSON into `outBuf`.
+- `int32_t kryon_fsGetTotalSpace(const char* drive)` / `kryon_fsGetUsedSpace(const char* drive)` / `kryon_fsGetFreeSpace(const char* drive)` *(bytes, at most `2147483647`)*
+- `int32_t kryon_fsMountSD(void)` / `void kryon_fsUnmountSD(void)` / `int32_t kryon_fsIsSDMounted(void)`
+- `int32_t kryon_fsPick(const char* title, int32_t isDir, char* outBuf, uint32_t maxLen)` — Opens the native KryonOS file/folder picker modal (`isDir = 0` for file, `1` for folder).

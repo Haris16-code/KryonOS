@@ -1,0 +1,81 @@
+---
+title: "Display, Sprites & Images"
+description: "2D RGB565 primitives, text rendering, offscreen double-buffered sprites, and PNG/JPG/BMP image decoding in WAMR."
+category: "Graphics & UI"
+order: 20
+icon: "Monitor"
+rootGroup: "wamr"
+---
+
+# Display, Sprites & Images ([`sdk/kryon_wasm.h`](https://github.com/Haris16-code/KryonOS/blob/main/sdk/kryon_wasm.h))
+
+---
+
+## 1. Screen Info & RGB565 Colors
+
+- `int32_t kryon_screenWidth(void)` / `int32_t kryon_screenHeight(void)` — Returns live physical display width/height in pixels (e.g., `320×240`, `480×320`, `800×480`). Always query these instead of hardcoding dimensions.
+- `uint32_t kryon_color565(int32_t r, int32_t g, int32_t b)` — Packs 8-bit `r`, `g`, `b` (`0..255`) into 16-bit RGB565 (`0x0000`–`0xFFFF`).
+- `void kryon_fillScreen(uint32_t color)` / `void kryon_clear(uint32_t color)` — Fills the active draw target (TFT or bound sprite) with `color`.
+
+---
+
+## 2. Offscreen Sprite Double Buffering
+
+Compose complex 2D frames in PSRAM/heap and push them in one flicker-free transfer:
+
+- `int32_t kryon_createSprite(int32_t w, int32_t h)` — Allocates an offscreen `TFT_eSprite` framebuffer (16-bit RGB565 when PSRAM/heap permits, automatically falling back to 8-bit if constrained). Returns `1` on success, `0` if allocation fails.
+- `void kryon_bindSprite(int32_t enable)` — `1` directs all 2D drawing and image calls into the offscreen sprite; `0` targets the TFT directly.
+- `void kryon_pushSprite(int32_t x, int32_t y)` — Flushes the offscreen sprite to the physical display at `(x, y)`.
+- `void kryon_deleteSprite(void)` — Frees the offscreen sprite memory. Always call before exit if you created a sprite.
+
+```c
+#include "kryon_wasm.h"
+
+int main(void) {
+    int32_t sw = kryon_screenWidth();
+    int32_t sh = kryon_screenHeight();
+    kryon_createSprite(sw, sh);
+
+    int32_t x = 20;
+    while (!kryon_shouldExit()) {
+        kryon_bindSprite(1);
+        kryon_fillScreen(0x0000);
+        kryon_fillCircle(x, sh / 2, 16, kryon_color565(0, 220, 255));
+        kryon_bindSprite(0);
+        kryon_pushSprite(0, 0);
+
+        x = (x + 4) % sw;
+        kryon_delay(16);
+    }
+
+    kryon_deleteSprite();
+    return 0;
+}
+```
+
+---
+
+## 3. 2D Primitives & Text
+
+- `void kryon_drawPixel(int32_t x, int32_t y, uint32_t color)`
+- `void kryon_drawFastHLine(int32_t x, int32_t y, int32_t w, uint32_t color)` / `void kryon_drawFastVLine(int32_t x, int32_t y, int32_t h, uint32_t color)`
+- `void kryon_drawLine(int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint32_t color)`
+- `void kryon_drawRect(int32_t x, int32_t y, int32_t w, int32_t h, uint32_t color)` / `void kryon_fillRect(int32_t x, int32_t y, int32_t w, int32_t h, uint32_t color)`
+- `void kryon_drawRoundRect(int32_t x, int32_t y, int32_t w, int32_t h, int32_t r, uint32_t color)` / `void kryon_fillRoundRect(int32_t x, int32_t y, int32_t w, int32_t h, int32_t r, uint32_t color)`
+- `void kryon_drawCircle(int32_t x, int32_t y, int32_t r, uint32_t color)` / `void kryon_fillCircle(int32_t x, int32_t y, int32_t r, uint32_t color)`
+- `void kryon_drawTriangle(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t x2, int32_t y2, uint32_t color)` / `void kryon_fillTriangle(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t x2, int32_t y2, uint32_t color)`
+- `void kryon_setTextColor(uint32_t fg, uint32_t bg)` — Set foreground and background RGB565 text colors.
+- `void kryon_setTextSize(int32_t size)` — Set text scale multiplier (`1`+).
+- `void kryon_drawString(const char* text, int32_t x, int32_t y, int32_t font)` — Render text at `(x, y)` using `TFT_eSPI` font ID (`1`, `2`, `4`, `6`, `7`, `8`).
+
+---
+
+## 4. Images (Sandboxed Paths)
+
+All image paths pass through the app sandbox and Storage Permission check:
+
+- `int32_t kryon_drawImage(const char* path, int32_t x, int32_t y, int32_t scale)` — Auto-detects PNG/JPG/BMP/RAW and draws at `(x, y)`.
+- `int32_t kryon_drawPNG(const char* path, int32_t x, int32_t y, int32_t alpha)` — Decode & render PNG (`alpha != 0` enables alpha blending).
+- `int32_t kryon_drawJPG(const char* path, int32_t x, int32_t y, int32_t scale)` — Decode & render JPEG with integer downscale factor.
+- `int32_t kryon_drawBMP(const char* path, int32_t x, int32_t y)` — Render uncompressed BMP.
+- `int32_t kryon_getImageInfo(const char* path, int32_t* outW, int32_t* outH)` — Query image dimensions (`1` on success, `0` on failure).

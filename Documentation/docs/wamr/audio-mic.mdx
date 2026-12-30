@@ -1,0 +1,46 @@
+---
+title: "Speaker & Microphone (PCM/WAV)"
+description: "I2S Speaker playback, tone synthesis, WAV background recording, and real-time raw PCM microphone streaming in WAMR."
+category: "Hardware & Peripherals"
+order: 33
+icon: "Volume2"
+rootGroup: "wamr"
+---
+
+# Speaker & Microphone ([`sdk/kryon_wasm.h`](https://github.com/Haris16-code/KryonOS/blob/main/sdk/kryon_wasm.h))
+
+---
+
+## 1. Speaker (`AudioEngine`)
+
+Audio file playback paths pass through `checkSandboxPath`:
+
+- `int32_t kryon_speakerPlay(const char* path)` / `kryon_speakerPlayWav(const char* path)` / `kryon_speakerPlayMp3(const char* path)` — Starts async playback (`1` on success).
+- `int32_t kryon_speakerPlayTone(uint32_t freq, uint32_t durMs, int32_t vol)` — Synthesizes a tone at `freq` Hz (`vol` `0..100`).
+- `int32_t kryon_speakerPlayBeep(const char* preset)` — Plays a named OS beep preset (e.g., `"click"`, `"error"`, `"success"`).
+- `void kryon_speakerStop(void)` / `void kryon_speakerPause(void)` / `void kryon_speakerResume(void)`
+- `int32_t kryon_speakerIsPlaying(void)` — `1` while audio is actively playing.
+- `void kryon_speakerSetVolume(int32_t vol)` / `int32_t kryon_speakerGetVolume(void)` — Master volume (`0..100`).
+- `void kryon_speakerMute(int32_t mute)` / `int32_t kryon_speakerIsMuted(void)`
+
+---
+
+## 2. Microphone (`src/Hal/Microphone/`)
+
+All microphone operations check `microphone` permission (prompting the user once if needed) and validate recording paths against the app sandbox. On exit, KryonOS automatically calls `Microphone::stopStream()` and `Microphone::stop()`.
+
+### WAV Recording & Level Metering
+- `int32_t kryon_micIsAvailable(void)` — Returns `1` if the board has an initialized microphone input (e.g., T-Deck ES7210 on `I2S_NUM_1`, ES8311 on `ES3C28P`/`JC4880P443C`, or board I2S mic).
+- `int32_t kryon_micGetLevel(void)` — Returns smoothed audio level `0..100` (mapped from dBFS).
+- `int32_t kryon_micRecord(const char* path, int32_t seconds)` — Starts background 16 kHz mono 16-bit WAV recording (`1` on success, `0` on failure).
+- `int32_t kryon_micRecordWithRate(const char* path, int32_t seconds, int32_t sampleRate)` — Records WAV at `sampleRate` Hz (`8000`–`44100`, `0` defaults to `16000`; `seconds` `1..86400`).
+- `int32_t kryon_micIsRecording(void)` — `1` while background WAV writer is active.
+- `void kryon_micStop(void)` — Stops recording and finalizes the WAV header cleanly.
+- `uint32_t kryon_micGetElapsedMs(void)` — Live elapsed recording duration in milliseconds while recording, or final duration of the last completed recording.
+- `int32_t kryon_micGetLastError(char* outBuf, uint32_t maxLen)` — Returns last error (`"none"`, `"not_available"`, `"busy"`, `"invalid_args"`, `"alloc_failed"`, `"no_space"`, `"io_error"`, `"permission_denied"`, `"invalid_path"`).
+
+### Real-Time Raw PCM Streaming
+- `int32_t kryon_micStartStream(int32_t sampleRate)` — Starts live mono 16-bit PCM streaming (`8000`–`44100` Hz, `0` = `16000`). Cannot run concurrently with `micRecord*`.
+- `void kryon_micStopStream(void)` — Stops the PCM stream.
+- `int32_t kryon_micIsStreaming(void)` — `1` while streaming is active.
+- `int32_t kryon_micReadSamples(int16_t* outBuf, int32_t maxSamples)` — Non-blocking read of available signed 16-bit mono PCM samples into `outBuf`. Returns sample count read (`-1` on invalid pointer).

@@ -1,0 +1,27 @@
+---
+title: "Hardware PWM (LEDC)"
+description: "LEDC Pulse-Width Modulation channels, frequency, tone synthesis, and RC servo control in WAMR."
+category: "Hardware & Peripherals"
+order: 31
+icon: "Activity"
+rootGroup: "wamr"
+---
+
+# Hardware PWM (LEDC) ([`sdk/kryon_wasm.h`](https://github.com/Haris16-code/KryonOS/blob/main/sdk/kryon_wasm.h))
+
+Controls ESP32 / ESP32-S3 hardware LEDC PWM channels (`8` independent channels on ESP32-S3, `16` on classic ESP32) for jitter-free LED dimming, motor speed control, piezo tones, and RC servos.
+
+---
+
+## 1. LEDC PWM API
+
+- `int32_t kryon_pwmSetup(int32_t pin, int32_t freq, int32_t res, int32_t ch)` — Attaches `pin` to LEDC channel `ch` at `freq` Hz and resolution `res` (`1–16` bits).
+- `void kryon_pwmWrite(int32_t pin, int32_t duty)` — Writes raw integer duty cycle.
+- `void kryon_pwmSetDuty(int32_t pin, float pct)` — Sets duty cycle as a percentage (`0.0f` to `100.0f`).
+- `void kryon_pwmSetFrequency(int32_t pin, int32_t freq)` — Updates channel frequency in Hz.
+- `void kryon_pwmSetTone(int32_t pin, int32_t freq, uint32_t durMs)` — Plays a square-wave tone on a piezo buzzer.
+- `void kryon_pwmStopTone(int32_t pin)` — Stops an active tone on `pin`.
+- `void kryon_pwmSetServo(int32_t pin, float angle, int32_t minUs, int32_t maxUs)` — Positions a standard 50 Hz RC servo (`0.0f` to `180.0f` degrees).
+- `void kryon_pwmDetach(int32_t pin)` — Detaches the GPIO from its LEDC channel.
+- `int32_t kryon_pwmGetChannel(int32_t pin)` — Returns the LEDC channel currently bound to `pin` (`-1` if none).
+- `void kryon_pwmReset(void)` — Resets and detaches all PWM channels used by the app.

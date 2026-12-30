@@ -1,0 +1,80 @@
+---
+title: "WAMR KryonEMU Engine"
+description: "Drive KryonOS's Game Boy (gb) and NanoJ2ME (j2me) emulator cores from .wasm or .aot apps."
+category: "Graphics & UI"
+order: 22
+icon: "Gamepad2"
+rootGroup: "wamr"
+---
+
+# WAMR KryonEMU Engine Guide
+
+Drive KryonOS's native console and J2ME emulator (`KryonEmuEngine`) directly from `.wasm` or `.aot` applications. KryonEMU supports:
+- **`"gb"`** — Game Boy DMG / Game Boy Color (`.gb` / `.gbc`)
+- **`"j2me"`** — NanoJ2ME CLDC 1.1 / MIDP 2.0 Java ME MIDlets (`.jar`)
+
+---
+
+## 1. API Overview ([`sdk/kryon_wasm.h`](https://github.com/Haris16-code/KryonOS/blob/main/sdk/kryon_wasm.h))
+
+### Core Discovery
+- `int32_t kryon_emuGetCores(char* outBuf, uint32_t maxLen)` — Writes comma-separated available cores (e.g. `"gb,j2me"`).
+
+### Lifecycle & Stepping
+- `int32_t kryon_emuLoad(const char* coreId, const char* romPath)`
+- `int32_t kryon_emuLoadWithOptions(const char* coreId, const char* romPath, const char* options)`
+- `int32_t kryon_emuLoadBuffer(const char* coreId, const uint8_t* buf, uint32_t len)`
+- `int32_t kryon_emuLoadBufferWithOptions(const char* coreId, const uint8_t* buf, uint32_t len, const char* options)`
+- `void kryon_emuUnload(void)`
+- `int32_t kryon_emuStart(void)` / `void kryon_emuPause(void)` / `void kryon_emuResume(void)` / `void kryon_emuReset(int32_t hard)`
+- `void kryon_emuStepFrame(void)` / `void kryon_emuStepInstruction(void)`
+- `int32_t kryon_emuIsRunning(void)` / `int32_t kryon_emuIsPaused(void)`
+- `int32_t kryon_emuGetState(void)` — `0` = unloaded, `1` = loaded, `2` = running, `3` = paused, `4` = error.
+
+### Timing, Input, Video & Audio
+- **Timing:** `kryon_emuSetSpeed(speed)`, `kryon_emuGetSpeed()`, `kryon_emuSetFrameSkip(count)`, `kryon_emuSetTargetFPS(fps)`, `kryon_emuSetVSync(enable)`
+- **Input & Touch:** `kryon_emuSetButton(btn, pressed)`, `kryon_emuSetInputMask(mask)`, `kryon_emuSetPointer(x, y, pressed)`
+- **Video:** `kryon_emuSetViewport(x, y, w, h, mode)`, `kryon_emuSetRotation(deg)`, `kryon_emuScreenshot(path)`
+- **Audio:** `kryon_emuSetVolume(vol)`, `kryon_emuGetVolume()`, `kryon_emuSetMute(mute)`, `kryon_emuIsMuted()`
+
+### Save States, SRAM, Memory & Cheats
+- **Save States & SRAM:** `kryon_emuSaveState(slot)`, `kryon_emuLoadState(slot)`, `kryon_emuHasState(slot)`, `kryon_emuDeleteState(slot)`, `kryon_emuSaveSRAM()`, `kryon_emuLoadSRAM()`
+- **Memory & Cheats:** `kryon_emuRead8(addr)`, `kryon_emuWrite8(addr, val)`, `kryon_emuAddCheat(code, desc)`, `kryon_emuRemoveCheat(code)`, `kryon_emuClearCheats()`
+
+---
+
+## 2. J2ME Core (`"j2me"`) Notes
+
+- Pass `"320x212"` (1:1 full-width crisp text), `"240x212"`, `"240x320"` (default if omitted), `"176x208"`, or `"128x160"` as `options` to `kryon_emuLoadWithOptions("j2me", path, options)`.
+- Runs natively on ESP32-S3 with a **2 MB PSRAM Java heap** (`NJ_MAX_HEAP=2097152`) and PSRAM-backed VM allocations.
+- RMS `RecordStore` saves persist natively in `/sd/emu/j2me/rms/` (or LittleFS fallback).
+- Touch input can be forwarded directly with `kryon_emuSetPointer(tx, ty, touched)`.
+
+---
+
+## 3. Example: Native J2ME Launcher in WAMR
+
+```c
+#include "kryon_wasm.h"
+
+int main(void) {
+    if (!kryon_emuLoadWithOptions("j2me", "/sd/games/Snake_FULL.jar", "240x320")) {
+        kryon_drawString("Failed to load .jar", 10, 10, 2);
+        kryon_delay(2000);
+        return 1;
+    }
+
+    kryon_emuSetViewport(0, 0, 320, 240, 1); // SCALE_ASPECT
+    kryon_emuStart();
+
+    while (!kryon_shouldExit() && kryon_emuIsRunning()) {
+        int32_t tx = 0, ty = 0;
+        int32_t touched = kryon_getTouch(&tx, &ty);
+        kryon_emuSetPointer(tx, ty, touched);
+        kryon_delay(16);
+    }
+
+    kryon_emuUnload();
+    return 0;
+}
+```

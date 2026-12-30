@@ -1,0 +1,232 @@
+---
+title: Hardware & Display Wiring
+description: >-
+  Pinout schematics and connection guide for ESP32 and ILI9341 2.8" SPI touch
+  screen.
+category: Hardware
+order: 3
+icon: Cpu
+rootGroup: core
+---
+KryonOS is pre-configured to drive 2.8" ILI9341 SPI displays with XPT2046 resistive touch controllers, as well as integrated devices like the Cheap Yellow Display (CYD), M5Stack Cardputer, LilyGO T-HMI as well as the other supported boards.
+
+---
+
+## ESP32 DevKit + ILI9341 2.8" SPI Pinout
+
+Connect the display headers to your standard ESP32-WROOM-32 development board using the hardware VSPI bus:
+
+<table>
+  <thead>
+    <tr>
+      <th>ILI9341 Pin</th>
+      <th>ESP32 GPIO</th>
+      <th>Bus Signal</th>
+      <th>Description</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>VCC</strong></td>
+      <td><code>3.3V</code> / <code>5V</code></td>
+      <td>Power</td>
+      <td>Display logic and LED power supply</td>
+    </tr>
+    <tr>
+      <td><strong>GND</strong></td>
+      <td><code>GND</code></td>
+      <td>Power</td>
+      <td>Common Ground</td>
+    </tr>
+    <tr>
+      <td><strong>CS</strong></td>
+      <td><code>GPIO 15</code></td>
+      <td>SPI CS</td>
+      <td>TFT LCD Chip Select (Active Low)</td>
+    </tr>
+    <tr>
+      <td><strong>RESET</strong></td>
+      <td><code>GPIO 4</code> / <code>EN</code></td>
+      <td>Control</td>
+      <td>Hardware Reset Pin</td>
+    </tr>
+    <tr>
+      <td><strong>DC / RS</strong></td>
+      <td><code>GPIO 2</code></td>
+      <td>Control</td>
+      <td>Data / Command Register Select</td>
+    </tr>
+    <tr>
+      <td><strong>MOSI / SDI</strong></td>
+      <td><code>GPIO 23</code></td>
+      <td>VSPI MOSI</td>
+      <td>Master Out Slave In Data Line</td>
+    </tr>
+    <tr>
+      <td><strong>SCK / CLK</strong></td>
+      <td><code>GPIO 18</code></td>
+      <td>VSPI SCK</td>
+      <td>High-Speed SPI Clock (40MHz)</td>
+    </tr>
+    <tr>
+      <td><strong>LED / BL</strong></td>
+      <td><code>3.3V</code> / <code>GPIO 21</code></td>
+      <td>Backlight</td>
+      <td>Backlight anode (PWM controllable)</td>
+    </tr>
+    <tr>
+      <td><strong>MISO / SDO</strong></td>
+      <td><code>GPIO 19</code></td>
+      <td>VSPI MISO</td>
+      <td>Master In Slave Out (Read pixels/status)</td>
+    </tr>
+    <tr>
+      <td><strong>T_CLK</strong></td>
+      <td><code>GPIO 18</code></td>
+      <td>VSPI SCK</td>
+      <td>Shared SPI Clock with Display</td>
+    </tr>
+    <tr>
+      <td><strong>T_CS</strong></td>
+      <td><code>GPIO 21</code></td>
+      <td>SPI CS</td>
+      <td>Touch Controller Chip Select</td>
+    </tr>
+    <tr>
+      <td><strong>T_DIN</strong></td>
+      <td><code>GPIO 23</code></td>
+      <td>VSPI MOSI</td>
+      <td>Shared Touch SPI Data Input</td>
+    </tr>
+    <tr>
+      <td><strong>T_DO</strong></td>
+      <td><code>GPIO 19</code></td>
+      <td>VSPI MISO</td>
+      <td>Shared Touch SPI Data Output</td>
+    </tr>
+    <tr>
+      <td><strong>T_IRQ</strong></td>
+      <td><code>GPIO 22</code> / N.C.</td>
+      <td>Interrupt</td>
+      <td>Touch Pen Down Interrupt (Optional)</td>
+    </tr>
+  </tbody>
+</table>
+
+<Callout type="warning" title="Power Supply Requirement">
+  Ensure your USB power source provides at least **500mA** continuous current. Wi-Fi packet transmission spikes combined with LCD backlights can trigger brownout resets on sub-par cables.
+</Callout>
+
+---
+
+## CYD (ESP32-2432S028R) Internal Pinout
+
+The "Cheap Yellow Display" integrates the ESP32 and 2.8" LCD on a single PCB. No external wiring is required:
+
+<table>
+  <thead>
+    <tr>
+      <th>Peripheral</th>
+      <th>GPIO Pin</th>
+      <th>Configuration Notes</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>TFT CS / DC / RST</strong></td>
+      <td><code>GPIO 15</code> / <code>GPIO 2</code> / N.C.</td>
+      <td>Hardware wired to ILI9341 controller</td>
+    </tr>
+    <tr>
+      <td><strong>TFT SPI (SCK / MOSI / MISO)</strong></td>
+      <td><code>GPIO 14</code> / <code>GPIO 13</code> / <code>GPIO 12</code></td>
+      <td>HSPI bus configuration</td>
+    </tr>
+    <tr>
+      <td><strong>TFT Backlight (BL)</strong></td>
+      <td><code>GPIO 21</code></td>
+      <td>Active HIGH / PWM dimming capable</td>
+    </tr>
+    <tr>
+      <td><strong>Touch (T_CS / T_IRQ)</strong></td>
+      <td><code>GPIO 33</code> / <code>GPIO 36</code></td>
+      <td>XPT2046 resistive touch controller</td>
+    </tr>
+    <tr>
+      <td><strong>Touch SPI (CLK / MOSI / MISO)</strong></td>
+      <td><code>GPIO 25</code> / <code>GPIO 32</code> / <code>GPIO 39</code></td>
+      <td>Dedicated software SPI touch bus</td>
+    </tr>
+    <tr>
+      <td><strong>RGB Status LED</strong></td>
+      <td><code>Red: GPIO 4</code>, <code>Green: GPIO 16</code>, <code>Blue: GPIO 17</code></td>
+      <td>Active LOW RGB indicator</td>
+    </tr>
+    <tr>
+      <td><strong>LDR Light Sensor</strong></td>
+      <td><code>GPIO 34</code> (ADC1)</td>
+      <td>Analog ambient light sensing</td>
+    </tr>
+  </tbody>
+</table>
+
+---
+
+## M5Stack Cardputer v1.1 Pinout
+
+The M5Stack Cardputer features an ESP32-S3 microcontroller with built-in keyboard and ST7789 display:
+
+<table>
+  <thead>
+    <tr>
+      <th>Component</th>
+      <th>GPIO Pin</th>
+      <th>Specifications</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>ST7789V2 LCD (135x240)</strong></td>
+      <td><code>MOSI: 35</code>, <code>SCK: 36</code>, <code>CS: 37</code>, <code>DC: 34</code>, <code>RST: 33</code>, <code>BL: 38</code></td>
+      <td>SPI DMA / 1.14" IPS display</td>
+    </tr>
+    <tr>
+      <td><strong>Keyboard Matrix</strong></td>
+      <td><code>Rows: 8, 9, 11</code> | <code>Cols: 13, 15, 3, 4, 5, 6, 7</code></td>
+      <td>56-key physical QWERTY matrix</td>
+    </tr>
+    <tr>
+      <td><strong>I2S Audio (NS4168 Amp)</strong></td>
+      <td><code>BCLK: 41</code>, <code>WS / LRC: 43</code>, <code>DATA: 42</code></td>
+      <td>Digital I2S mono 1W speaker</td>
+    </tr>
+    <tr>
+      <td><strong>MicroSD Slot</strong></td>
+      <td><code>CS: 12</code>, <code>MOSI: 14</code>, <code>CLK: 40</code>, <code>MISO: 39</code></td>
+      <td>FAT32 script storage</td>
+    </tr>
+  </tbody>
+</table>
+
+---
+
+## TFT_eSPI User_Setup.h Reference
+
+When building from source with the Arduino `TFT_eSPI` library for standard ESP32 DevKit:
+
+```cpp
+#define USER_SETUP_LOADED
+#define ILI9341_DRIVER
+#define TFT_MISO 19
+#define TFT_MOSI 23
+#define TFT_SCLK 18
+#define TFT_CS   15
+#define TFT_DC    2
+#define TFT_RST   4
+
+#define TOUCH_CS 21
+
+#define SPI_FREQUENCY       40000000 // 40MHz High-Speed SPI
+#define SPI_TOUCH_FREQUENCY  2500000 // 2.5MHz Touch Controller SPI
+```
+

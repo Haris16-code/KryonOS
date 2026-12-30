@@ -1,0 +1,45 @@
+---
+title: "Input & Device HAL"
+description: "Touchscreen, modal prompt, physical keyboard, trackball, RGB LED, battery telemetry, and display brightness in WAMR."
+category: "Hardware & Peripherals"
+order: 34
+icon: "Layers"
+rootGroup: "wamr"
+---
+
+# Input & Device HAL ([`sdk/kryon_wasm.h`](https://github.com/Haris16-code/KryonOS/blob/main/sdk/kryon_wasm.h))
+
+---
+
+## 1. Touch & Modal Prompt
+
+- `int32_t kryon_getTouch(int32_t* outX, int32_t* outY)` — Returns `1` if the screen is currently touched (writing coordinates to `*outX`, `*outY`), `0` otherwise.
+- `int32_t kryon_prompt(const char* initText, const char* msg, int32_t maxInput, char* outBuf, uint32_t maxLen)` — Opens KryonOS's modal keyboard input dialog with prompt `msg` and prefilled `initText`, writing the entered string into `outBuf`.
+
+---
+
+## 2. Physical Keyboard & Trackball
+
+### Keyboard (`T-Deck Plus` / `Cardputer`)
+- `int32_t kryon_kbIsAvailable(void)` — `1` if the board has a hardware keyboard.
+- `int32_t kryon_kbHasKey(void)` — `1` if a key event is queued.
+- `int32_t kryon_kbGetKey(void)` — Pops and returns the next ASCII keycode.
+- `void kryon_kbClear(void)` — Clears pending keyboard buffer.
+- `void kryon_kbSetBacklight(int32_t enable)` / `void kryon_kbSetBacklightLevel(int32_t level)` / `int32_t kryon_kbGetBacklightLevel(void)` — Controls keyboard backlight.
+
+### Trackball (`T-Deck Plus`)
+- `void kryon_trackballGetDelta(int32_t* outDx, int32_t* outDy)` — Relative movement delta since last read.
+- `int32_t kryon_trackballIsPressed(void)` / `int32_t kryon_trackballIsClicked(void)` — Current hold vs. click edge.
+- `void kryon_trackballReset(void)` — Resets accumulated delta counters.
+- `void kryon_trackballGetRawCounts(int32_t* u, int32_t* d, int32_t* l, int32_t* r)` — Raw directional pulse counts.
+
+---
+
+## 3. Device Capabilities, RGB LED, Battery & Brightness
+
+- `int32_t kryon_deviceGetName(char* outBuf, uint32_t maxLen)` — Copies the board/device name (e.g., `"T-Deck Plus"`).
+- `int32_t kryon_deviceHasTrackball(void)` / `kryon_deviceHasKeyboard(void)` / `kryon_deviceHasSpeaker(void)` / `kryon_deviceHasMicrophone(void)` / `kryon_deviceHasTouch(void)` / `kryon_deviceHasBattery(void)`
+- `int32_t kryon_deviceHasRGB(void)` — `1` if the board has a controllable RGB LED (including ESP32-S3 DevKitC-1 N16R8 `GPIO 48`, ES3C28P, CYD).
+- `int32_t kryon_deviceSetRGB(int32_t r, int32_t g, int32_t b)` — Sets RGB LED color (`0..255` clamped per channel). Returns `1` if supported, `0` otherwise.
+- `int32_t kryon_deviceGetBatteryPercent(void)` / `float kryon_deviceGetBatteryVoltage(void)` / `int32_t kryon_deviceIsCharging(void)`
+- `void kryon_deviceSetBrightness(int32_t lvl)` / `int32_t kryon_deviceGetBrightness(void)` — Display backlight (`0..100`).

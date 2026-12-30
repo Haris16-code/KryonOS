@@ -1,0 +1,18 @@
+---
+title: "KryonOS Cloud AI Engine"
+description: "Invoke KryonCloud AI prompts, structured JSON extraction, and quota checks from WAMR."
+category: "Cloud & AI"
+order: 60
+icon: "Sparkles"
+rootGroup: "wamr"
+---
+
+# KryonOS Cloud AI Engine ([`sdk/kryon_wasm.h`](https://github.com/Haris16-code/KryonOS/blob/main/sdk/kryon_wasm.h))
+
+---
+
+## 1. Cloud AI API
+
+- `int32_t kryon_cloudAiAsk(const char* prompt, const char* sysPrompt, float temp, char* outBuf, uint32_t maxLen)` — Sends a prompt with system instructions and temperature to KryonCloud AI and writes the response to `outBuf`.
+- `int32_t kryon_cloudAiExtract(const char* prompt, const char* data, const char* schema, char* outBuf, uint32_t maxLen)` — Extracts structured JSON matching `schema`.
+- `int32_t kryon_cloudAiStatus(int32_t* outUsed, int32_t* outLimit, int32_t* outRemaining)` — Checks KryonCloud AI usage and remaining quota.

@@ -1,0 +1,32 @@
+---
+title: "Inter-App Communication (IPC)"
+description: "Launch companion apps and read launch arguments from WAMR applications."
+category: "System & Core APIs"
+order: 13
+icon: "Share2"
+rootGroup: "wamr"
+---
+
+# Inter-App Communication ([`sdk/kryon_wasm.h`](https://github.com/Haris16-code/KryonOS/blob/main/sdk/kryon_wasm.h))
+
+KryonOS allows `.wasm` and `.aot` apps to launch other installed applications and receive JSON launch parameters.
+
+---
+
+## 1. Launching & Reading Arguments
+
+- `int32_t kryon_ipcLaunch(const char* appId, const char* argsJson)` — Launches another installed app by `packageName` (e.g., `"com.kryonos.editor"`) with optional JSON arguments `argsJson`. Returns `1` on success, `0` on failure.
+- `int32_t kryon_ipcGetLaunchArgs(char* outBuf, uint32_t maxLen)` — Copies the JSON launch arguments passed to the current app into `outBuf` and returns the byte length written (`0` if none, `-1` on error).
+
+```c
+#include "kryon_wasm.h"
+
+int main(void) {
+    char args[256];
+    int32_t len = kryon_ipcGetLaunchArgs(args, sizeof(args));
+    if (len > 0) {
+        kryon_print(args);
+    }
+    return 0;
+}
+```

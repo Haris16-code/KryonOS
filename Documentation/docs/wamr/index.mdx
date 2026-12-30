@@ -1,0 +1,110 @@
+---
+title: "WAMR Overview & Architecture"
+description: "Run C, C++, Rust, Zig, and AssemblyScript apps at 5x–100x+ speed on KryonOS v4.0.0 (API Level 4) using WebAssembly Micro Runtime."
+category: "Overview & Guides"
+order: 5
+icon: "Zap"
+rootGroup: "wamr"
+---
+
+# KryonOS WebAssembly Micro Runtime (WAMR)
+
+Introduced in **KryonOS v4.0.0 (API Level 4)**, KryonOS integrates the **WebAssembly Micro Runtime (WAMR)** (`src/Runtime/wamr/`) alongside Duktape JavaScript. This enables developers to write native-speed applications, 3D games, DSP pipelines, and retro emulators in **C, C++, Rust, Zig, or AssemblyScript** and run them directly on ESP32-S3 hardware.
+
+---
+## KryonOS WAMR Runtime Version
+### Firmware Version: v4.1.0
+### API Level: 4
+---
+
+## 1. Runtime Modes & Architecture Comparison
+
+KryonOS supports three application execution formats that all share the same underlying C++ hardware engines (`TFT_eSPI`, `PWMEngine`, `I2CEngine`, `CryptoEngine`, `AudioEngine`, `FileSystem`, `BluetoothEngine`, `GPSEngine`, `AIEngine`, and `KryonEmuEngine`):
+
+| Format | Runtime Engine | Compilation Needed | Relative Speed | Typical Use Case |
+| :--- | :--- | :--- | :--- | :--- |
+| `.js` | Duktape JS | None (interpreted on-device) | `1x` (Baseline) | Quick scripts, simple UI, prototyping |
+| `.wasm` (Non-AOT) | **WAMR Fast Interpreter** | Compile source → `.wasm` on PC | **5x – 15x** | Universal games, 2D/3D apps, networking, custom launchers |
+| `.aot` (AOT) | **WAMR Xtensa AOT** | `.wasm` → `.aot` via `wamrc` | **20x – 100x+** | Heavy 3D math, raycasters, emulators, DSP |
+
+---
+
+## 2. Benchmarks: WAMR vs. JavaScript (Duktape)
+
+Measured on KryonOS v4.0.0 hardware across compute, 2D, and 3D workloads:
+
+### WAMR Interpreter Benchmark Results
+
+| Test | Score |
+| :--- | :--- |
+| **FastMath FPU** | `741` |
+| **2D Graphics** | `1,459` |
+| **Solid 3D Cube** | `15,000` (`100 FPS`) |
+| **Multi-Cube 9x** | `13,650` (`91 FPS`) |
+| **Complex 3D** | `7,400` (`37 FPS`) |
+| **Total Score** | **`38,250`** |
+
+### WAMR AOT Benchmark Results
+
+| Test | Score |
+| :--- | :--- |
+| **FastMath FPU** | `927` |
+| **2D Graphics** | `1,490` |
+| **Solid 3D Cube** | `15,000` (`100 FPS`) |
+| **Multi-Cube 9x** | `13,800` (`92 FPS`) |
+| **Complex 3D** | `11,200` (`56 FPS`) |
+| **Total Score** | **`42,417`** |
+
+### JavaScript (Duktape) Benchmark Results
+
+| Test | Score |
+| :--- | :--- |
+| **FastMath FPU** | `157` |
+| **2D Graphics** | `909` |
+| **Solid 3D Cube** | `14,850` (`99 FPS`) |
+| **Multi-Cube 9x** | `14,850` (`99 FPS`) |
+| **Complex 3D** | `1,600` (`8 FPS`) |
+| **Total Score** | **`32,366`** |
+
+### Understanding the 3D Benchmarks
+- **Solid 3D Cube:** A simple 3D cube rendering test.
+- **Multi-Cube 9x:** The same cube rendering test, but with nine cubes.
+- **Complex 3D:** A more demanding 3D workload.
+
+The results show particularly significant improvements in computationally intensive workloads. For example, in the **Complex 3D** benchmark:
+- **JavaScript:** `8 FPS`
+- **WAMR Interpreter:** `37 FPS`
+- **WAMR AOT:** `56 FPS`
+
+> Keep in mind that benchmark results can vary depending on application code, implementation, and workload. These results represent our current tests, not guaranteed performance for every application.
+
+---
+
+## 3. ESP32-S3 / Xtensa LX7 Implementation Architecture
+
+Under the hood, the KryonOS WAMR integration is tuned specifically for the ESP32-S3 dual-core Xtensa LX7 architecture:
+
+- **Native Xtensa ABI:** Uses `invokeNative_xtensa_gcc.S` for exact Xtensa windowed-register argument and return-value passing between WebAssembly modules and C++ host bindings.
+- **ESP-IDF Threading:** `WAMRRuntime::runFile()` executes inside a dedicated `pthread_create()` worker (with a `24 KB` stack) so `espidf_thread.c` (`pthread_self()`) operates natively alongside the Arduino `loopTask`.
+- **8-Byte Aligned Hybrid Allocator:** `wamr_alloc()` uses `heap_caps_aligned_alloc(8, ...)` so WAMR's EMS heap works seamlessly across fast Internal SRAM and **8 MB Octal PSRAM**.
+- **Shared Hardware Engines:** Every `kryon_*` import in module `"kryon"` maps directly to the same C++ kernel subsystems used by the JavaScript runtime, with identical permission prompts and app sandboxing.
+- **Sample App:** See [`test/WAMR-Runtime-Apps/com.kryonos.wamrdemo/`](https://github.com/Haris16-code/KryonOS/blob/main/test/WAMR-Runtime-Apps) for a working `.wasm` demo (`1,955` bytes).
+
+---
+
+## 4. Choosing Between `.wasm` and `.aot`
+
+- **Start with `.wasm` (Fast Interpreter):** WAMR's Fast Interpreter executes `.wasm` bytecode from **PSRAM** and is fast enough for most UIs, 2D games, networking, and general logic without consuming Internal IRAM.
+- **Use `.aot` for heavy compute (keep `&lt; 45 KB`):** Ahead-of-Time `.aot` binaries execute native Xtensa machine code directly from **Internal IRAM** (`MALLOC_CAP_EXEC`). Keep `.aot` binaries under `45 KB` to avoid exhausting Internal RAM.
+- **Best Practice — Bundle Both:** Even when prioritizing `"main": "main.aot"` in `app.json`, compile and include `main.wasm` in your app folder. If free Internal RAM is tight at launch, KryonOS automatically prompts the user to **Run `.wasm`** immediately or **Restart OS** to free RAM.
+- **WiFi & Network-Heavy Apps:** Because `.aot` native code shares Internal SRAM with WiFi/LwIP DMA and `HTTPClient` buffers, prefer `.wasm` for network-heavy applications.
+
+---
+
+## 5. Next Steps
+
+- **[WAMR App Development Guide](/docs/wamr/app-development)** — Install `wasi-sdk` and `wamrc`, compile your first app, and package `app.json`.
+- **[System, Time & Notifications](/docs/wamr/system)** — Core `kryon_*` functions for lifecycle, RTC time, and notifications.
+- **[Display, Sprites & Images](/docs/wamr/display-2d)** — 2D RGB565 primitives, offscreen sprites, text, and PNG/JPG/BMP decoding.
+- **[WAMR Kryon3D Engine](/docs/wamr/kryon3d)** — Hardware-accelerated 3D rendering, textures, lighting, and raycasting.
+- **[WAMR KryonEMU Engine](/docs/wamr/kryonemu)** — Control the Game Boy (`"gb"`) and NanoJ2ME (`"j2me"`) emulator cores from C/Rust.

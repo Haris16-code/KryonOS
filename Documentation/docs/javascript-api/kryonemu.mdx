@@ -1,0 +1,152 @@
+---
+title: "KryonEMU Retro Console Engine"
+description: "Hardware-accelerated Game Boy (DMG/CGB) and NanoJ2ME (.jar MIDlets) emulation via KryonEmu / System.emu."
+category: "Graphics & UI"
+order: 22
+icon: "Gamepad2"
+rootGroup: "developer"
+---
+
+# KryonEMU Engine - Native Retro Console Emulation Guide
+
+Welcome to the **KryonEMU Engine Guide** for KryonOS v4.0.0. KryonEMU is a high-performance native C++ retro gaming and console emulation subsystem integrated into KryonOS firmware and exposed to JavaScript via the global `KryonEmu` (and `System.emu`) namespace.
+
+---
+
+## 1. Architecture & Capabilities
+
+KryonEMU is designed specifically for embedded microcontrollers (ESP32 and ESP32-S3), leveraging hardware features to run classic consoles at full speed:
+
+- **Hardware Acceleration:** Executes CPU, PPU, and APU emulation natively in C++ with zero JavaScript interpreter overhead during frame execution.
+- **Game Boy (DMG/CGB) Core (`"gb"`):** Fully supported out-of-the-box with accurate SM83 opcode execution, scanline-based PPU rendering, and MBC1/2/3/5 cartridge banking.
+- **J2ME MIDP 2.0 / CLDC 1.1 Core (`"j2me"`):** Native `nano_j2me` Java ME runtime running `.jar` MIDlets directly in Xtensa machine code with a 2 MB PSRAM Java heap, RMS `RecordStore` persistence (`/sd/emu/j2me/rms/`), touch/pointer input (`setPointer`), and configurable screen presets (`"240x320"`, `"320x212"`, `"240x212"`, `"176x208"`, `"128x160"`).
+- **Synchronized 4-Channel Audio:** Synthesizes 16-bit stereo PCM audio (Square 1, Square 2, Wave, and Noise channels) at 32 kHz.
+- **Battery-Backed Save RAM (`.sav`):** Automatically saves cartridge SRAM to LittleFS or SD card when battery-backed carts are unloaded.
+- **Instant Save States:** Full machine state serialization into fast multi-slot state files (`.state`) or in-memory `Uint8Array` buffers.
+- **Zero-Latency Controls:** Direct physical keybindings mapped from hardware keys (`BoardKey`) to emulated joypad buttons in C++, plus full support for virtual touchscreen buttons.
+- **Display Scaling & Post-Processing:** Includes `"nearest"`, `"aspect_fit"`, `"integer"`, and `"stretch"` scaling modes, with optional CRT scanline, LCD grid, or ghosting shaders.
+
+---
+
+## 2. API Reference
+
+All methods are accessible under the global `KryonEmu` object or via `System.emu`.
+
+### 2.1 Core & ROM Lifecycle
+
+#### `KryonEmu.getCores()`
+- **Returns:** `Array<String>` — Available compiled native core names (e.g. `["gb", "j2me"]`).
+
+#### `KryonEmu.getCoreInfo(core)`
+- **Parameters:** `core` (String) — e.g. `"gb"` or `"j2me"`.
+- **Returns:** `Object` — `{ name, version, supportedExtensions, nativeWidth, nativeHeight, fps }`.
+
+#### `KryonEmu.load(core, romPath, [options])`
+- **Parameters:**
+  - `core` (String): Target core (`"gb"` or `"j2me"`).
+  - `romPath` (String): Absolute path to ROM / `.jar` file on `/sd/` or LittleFS.
+  - `options` (String, optional): Core-specific configuration flags. For `"j2me"`, pass virtual screen dimensions such as `"240x320"` (default), `"320x212"`, `"240x212"`, `"176x208"`, or `"128x160"`.
+- **Returns:** `Boolean` — `true` if ROM / MIDlet was loaded and parsed successfully.
+
+#### `KryonEmu.loadBuffer(core, arrayBuffer, [options])`
+- **Parameters:** `core` (String), `arrayBuffer` (`ArrayBuffer` or `Uint8Array`), `options` (String, optional).
+- **Returns:** `Boolean`.
+
+#### `KryonEmu.unload()`
+- Halts emulation, automatically flushes battery-backed SRAM to `.sav`, and frees PSRAM memory.
+
+#### `KryonEmu.start()` / `pause()` / `resume()` / `reset(hardReset)`
+- `start()`: Launches the background FreeRTOS emulation worker task on Core 1.
+- `pause()` / `resume()`: Halts or resumes CPU/PPU execution while keeping the display frame intact.
+- `reset(hardReset)`: `false` for soft CPU reset, `true` for full cold boot.
+
+#### `KryonEmu.stepFrame()` / `stepInstruction()` / `isRunning()` / `isPaused()`
+- `stepFrame()`: Executes one video frame (`~70,224` cycles) and blits output to the display.
+- `stepInstruction()`: Executes a single CPU opcode (for debuggers).
+
+---
+
+### 2.2 Timing, Speed & Frame Pacing
+
+- `KryonEmu.setSpeed(multiplier)` — `1.0` (normal 60 FPS), `2.0` (2x fast-forward), `0.5` (slow-motion), or `0` (uncapped).
+- `KryonEmu.getSpeed()` — Returns current speed multiplier.
+- `KryonEmu.setFrameSkip(count)` — Number of PPU scanline renders to skip per emulated frame.
+- `KryonEmu.setTargetFPS(fps)` — Overrides target refresh rate (default `59.73`).
+- `KryonEmu.setVSync(enabled)` — Enables/disables display synchronization.
+
+---
+
+### 2.3 Input & Controller Mapping
+
+#### Built-In Button Constants
+```javascript
+KryonEmu.BTN_UP      // 0x0001
+KryonEmu.BTN_DOWN    // 0x0002
+KryonEmu.BTN_LEFT    // 0x0004
+KryonEmu.BTN_RIGHT   // 0x0008
+KryonEmu.BTN_A       // 0x0010
+KryonEmu.BTN_B       // 0x0020
+KryonEmu.BTN_SELECT  // 0x0040
+KryonEmu.BTN_START   // 0x0080
+KryonEmu.BTN_X       // 0x0100
+KryonEmu.BTN_Y       // 0x0200
+KryonEmu.BTN_L       // 0x0400
+KryonEmu.BTN_R       // 0x0800
+```
+
+#### Default In-Game Controls
+
+| Input Device | Action / Game Boy Key | Physical Key / Input Gesture |
+| :--- | :--- | :--- |
+| **Physical Keyboard** | **D-Pad Up / Down** | `W` / `S` or Arrow Up / Arrow Down (also T-Deck Alt `1` / `4`) |
+| | **D-Pad Left / Right** | `A` / `D` or Arrow Left / Arrow Right (also T-Deck Alt `*` / `5`) |
+| | **Button A** | `K`, `L`, `X`, `I`, or `O` |
+| | **Button B** | `J`, `H`, `Z`, `B`, or `U` |
+| | **START / SELECT** | `Enter` / `N` (START), `Space` / `Tab` / `C` / `V` (SELECT) |
+| | **Quick Menu / Fast-Forward / Palette** | `Esc` / `Q` / `M` (Menu), `F` (2x), `P` (Palette) |
+| **LilyGO Trackball** | **D-Pad / Button A** | Roll Trackball (dominant-axis), Click/Hold center button |
+| **Touchscreen** | **Virtual D-Pad / A / B** | Left third (`X &lt; 110px`), upper-right (`Y: 28–135px`), lower-right (`Y ≥ 135px`) |
+
+- `KryonEmu.bindKey(hwKeyCode, emuButton, [port=0])` / `unbindKey(hwKeyCode)` / `clearBindings()`
+- `KryonEmu.setButton(emuButton, pressed, [port=0])`
+- `KryonEmu.setInputMask(bitmask, [port=0])` / `getInputMask([port=0])`
+- `KryonEmu.setPointer(x, y, pressed)` — Forwards touch/pointer coordinates into pointer-capable cores such as `"j2me"`.
+- `KryonEmu.setTurbo(emuButton, hz, [port=0])`
+
+---
+
+### 2.4 Video, Audio, Save States & Memory
+
+- **Video:** `setViewport(x, y, w, h, scaleMode)`, `setPalette(colorsArray)`, `setFilter(filterType)` (`"none"`, `"scanlines"`, `"lcd_grid"`, `"ghosting"`), `setBrightness(percent)`, `getFrameBuffer()`, `screenshot(filePath)`.
+- **Audio:** `setVolume(percent)`, `setMute(muted)`, `setAudioChannels(channelMask)`, `getAudioBuffer()`.
+  - On hardware like LilyGO T-Deck Plus, raw 32,768 Hz 16-bit audio streams directly to the I2S DAC (`AudioEngine::writeRaw`) with automatic stereo-to-mono downmixing and DAC-paced frame timing (~59.7 FPS).
+- **Save States & SRAM:** `saveState(slotOrPath)`, `loadState(slotOrPath)`, `hasState(slotOrPath)`, `deleteState(slotOrPath)`, `serializeState()`, `unserializeState(uint8Array)`, `saveSRAM()`, `loadSRAM()`.
+- **Memory & Cheats:** `read8(addr)`, `write8(addr, value)`, `readRange(addr, length)`, `writeRange(addr, uint8Array)`, `searchMemory(value, byteWidth, [compareMode])`, `addCheat(code, [desc])`, `removeCheat(code)`, `toggleCheat(code, enabled)`, `clearCheats()`.
+- **Cartridge & Telemetry:** `getRomInfo()`, `setRTC(unixTimestamp)`, `getRegisters()`, `getStats()`.
+
+---
+
+## 3. Example JavaScript Code
+
+```javascript
+// 1. Load Game Boy ROM from SD Card
+if (KryonEmu.load("gb", "/sd/roms/tetris.gb")) {
+    // 2. Configure 320x240 Aspect-Fit Display
+    KryonEmu.setViewport(0, 0, 320, 240, KryonEmu.SCALE_ASPECT);
+
+    // 3. Set Classic DMG Pea Soup Green Palette
+    KryonEmu.setPalette([0x9E70, 0x8648, 0x4B68, 0x1A44]);
+
+    // 4. Run Game Loop
+    while (true) {
+        KryonEmu.stepFrame();
+
+        if (System.keyboard && System.keyboard.hasKey()) {
+            var k = System.keyboard.getKey();
+            if (k === 27) break; // Exit on ESC
+        }
+    }
+
+    KryonEmu.unload();
+}
+```

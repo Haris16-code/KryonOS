@@ -1,0 +1,21 @@
+---
+title: "Hardware GPIO"
+description: "Direct digital/analog pin control and microsecond pulse measurement from WAMR."
+category: "Hardware & Peripherals"
+order: 30
+icon: "Cpu"
+rootGroup: "wamr"
+---
+
+# Hardware GPIO ([`sdk/kryon_wasm.h`](https://github.com/Haris16-code/KryonOS/blob/main/sdk/kryon_wasm.h))
+
+---
+
+## 1. Digital & Analog Pin API
+
+- `void kryon_pinMode(int32_t pin, int32_t mode)` — Configures GPIO direction (`0` = INPUT, `1` = OUTPUT, `2` = INPUT_PULLUP).
+- `void kryon_digitalWrite(int32_t pin, int32_t val)` — Sets digital output state (`0` = LOW, `1` = HIGH).
+- `int32_t kryon_digitalRead(int32_t pin)` — Reads digital pin state (`0` or `1`).
+- `int32_t kryon_analogRead(int32_t pin)` — Reads 12-bit ADC value (`0–4095`).
+- `void kryon_analogWrite(int32_t pin, int32_t val)` — Outputs analog PWM duty (`0–255`).
+- `uint32_t kryon_pulseIn(int32_t pin, int32_t state, uint32_t timeoutUs)` — Measures pulse duration in microseconds (useful for ultrasonic sensors and IR receivers).
