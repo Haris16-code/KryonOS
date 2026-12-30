@@ -59,6 +59,9 @@ public:
     // The card slides over whatever the app shows, and that has to come back behind it. So the shadow sprite always holds
     // the top SHADOW_H rows of the screen. Everything that is drawn directly to the display is drawn into it as well.
     static TFT_eSprite* getShadowSprite(TFT_eSPI* tft = nullptr);
+    // The same for something whose first row is "top". nullptr: nothing to do, because it is further down or no app runs.
+    // On a board without PSRAM the sprite may not exist either. It takes 40 KB, and this function does not create it.
+    static TFT_eSprite* shadowFrom(int32_t top);
 
     // A frame of w x h pixels is about to be sent to x, y on the display: keeps the part that the card covers, then draws
     // the card into the frame. So it has to be a copy, not the sprite in which the app draws its next picture.

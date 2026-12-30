@@ -41,6 +41,12 @@ TFT_eSprite* NotificationManager::getShadowSprite(TFT_eSPI* tft) {
     return s_shadowSprite;
 }
 
+TFT_eSprite* NotificationManager::shadowFrom(int32_t top) {
+    if (top >= SHADOW_H || !s_shadowSprite) return nullptr;
+    s_drawnOver = true;
+    return s_shadowSprite;
+}
+
 // ── Sprite allocation ────────────────────────────────────────────────────────
 void NotificationManager::ensureSprites(TFT_eSPI* tft) {
     if (!tft) return;

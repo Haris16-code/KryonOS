@@ -76,10 +76,15 @@ void wamr_display_cleanup() {
     s_3dH = 0;
 }
 
-// Helper: draw to active sprite or TFT (waiting for Core-0 3D SPI push to finish before touching TFT)
-#define DRAW_TARGET(fn_spr, fn_tft) do { \
+// Helper: draw to active sprite or TFT (waiting for Core-0 3D SPI push to finish before touching TFT). "top" is the first
+// row: near the top of the screen it is also drawn into the shadow sprite, so that it comes back after a notification.
+#define DRAW_TARGET(top, fn_spr, fn_tft) do { \
     if (s_wamrUseSprite && s_wamrSprite) { s_wamrSprite->fn_spr; } \
-    else if (WAMRBindings::getTFT()) { waitWamr3dIdle(); WAMRBindings::getTFT()->fn_tft; } \
+    else if (WAMRBindings::getTFT()) { \
+        waitWamr3dIdle(); \
+        WAMRBindings::getTFT()->fn_tft; \
+        if (TFT_eSprite* shadow = NotificationManager::shadowFrom(top)) shadow->fn_spr; \
+    } \
 } while(0)
 
 // ============================================================================
@@ -145,27 +150,27 @@ static void w_pushSprite(wasm_exec_env_t env, int32_t x, int32_t y) {
 // ============================================================================
 // Drawing Primitives & Text
 // ============================================================================
-static void w_fillScreen(wasm_exec_env_t env, uint32_t c) { (void)env; DRAW_TARGET(fillSprite((uint16_t)c), fillScreen((uint16_t)c)); }
-static void w_fillRect(wasm_exec_env_t env, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t c) { (void)env; DRAW_TARGET(fillRect(x, y, w, h, (uint16_t)c), fillRect(x, y, w, h, (uint16_t)c)); }
-static void w_drawRect(wasm_exec_env_t env, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t c) { (void)env; DRAW_TARGET(drawRect(x, y, w, h, (uint16_t)c), drawRect(x, y, w, h, (uint16_t)c)); }
-static void w_drawFastVLine(wasm_exec_env_t env, int32_t x, int32_t y, int32_t h, uint32_t c) { (void)env; DRAW_TARGET(drawFastVLine(x, y, h, (uint16_t)c), drawFastVLine(x, y, h, (uint16_t)c)); }
-static void w_drawFastHLine(wasm_exec_env_t env, int32_t x, int32_t y, int32_t w, uint32_t c) { (void)env; DRAW_TARGET(drawFastHLine(x, y, w, (uint16_t)c), drawFastHLine(x, y, w, (uint16_t)c)); }
-static void w_drawLine(wasm_exec_env_t env, int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint32_t c) { (void)env; DRAW_TARGET(drawLine(x0, y0, x1, y1, (uint16_t)c), drawLine(x0, y0, x1, y1, (uint16_t)c)); }
-static void w_drawPixel(wasm_exec_env_t env, int32_t x, int32_t y, uint32_t c) { (void)env; DRAW_TARGET(drawPixel(x, y, (uint16_t)c), drawPixel(x, y, (uint16_t)c)); }
-static void w_drawCircle(wasm_exec_env_t env, int32_t x, int32_t y, int32_t r, uint32_t c) { (void)env; DRAW_TARGET(drawCircle(x, y, r, (uint16_t)c), drawCircle(x, y, r, (uint16_t)c)); }
-static void w_fillCircle(wasm_exec_env_t env, int32_t x, int32_t y, int32_t r, uint32_t c) { (void)env; DRAW_TARGET(fillCircle(x, y, r, (uint16_t)c), fillCircle(x, y, r, (uint16_t)c)); }
-static void w_drawTriangle(wasm_exec_env_t env, int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t x2, int32_t y2, uint32_t c) { (void)env; DRAW_TARGET(drawTriangle(x0, y0, x1, y1, x2, y2, (uint16_t)c), drawTriangle(x0, y0, x1, y1, x2, y2, (uint16_t)c)); }
-static void w_fillTriangle(wasm_exec_env_t env, int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t x2, int32_t y2, uint32_t c) { (void)env; DRAW_TARGET(fillTriangle(x0, y0, x1, y1, x2, y2, (uint16_t)c), fillTriangle(x0, y0, x1, y1, x2, y2, (uint16_t)c)); }
-static void w_drawRoundRect(wasm_exec_env_t env, int32_t x, int32_t y, int32_t w, int32_t h, int32_t r, uint32_t c) { (void)env; DRAW_TARGET(drawRoundRect(x, y, w, h, r, (uint16_t)c), drawRoundRect(x, y, w, h, r, (uint16_t)c)); }
-static void w_fillRoundRect(wasm_exec_env_t env, int32_t x, int32_t y, int32_t w, int32_t h, int32_t r, uint32_t c) { (void)env; DRAW_TARGET(fillRoundRect(x, y, w, h, r, (uint16_t)c), fillRoundRect(x, y, w, h, r, (uint16_t)c)); }
+static void w_fillScreen(wasm_exec_env_t env, uint32_t c) { (void)env; DRAW_TARGET(0, fillSprite((uint16_t)c), fillScreen((uint16_t)c)); }
+static void w_fillRect(wasm_exec_env_t env, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t c) { (void)env; DRAW_TARGET(y, fillRect(x, y, w, h, (uint16_t)c), fillRect(x, y, w, h, (uint16_t)c)); }
+static void w_drawRect(wasm_exec_env_t env, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t c) { (void)env; DRAW_TARGET(y, drawRect(x, y, w, h, (uint16_t)c), drawRect(x, y, w, h, (uint16_t)c)); }
+static void w_drawFastVLine(wasm_exec_env_t env, int32_t x, int32_t y, int32_t h, uint32_t c) { (void)env; DRAW_TARGET(y, drawFastVLine(x, y, h, (uint16_t)c), drawFastVLine(x, y, h, (uint16_t)c)); }
+static void w_drawFastHLine(wasm_exec_env_t env, int32_t x, int32_t y, int32_t w, uint32_t c) { (void)env; DRAW_TARGET(y, drawFastHLine(x, y, w, (uint16_t)c), drawFastHLine(x, y, w, (uint16_t)c)); }
+static void w_drawLine(wasm_exec_env_t env, int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint32_t c) { (void)env; DRAW_TARGET(min(y0, y1), drawLine(x0, y0, x1, y1, (uint16_t)c), drawLine(x0, y0, x1, y1, (uint16_t)c)); }
+static void w_drawPixel(wasm_exec_env_t env, int32_t x, int32_t y, uint32_t c) { (void)env; DRAW_TARGET(y, drawPixel(x, y, (uint16_t)c), drawPixel(x, y, (uint16_t)c)); }
+static void w_drawCircle(wasm_exec_env_t env, int32_t x, int32_t y, int32_t r, uint32_t c) { (void)env; DRAW_TARGET(y - r, drawCircle(x, y, r, (uint16_t)c), drawCircle(x, y, r, (uint16_t)c)); }
+static void w_fillCircle(wasm_exec_env_t env, int32_t x, int32_t y, int32_t r, uint32_t c) { (void)env; DRAW_TARGET(y - r, fillCircle(x, y, r, (uint16_t)c), fillCircle(x, y, r, (uint16_t)c)); }
+static void w_drawTriangle(wasm_exec_env_t env, int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t x2, int32_t y2, uint32_t c) { (void)env; DRAW_TARGET(min(y0, min(y1, y2)), drawTriangle(x0, y0, x1, y1, x2, y2, (uint16_t)c), drawTriangle(x0, y0, x1, y1, x2, y2, (uint16_t)c)); }
+static void w_fillTriangle(wasm_exec_env_t env, int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t x2, int32_t y2, uint32_t c) { (void)env; DRAW_TARGET(min(y0, min(y1, y2)), fillTriangle(x0, y0, x1, y1, x2, y2, (uint16_t)c), fillTriangle(x0, y0, x1, y1, x2, y2, (uint16_t)c)); }
+static void w_drawRoundRect(wasm_exec_env_t env, int32_t x, int32_t y, int32_t w, int32_t h, int32_t r, uint32_t c) { (void)env; DRAW_TARGET(y, drawRoundRect(x, y, w, h, r, (uint16_t)c), drawRoundRect(x, y, w, h, r, (uint16_t)c)); }
+static void w_fillRoundRect(wasm_exec_env_t env, int32_t x, int32_t y, int32_t w, int32_t h, int32_t r, uint32_t c) { (void)env; DRAW_TARGET(y, fillRoundRect(x, y, w, h, r, (uint16_t)c), fillRoundRect(x, y, w, h, r, (uint16_t)c)); }
 
 static void w_drawString(wasm_exec_env_t env, uint32_t str_off, int32_t x, int32_t y, int32_t font) {
     const char* text = wamr_get_str(env, str_off);
     if (!text) return;
-    DRAW_TARGET(drawString(text, x, y, font), drawString(text, x, y, font));
+    DRAW_TARGET(y, drawString(text, x, y, font), drawString(text, x, y, font));
 }
-static void w_setTextColor(wasm_exec_env_t env, uint32_t fg, uint32_t bg) { (void)env; DRAW_TARGET(setTextColor((uint16_t)fg, (uint16_t)bg), setTextColor((uint16_t)fg, (uint16_t)bg)); }
-static void w_setTextSize(wasm_exec_env_t env, int32_t s) { (void)env; DRAW_TARGET(setTextSize((uint8_t)s), setTextSize((uint8_t)s)); }
+static void w_setTextColor(wasm_exec_env_t env, uint32_t fg, uint32_t bg) { (void)env; DRAW_TARGET(0, setTextColor((uint16_t)fg, (uint16_t)bg), setTextColor((uint16_t)fg, (uint16_t)bg)); }
+static void w_setTextSize(wasm_exec_env_t env, int32_t s) { (void)env; DRAW_TARGET(0, setTextSize((uint8_t)s), setTextSize((uint8_t)s)); }
 
 static uint32_t w_color565(wasm_exec_env_t env, int32_t r, int32_t g, int32_t b) {
     (void)env;
