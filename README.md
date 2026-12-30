@@ -17,7 +17,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/Haris16-code/KryonOS/wiki">Documentation</a>
+  <a href="https://kryonos.harislab.tech/docs">Documentation</a>
   •
   <a href="https://github.com/Haris16-code/KryonOS/releases">Releases</a>
   •
