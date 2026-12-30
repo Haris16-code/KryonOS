@@ -42,9 +42,8 @@ static uint32_t w_micros(wasm_exec_env_t env) { (void)env; return (uint32_t)micr
 static void w_delay(wasm_exec_env_t env, uint32_t ms) {
     (void)env;
     static uint32_t s_lastIdleYieldMs = 0;
-    static uint32_t s_lastNotifMs = 0;
+    NotificationManager::wait(WAMRBindings::getTFT(), ms);
     if (ms > 0) {
-        delay(ms);
         s_lastIdleYieldMs = millis();
     } else {
         uint32_t now = millis();
@@ -54,12 +53,6 @@ static void w_delay(wasm_exec_env_t env, uint32_t ms) {
         } else {
             taskYIELD();
         }
-    }
-    uint32_t now = millis();
-    if (NotificationManager::hasActiveNotification() && (now - s_lastNotifMs >= 33)) {
-        TFT_eSPI* tft = WAMRBindings::getTFT();
-        if (tft) NotificationManager::updateAndRender(tft);
-        s_lastNotifMs = now;
     }
 }
 static void w_delayMicroseconds(wasm_exec_env_t env, uint32_t us) { (void)env; delayMicroseconds(us); }

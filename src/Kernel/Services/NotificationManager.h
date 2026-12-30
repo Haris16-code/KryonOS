@@ -54,6 +54,7 @@ public:
     static bool dismiss(uint32_t id);
     static void clearAll();
     static void updateAndRender(TFT_eSPI* tft);
+    static void wait(TFT_eSPI* tft, uint32_t ms); // delay() for apps: the card goes on moving meanwhile
     static bool hasActiveNotification();
 
     // The card slides over whatever the app shows, and that has to come back behind it. So the shadow sprite always holds

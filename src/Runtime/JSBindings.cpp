@@ -1782,9 +1782,7 @@ duk_ret_t JSBindings::js_micros(duk_context *ctx) {
 
 duk_ret_t JSBindings::js_delay(duk_context *ctx) {
     int ms = duk_require_int(ctx, 0);
-    if (ms > 0 && ms < 30000) { // Safety cap at 30 seconds
-        delay(ms);
-    }
+    NotificationManager::wait(tftInstance, (ms > 0 && ms < 30000) ? ms : 0); // Safety cap at 30 seconds
     if (isBackButtonPressed()) duk_error(ctx, DUK_ERR_ERROR, "OS_EXIT");
 
     // High-performance conditional polling: only poll subsystems if they are active
@@ -1806,15 +1804,8 @@ duk_ret_t JSBindings::js_delay(duk_context *ctx) {
         js_poll_gps(ctx);
     }
     
-    // Throttle notifications and periodic GC to avoid eating frame budgets
-    uint32_t now = millis();
-    static uint32_t lastNotifTime = 0;
-    if (tftInstance && NotificationManager::hasActiveNotification() && (now - lastNotifTime >= 33)) { // 30 Hz rate limit
-        NotificationManager::updateAndRender(tftInstance);
-        lastNotifTime = now;
-    }
-
     // Perform manual garbage collection periodically, but NOT every frame!
+    uint32_t now = millis();
     static uint32_t lastGCTime = 0;
     if (now - lastGCTime > 2000) { // Only GC once every 2 seconds
         duk_gc(ctx, 0);

@@ -373,3 +373,19 @@ void NotificationManager::updateAndRender(TFT_eSPI* tft) {
     item.currentY = newY;
     drawRows(tft, min(prevY, newY), max(prevY, newY) + CARD_H);
 }
+
+void NotificationManager::wait(TFT_eSPI* tft, uint32_t ms) {
+    static const uint32_t FRAME_MS = 33; // 30 Hz
+    static uint32_t lastUpdate = 0;
+    const uint32_t start = millis();
+    uint32_t waited = 0;
+    do {
+        const uint32_t left = ms - waited;
+        if (left > 0) delay(hasActiveNotification() ? min(left, FRAME_MS) : left);
+        if (hasActiveNotification() && millis() - lastUpdate >= FRAME_MS) {
+            lastUpdate = millis();
+            updateAndRender(tft);
+        }
+        waited = millis() - start;
+    } while (waited < ms);
+}
