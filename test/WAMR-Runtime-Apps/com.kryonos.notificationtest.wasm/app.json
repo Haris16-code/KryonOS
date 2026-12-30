@@ -1,0 +1,11 @@
+{
+  "name": "Notification Test (WASM)",
+  "packageName": "com.kryonos.notificationtest.wasm",
+  "version": "1.0.0",
+  "author": "KryonOS Team",
+  "description": "Shows a notification over each way an app can draw its picture.",
+  "type": "Utility",
+  "category": "Diagnostics",
+  "api": 4,
+  "main": "main.wasm"
+}

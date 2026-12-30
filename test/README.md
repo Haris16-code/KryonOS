@@ -32,6 +32,7 @@ These applications utilize the **KryonOS API Level 4** and require **KryonOS v4.
 | `images` | PNG, BMP and JPEG pictures of many kinds and widths are compared pixel by pixel with the same pattern drawn by `fillRect()`: also cut off at the edge of the screen, in a sprite, and with files that are missing or broken. |
 | `installer` | The App Installer replaces an application and a single file from the SD card, an application that is installed again from its own folder stays, its questions can be answered by key, and Help is left with its BACK button. Only with an SD card, of which it uses the folder `board_test` and deletes it afterwards. |
 | `api` | `com.kryonos.apitest` reports no failure. With an SD card it also writes, reads and deletes a file on it. |
+| `notifications` | `com.kryonos.notificationtest` draws in every way an application can, in both runtimes: a notification looks the same over each picture, and the picture is as before when it is gone. |
 | `crypto` | SHA-256 runs, and text comes back unchanged from AES-256-CBC. |
 | `permissions` | "Deny", "Allow Once" and "Always Allow" do what they say, and nothing that was allowed before is lost. |
 | `sound` | A tone, a WAV and an MP3 file come out at the right pitch and to their end, and so does the sound of a notification. Only on boards with an ES8311 codec, which sends back what it plays; no speaker is needed. It also says how much of a tone the microphone hears. |

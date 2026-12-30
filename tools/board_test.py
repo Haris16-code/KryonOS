@@ -13,6 +13,7 @@ Suites (all of them when none is named):
     images      com.kryonos.imagetest: every picture is compared pixel by pixel with the same pattern
     installer   the App Installer replaces apps and single files, and loses none
     api         com.kryonos.apitest
+    notifications  com.kryonos.notificationtest: they are seen over every kind of picture, and leave it as it was
     crypto      com.kryonos.cryptotest
     permissions com.kryonos.permissiontest: "Deny", "Allow Once" and "Always Allow" do what they say
     sound       tones and files are played, and what reaches the codec is recorded and measured
@@ -369,6 +370,68 @@ def suite_api(board, report, save):
             time.sleep(0.8)  # until this press is over: the next one would take its place
             answer = board.send("press Allow Once")  # there may be another one
     report(False, "API suite", "did not finish")
+
+
+def suite_notifications(board, report, save):
+    """Reads the top of the screen before, during and after a notification, for each way an app can draw."""
+    CARD_W, CARD_TOP, CARD_H, ROWS = 224, 8, 42, 64  # as in src/Kernel/Services/NotificationManager.h
+    BESIDE = 8  # columns to look at on both sides
+    left = BESIDE
+    whole = []  # the card as it is over the simplest picture. Over every other one it has to look the same.
+
+    def top():
+        return board.screen(max(8, (board.width - CARD_W) // 2) - BESIDE, 0, CARD_W + 2 * BESIDE, ROWS)
+
+    def card(picture):
+        return [row[left:left + CARD_W] for row in picture[CARD_TOP:CARD_TOP + CARD_H]]
+
+    def different(picture, expected):
+        return sum(p != q for a, b in zip(picture, expected) for p, q in zip(a, b))
+
+    def without_card(picture):
+        return [row[:left] + row[left + CARD_W:] if CARD_TOP <= y < CARD_TOP + CARD_H else row for y, row in enumerate(picture)]
+
+    def tap():
+        board.ask(f"tap {board.width // 2} {board.height // 2}")
+
+    for app, kind in ("com.kryonos.notificationtest", ""), ("com.kryonos.notificationtest.wasm", "WebAssembly: "):
+        board.run(app)
+        while True:
+            match = board.wait_for(r"\[NotificationTest\] (?:done|no memory for: (.*)|picture: (.*))", 30)
+            if not match:
+                report(False, kind + "the app goes on", "")
+                break
+            if match[1]:
+                print(f"        {kind}{match[1]}: no memory for it on this board")
+                continue
+            if not match[2]:
+                break
+            before = top()
+            tap()
+            shown = board.wait_for(r"\[NotificationTest\] (shown|waited)", 10)
+            during = top()
+            tap()
+            if shown and shown[1] == "waited":
+                remains = different(during, before)
+                report(not remains, kind + match[2], f"{remains} pixels are different after them" * bool(remains))
+                continue
+            over = board.wait_for(r"\[NotificationTest\] over", 15)
+            after = top()
+            tap()
+            if not whole and different(card(during), card(before)) > CARD_W * CARD_H * 0.95:
+                whole = card(during)
+            wrong = different(card(during), whole) if whole else CARD_W * CARD_H
+            beside = different(without_card(during), without_card(before))
+            remains = different(after, before)
+            faults = [f"{wrong} of {CARD_W * CARD_H} pixels of it are wrong"] * bool(wrong) + \
+                     [f"{beside} pixels beside it are different"] * bool(beside) + \
+                     [f"{remains} pixels are different when it is gone"] * bool(remains)
+            passed = shown and over and not faults
+            report(passed, kind + match[2], ", ".join(faults))
+            if save or not passed:
+                name = re.sub(r"[^a-z0-9]+", "_", (kind + match[2]).lower()).strip("_") + ".png"
+                line = [[0xF81F] * (CARD_W + 2 * BESIDE)] * 2
+                save_png(os.path.join(save or ".", name), before + line + during + line + after)
 
 
 def suite_crypto(board, report, save):
@@ -785,6 +848,7 @@ SUITES = {"screens": (suite_screens, "com.kryonos.permissiontest", "com.kryonos.
           "installer": (suite_installer, "com.kryonos.imagetest"),
           "api": (suite_api, "com.kryonos.apitest"),
           "crypto": (suite_crypto, "com.kryonos.cryptotest"),
+          "notifications": (suite_notifications, "com.kryonos.notificationtest", "com.kryonos.notificationtest.wasm"),
           "permissions": (suite_permissions, "com.kryonos.permissiontest"),
           "sound": (suite_sound,),
           "microphone": (suite_microphone, "com.kryonos.microphonetest"),
