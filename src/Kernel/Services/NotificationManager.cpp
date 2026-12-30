@@ -1,6 +1,7 @@
 #include "NotificationManager.h"
 #include "../../Hal/PWM/PWMEngine.h"
 #include "../../Hal/Audio/AudioEngine.h"
+#include "../../Runtime/JSBindings.h"
 
 // ── Static member definitions ────────────────────────────────────────────────
 NotificationItem NotificationManager::s_queue[NotificationManager::MAX_NOTIFICATIONS];
@@ -9,12 +10,26 @@ uint32_t NotificationManager::s_nextId = 1;
 TFT_eSPI* NotificationManager::s_lastTft = nullptr;
 TFT_eSprite* NotificationManager::s_cardSprite = nullptr;
 TFT_eSprite* NotificationManager::s_shadowSprite = nullptr;
-uint16_t* NotificationManager::s_savedBg = nullptr;
-bool NotificationManager::s_bgCaptured = false;
+bool NotificationManager::s_drawnOver = false;
 
 // ── Init ─────────────────────────────────────────────────────────────────────
 void NotificationManager::init() {
     clearAll();
+}
+
+void NotificationManager::begin(TFT_eSPI* tft) {
+    end();
+    s_lastTft = tft;
+    if (psramFound()) ensureSprites(tft); // without PSRAM only when they are needed
+}
+
+void NotificationManager::end() {
+    clearAll();
+    for (TFT_eSprite** sprite : { &s_cardSprite, &s_shadowSprite }) {
+        if (*sprite) (*sprite)->deleteSprite();
+        delete *sprite;
+        *sprite = nullptr;
+    }
 }
 
 TFT_eSprite* NotificationManager::getShadowSprite(TFT_eSPI* tft) {
@@ -22,6 +37,7 @@ TFT_eSprite* NotificationManager::getShadowSprite(TFT_eSPI* tft) {
     if (!s_shadowSprite && s_lastTft) {
         ensureSprites(s_lastTft);
     }
+    s_drawnOver = true;
     return s_shadowSprite;
 }
 
@@ -46,59 +62,82 @@ void NotificationManager::ensureSprites(TFT_eSPI* tft) {
         if (s_shadowSprite) {
             void* buf = s_shadowSprite->createSprite(SHADOW_W, SHADOW_H);
             if (buf) {
-                s_shadowSprite->fillSprite(0x0821);
+                s_shadowSprite->fillSprite(TFT_BLACK);
             } else {
                 delete s_shadowSprite;
                 s_shadowSprite = nullptr;
             }
         }
     }
+}
 
-    if (!s_savedBg) {
-        s_savedBg = (uint16_t*)heap_caps_malloc(SHADOW_W * SHADOW_H * sizeof(uint16_t), MALLOC_CAP_DEFAULT);
-        if (s_savedBg) {
-            for (int i = 0; i < SHADOW_W * SHADOW_H; i++) s_savedBg[i] = 0x0821;
-        }
+// ── Compositing ──────────────────────────────────────────────────────────────
+// All pixels here have the byte order of the display, like the pixels of a 16-bit sprite.
+NotificationManager::Picture NotificationManager::card() {
+    const bool there = hasActiveNotification() && s_cardSprite;
+    return { there ? (uint16_t*)s_cardSprite->getPointer() : nullptr,
+             belowCard().x, s_queue[0].currentY, CARD_W, CARD_H, CARD_W };
+}
+
+// The part of the shadow sprite that the card can cover, from the edge of the screen to where it rests
+NotificationManager::Picture NotificationManager::belowCard() {
+    const int16_t x = max((int32_t)CARD_X, s_lastTft ? (int32_t)(s_lastTft->width() - CARD_W) / 2 : 0);
+    uint16_t* shadow = s_shadowSprite ? (uint16_t*)s_shadowSprite->getPointer() : nullptr;
+    return { shadow ? shadow + x : nullptr, x, 0, CARD_W, RESTING_Y + CARD_H, SHADOW_W };
+}
+
+void NotificationManager::copyCommonPart(const Picture& from, const Picture& to) {
+    if (!from.pixels || !to.pixels) return;
+    const int16_t left = max(from.x, to.x), right = min(from.x + from.w, to.x + to.w);
+    const int16_t top = max(from.y, to.y), bottom = min(from.y + from.h, to.y + to.h);
+    if (left >= right) return;
+    for (int16_t y = top; y < bottom; y++) {
+        memcpy(to.pixels + (int32_t)(y - to.y) * to.stride + left - to.x,
+               from.pixels + (int32_t)(y - from.y) * from.stride + left - from.x, (size_t)(right - left) * sizeof(uint16_t));
     }
 }
 
-void NotificationManager::captureBackground() {
-    if (s_shadowSprite && s_savedBg) {
-        uint16_t* src = (uint16_t*)s_shadowSprite->getPointer();
-        if (src) {
-            memcpy(s_savedBg, src, SHADOW_W * SHADOW_H * sizeof(uint16_t));
-            s_bgCaptured = true;
-        }
-    }
+void NotificationManager::compositeInto(uint16_t* frame, int16_t x, int16_t y, int16_t w, int16_t h) {
+    const Picture picture = { frame, x, y, w, h, w };
+    copyCommonPart(picture, belowCard());
+    copyCommonPart(card(), picture);
 }
 
-void NotificationManager::restoreBgRegion(TFT_eSPI* tft, int16_t y, int16_t h) {
-    if (!tft || h <= 0 || y >= SHADOW_H) return;
-    if (y < 0) { h += y; y = 0; }
-    if (y + h > SHADOW_H) h = SHADOW_H - y;
-    if (h <= 0) return;
+void NotificationManager::compositeAndPush(TFT_eSPI* tft, TFT_eSprite* srcSpr, int16_t dstX, int16_t dstY, int16_t rows) {
+    if (!tft || !srcSpr) return;
+    const int16_t w = srcSpr->width();
+    const int16_t h = (rows > 0) ? min(rows, (int16_t)srcSpr->height()) : (int16_t)srcSpr->height();
+    const bool composite = (srcSpr->getColorDepth() == 16) && s_shadowSprite;
+    const Picture sprite = { composite ? (uint16_t*)srcSpr->getPointer() : nullptr, dstX, dstY, w, h, w };
 
-    int16_t sw = min((int16_t)tft->width(), SHADOW_W);
-    if (s_savedBg && s_bgCaptured) {
-        for (int16_t row = 0; row < h; row++) {
-            tft->pushImage(0, y + row, sw, 1, s_savedBg + ((y + row) * SHADOW_W));
-        }
-    } else {
-        tft->fillRect(0, y, sw, h, 0x0821);
-    }
+    if (composite) compositeInto(sprite.pixels, dstX, dstY, w, h);
+    else s_drawnOver = true; // the next update draws the card over it
+    tft->startWrite();
+    srcSpr->pushSprite(dstX, dstY, 0, 0, w, h);
+    tft->endWrite();
+    if (hasActiveNotification()) copyCommonPart(belowCard(), sprite); // take the card out of the sprite again
 }
 
-void NotificationManager::restoreBgFull(TFT_eSPI* tft) {
+// Draws the rows between "from" and "to" where the card is or was: what the app shows, and the card over it. Each row is
+// sent only once, so nothing flickers.
+void NotificationManager::drawRows(TFT_eSPI* tft, int16_t from, int16_t to) {
     if (!tft) return;
-    int16_t sw = min((int16_t)tft->width(), SHADOW_W);
-    if (s_savedBg && s_bgCaptured) {
-        for (int16_t row = 0; row < SHADOW_H; row++) {
-            tft->pushImage(0, row, sw, 1, s_savedBg + (row * SHADOW_W));
-        }
-    } else {
-        tft->fillRect(0, 0, sw, SHADOW_H, 0x0821);
+    JSBindings::waitForDisplay(); // the last frame may still be on its way to the display
+    s_lastTft = tft;
+
+    uint16_t pixels[CARD_W];
+    Picture row = { pixels, belowCard().x, 0, CARD_W, 1, CARD_W };
+    const bool swapped = tft->getSwapBytes();
+    tft->setSwapBytes(false);
+    tft->startWrite();
+    for (row.y = max(from, (int16_t)0); row.y < to; row.y++) {
+        memset(pixels, 0, sizeof(pixels));
+        copyCommonPart(belowCard(), row);
+        copyCommonPart(card(), row);
+        tft->pushImage(row.x, row.y, row.w, 1, pixels);
     }
-    s_bgCaptured = false;
+    tft->endWrite();
+    tft->setSwapBytes(swapped);
 }
 
 // ── Render card content into the sprite (only on new notification) ──────────
@@ -140,28 +179,6 @@ void NotificationManager::renderSpriteContent(const NotificationItem& item) {
     s_cardSprite->drawString(item.message, 34, 24, 1);
 }
 
-// ── Push the card sprite to the screen at position Y ────────────────────────
-void NotificationManager::pushCardToScreen(TFT_eSPI* tft, int16_t y) {
-    if (!tft || !s_cardSprite) return;
-
-    uint16_t* sprBuf = (uint16_t*)s_cardSprite->getPointer();
-    if (!sprBuf) return;
-
-    int16_t cardX = max((int16_t)CARD_X, (int16_t)((tft->width() - CARD_W) / 2));
-
-    if (y >= 0) {
-        // Fully on screen
-        tft->pushImage(cardX, y, CARD_W, CARD_H, sprBuf);
-    } else {
-        // Partially off-screen at top edge (y < 0)
-        int16_t skipRows = -y;
-        int16_t visH = CARD_H - skipRows;
-        if (visH > 0 && visH <= CARD_H) {
-            tft->pushImage(cardX, 0, CARD_W, visH, sprBuf + (skipRows * CARD_W));
-        }
-    }
-}
-
 // ── Post a notification ─────────────────────────────────────────────────────
 int NotificationManager::post(const String& title, const String& message, const String& iconStr, uint32_t durationMs, bool playSound) {
     if (s_count >= MAX_NOTIFICATIONS) return -1;
@@ -193,10 +210,9 @@ int NotificationManager::post(const String& title, const String& message, const 
     s_queue[idx].displayStartTime = 0;
     s_queue[idx].playSound = playSound;
 
-    // If this is the FIRST notification, ensure sprites, capture background & render card
+    // If this is the FIRST notification, ensure sprites & render card
     if (idx == 0 && s_lastTft) {
         ensureSprites(s_lastTft);
-        captureBackground();
         renderSpriteContent(s_queue[0]);
     }
 
@@ -248,15 +264,14 @@ bool NotificationManager::dismiss(uint32_t id) {
 
 // ── Clear all notifications ─────────────────────────────────────────────────
 void NotificationManager::clearAll() {
-    if (s_count > 0 && s_lastTft) {
-        restoreBgFull(s_lastTft);
-    }
+    const bool shown = hasActiveNotification();
     for (size_t i = 0; i < MAX_NOTIFICATIONS; i++) {
         s_queue[i].id = 0;
         s_queue[i].state = NOTIF_STATE_IDLE;
         s_queue[i].currentY = HIDDEN_Y;
     }
     s_count = 0;
+    if (shown) drawRows(s_lastTft, 0, RESTING_Y + CARD_H);
 }
 
 bool NotificationManager::hasActiveNotification() {
@@ -280,14 +295,13 @@ void NotificationManager::advanceQueue(TFT_eSPI* tft) {
         s_queue[0].displayStartTime = 0;
         if (tft) {
             ensureSprites(tft);
-            captureBackground();
             renderSpriteContent(s_queue[0]);
         }
     }
 }
 
 // ── Main update & render loop (called from System.delay) ────────────────────
-void NotificationManager::updateAndRender(TFT_eSPI* tft, bool drawDirect) {
+void NotificationManager::updateAndRender(TFT_eSPI* tft) {
     if (!tft) return;
     s_lastTft = tft;
 
@@ -295,11 +309,6 @@ void NotificationManager::updateAndRender(TFT_eSPI* tft, bool drawDirect) {
 
     ensureSprites(tft);
     if (!s_cardSprite) return;
-
-    // If background wasn't captured yet, capture it now (only needed for direct TFT mode)
-    if (drawDirect && !s_bgCaptured) {
-        captureBackground();
-    }
 
     NotificationItem& item = s_queue[0];
     uint32_t now = millis();
@@ -338,7 +347,7 @@ void NotificationManager::updateAndRender(TFT_eSPI* tft, bool drawDirect) {
                 // Animation complete — fully off-screen
                 item.currentY = HIDDEN_Y;
                 item.state = NOTIF_STATE_IDLE;
-                if (drawDirect) restoreBgFull(tft);
+                drawRows(tft, 0, prevY + CARD_H);
                 advanceQueue(tft);
                 return;
             } else {
@@ -353,89 +362,8 @@ void NotificationManager::updateAndRender(TFT_eSPI* tft, bool drawDirect) {
             return;
     }
 
-    // Only draw if position actually changed or at resting position initially
-    if (newY == prevY && item.state == NOTIF_STATE_DISPLAYING && prevY == RESTING_Y) return;
-
-    if (drawDirect) {
-        // ── Differential background restore ─────────────────────────────────
-        if (newY > prevY) {
-            // SLIDING DOWN: restore top strip above card
-            if (newY > 0) {
-                restoreBgRegion(tft, 0, newY);
-            }
-        } else if (newY < prevY) {
-            // SLIDING UP: restore vacated bottom strip below card
-            int16_t prevBot = prevY + CARD_H;
-            int16_t newBot = newY + CARD_H;
-            if (prevBot > 0) {
-                int16_t clearTop = max((int16_t)0, newBot);
-                int16_t clearH = prevBot - clearTop;
-                if (clearH > 0) {
-                    restoreBgRegion(tft, clearTop, clearH);
-                }
-            }
-        }
-
-        // Push the card sprite at the new Y position
-        pushCardToScreen(tft, newY);
-    }
+    if (newY == prevY && !s_drawnOver) return;
+    s_drawnOver = false;
     item.currentY = newY;
+    drawRows(tft, min(prevY, newY), max(prevY, newY) + CARD_H);
 }
-
-void NotificationManager::compositeAndPush(TFT_eSPI* tft, TFT_eSprite* srcSpr, int16_t dstX, int16_t dstY) {
-    if (!tft || !srcSpr) return;
-    if (!hasActiveNotification() || !s_cardSprite || srcSpr->getColorDepth() != 16) {
-        tft->startWrite();
-        srcSpr->pushSprite(dstX, dstY);
-        tft->endWrite();
-        return;
-    }
-
-    int16_t cardY = s_queue[0].currentY;
-    int16_t cardX = max((int16_t)CARD_X, (int16_t)((tft->width() - CARD_W) / 2));
-    int16_t sprW = srcSpr->width();
-    int16_t sprH = srcSpr->height();
-
-    int16_t x0 = max((int16_t)0, (int16_t)(cardX - dstX));
-    int16_t y0 = max((int16_t)0, (int16_t)(cardY - dstY));
-    int16_t x1 = min(sprW, (int16_t)(cardX + CARD_W - dstX));
-    int16_t y1 = min(sprH, (int16_t)(cardY + CARD_H - dstY));
-
-    uint16_t* dstBuf = (uint16_t*)srcSpr->getPointer();
-    uint16_t* cardBuf = (uint16_t*)s_cardSprite->getPointer();
-    if (x1 <= x0 || y1 <= y0 || !dstBuf || !cardBuf) {
-        tft->startWrite();
-        srcSpr->pushSprite(dstX, dstY);
-        tft->endWrite();
-        return;
-    }
-
-    static uint16_t* s_compBackup = nullptr;
-    if (!s_compBackup) {
-        s_compBackup = (uint16_t*)heap_caps_malloc(CARD_W * CARD_H * sizeof(uint16_t), MALLOC_CAP_DEFAULT);
-    }
-
-    int16_t copyW = x1 - x0;
-    int16_t copyH = y1 - y0;
-    int16_t srcX0 = x0 + dstX - cardX;
-    int16_t srcY0 = y0 + dstY - cardY;
-
-    if (s_compBackup) {
-        for (int16_t r = 0; r < copyH; r++) {
-            memcpy(s_compBackup + r * copyW, dstBuf + (y0 + r) * sprW + x0, (size_t)copyW * sizeof(uint16_t));
-            memcpy(dstBuf + (y0 + r) * sprW + x0, cardBuf + (srcY0 + r) * CARD_W + srcX0, (size_t)copyW * sizeof(uint16_t));
-        }
-    }
-
-    tft->startWrite();
-    srcSpr->pushSprite(dstX, dstY);
-    tft->endWrite();
-
-    if (s_compBackup) {
-        for (int16_t r = 0; r < copyH; r++) {
-            memcpy(dstBuf + (y0 + r) * sprW + x0, s_compBackup + r * copyW, (size_t)copyW * sizeof(uint16_t));
-        }
-    }
-}
-
-

@@ -268,6 +268,7 @@ static void w_3d_end(wasm_exec_env_t env, int32_t x, int32_t y) {
     if (s_3dPushTask && s_3dBackBuf && ptr && s_3dBackBufBytes >= (size_t)s_3dW * (size_t)s_3dH * 2u) {
         waitWamr3dIdle();
         memcpy(s_3dBackBuf, ptr, (size_t)s_3dW * (size_t)s_3dH * 2u);
+        NotificationManager::compositeInto(s_3dBackBuf, x, y, s_3dW, s_3dH);
         s_3dPushX = x;
         s_3dPushY = y;
         s_3dPushBusy = true;
@@ -275,9 +276,7 @@ static void w_3d_end(wasm_exec_env_t env, int32_t x, int32_t y) {
         return;
     }
 
-    tft->startWrite();
-    s_3dSprite->pushSprite(x, y);
-    tft->endWrite();
+    NotificationManager::compositeAndPush(tft, s_3dSprite, x, y);
 }
 
 static void w_3d_setCamera(wasm_exec_env_t env, float px, float py, float pz, float tx, float ty, float tz, float fov) {

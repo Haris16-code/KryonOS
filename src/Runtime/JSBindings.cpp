@@ -1187,6 +1187,7 @@ static bool asyncPushFrame(TFT_eSPI* tft, TFT_eSprite* spr, int x, int y, int ro
         s_backBytes = bytes;
     }
     memcpy(s_backBuf, src, bytes);
+    NotificationManager::compositeInto(s_backBuf, x, y, w, rows);
     s_pushJob = { x, y, w, rows };
     xSemaphoreGive(s_pushReq);
     return true;
@@ -1226,13 +1227,8 @@ duk_ret_t JSBindings::js_pushSprite(duk_context *ctx) {
     int x = scaleX(duk_require_int(ctx, 0));
     int y = scaleY(duk_require_int(ctx, 1));
     uint32_t t0 = micros();
-    if (NotificationManager::hasActiveNotification()) {
-        waitDisplayIdle();
+    if (!asyncPushFrame(tftInstance, tftSprite, x, y, tftSprite->height())) {
         NotificationManager::compositeAndPush(tftInstance, tftSprite, x, y);
-    } else if (!asyncPushFrame(tftInstance, tftSprite, x, y, tftSprite->height())) {
-        tftInstance->startWrite();
-        tftSprite->pushSprite(x, y);
-        tftInstance->endWrite();
     }
     perfNotePush(micros() - t0);
     return 0;
@@ -1814,8 +1810,7 @@ duk_ret_t JSBindings::js_delay(duk_context *ctx) {
     uint32_t now = millis();
     static uint32_t lastNotifTime = 0;
     if (tftInstance && NotificationManager::hasActiveNotification() && (now - lastNotifTime >= 33)) { // 30 Hz rate limit
-        waitDisplayIdle();
-        NotificationManager::updateAndRender(tftInstance, !useSprite);
+        NotificationManager::updateAndRender(tftInstance);
         lastNotifTime = now;
     }
 
@@ -2521,7 +2516,7 @@ void JSBindings::pollActiveWebSockets(duk_context *ctx) {
 void JSBindings::cleanup(duk_context *ctx) {
     s_jsExitOverlayUntil = 0;
     waitDisplayIdle();
-    NotificationManager::clearAll();
+    NotificationManager::end();
     if (tftSprite) {
         tftSprite->deleteSprite();
         delete tftSprite;
@@ -4882,13 +4877,7 @@ duk_ret_t JSBindings::js_3d_render(duk_context *ctx) {
 
     uint32_t perfT0 = micros();
     if (!asyncPushFrame(tftInstance, sprite3D, dx, dy, pushH)) {
-        tftInstance->startWrite();
-        if (pushH < sprite3D->height()) {
-            sprite3D->pushSprite(dx, dy, 0, 0, sprite3D->width(), pushH);
-        } else {
-            sprite3D->pushSprite(dx, dy);
-        }
-        tftInstance->endWrite();
+        NotificationManager::compositeAndPush(tftInstance, sprite3D, dx, dy, pushH);
     }
     perfNotePush(micros() - perfT0);
     return 0;
@@ -5808,6 +5797,7 @@ duk_ret_t JSBindings::js_3d_directDraw(duk_context *ctx) {
 void JSBindings::init(duk_context *ctx, TFT_eSPI *tft) {
     waitDisplayIdle();
     tftInstance = tft;
+    NotificationManager::begin(tft);
     s_jsNativeRes = true;
 
     // --- System Object ---

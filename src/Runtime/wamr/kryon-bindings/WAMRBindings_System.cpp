@@ -26,7 +26,7 @@ void wamr_system_cleanup() {
     Microphone::stop();
     if (hasRGBLED()) setRGBLED(0, 0, 0);
     AudioEngine::stop();
-    NotificationManager::clearAll();
+    NotificationManager::end();
     HTTPServerEngine::reset(nullptr);
     for (JSWebSocket* ws : s_wamrWebSockets) {
         if (ws) delete ws;
@@ -58,7 +58,7 @@ static void w_delay(wasm_exec_env_t env, uint32_t ms) {
     uint32_t now = millis();
     if (NotificationManager::hasActiveNotification() && (now - s_lastNotifMs >= 33)) {
         TFT_eSPI* tft = WAMRBindings::getTFT();
-        if (tft) NotificationManager::updateAndRender(tft, WAMRBindings::getActiveSprite() == nullptr);
+        if (tft) NotificationManager::updateAndRender(tft);
         s_lastNotifMs = now;
     }
 }
