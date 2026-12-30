@@ -96,6 +96,20 @@ static void my_free(void *udata, void *ptr) {
     }
 }
 
+// Every call within a call takes some of the stack: a function that calls itself without an end, deeply nested data in
+// JSON.parse(), a long text for a regular expression. The engine asks this before, and the app gets a RangeError in time.
+//
+// Two things are left to do in the engines themselves:
+// - Duktape's compiler does not ask, so a source text with thousands of nested brackets still uses up the stack. A call of
+//   duk_native_stack_check() is missing in duk__comp_recursion_increase().
+// - WAMR has such a check in every function of a compiled app (.aot), but it does not know where the stack ends. That is what
+//   wasm_runtime_set_native_stack_boundary() is for.
+extern "C" int kryon_isStackLow() {
+    static const int RESERVE = 4096; // for the function that is called, and for the message about the error
+    const uint8_t here = 0;
+    return &here - pxTaskGetStackStart(nullptr) < RESERVE;
+}
+
 static void printToAllSerials(const String& str) {
     Serial.print(str);
     Serial.flush();

@@ -3020,10 +3020,17 @@ typedef struct duk_hthread duk_context;
 #define DUK_USE_LEXER_SLIDING_WINDOW
 #undef DUK_USE_LIGHTFUNC_BUILTINS
 #define DUK_USE_LITCACHE_SIZE 256
-#define DUK_USE_MARK_AND_SWEEP_RECLIMIT 256
+/* KryonOS: these limits are made for the stack of a PC, so the engine asks how much is left of this one, see HarixKernel.cpp */
+#if defined(__cplusplus)
+extern "C"
+#else
+extern
+#endif
+int kryon_isStackLow(void);
+#define DUK_USE_MARK_AND_SWEEP_RECLIMIT (kryon_isStackLow() ? 16 : 256)
 #define DUK_USE_MATH_BUILTIN
 #define DUK_USE_NATIVE_CALL_RECLIMIT 1000
-#undef DUK_USE_NATIVE_STACK_CHECK
+#define DUK_USE_NATIVE_STACK_CHECK() kryon_isStackLow()
 #define DUK_USE_NONSTD_ARRAY_SPLICE_DELCOUNT
 #undef DUK_USE_NONSTD_FUNC_CALLER_PROPERTY
 #undef DUK_USE_NONSTD_FUNC_SOURCE_PROPERTY
