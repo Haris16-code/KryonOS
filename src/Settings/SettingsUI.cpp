@@ -3329,6 +3329,12 @@ void SettingsUI::scanAndConnectWiFi() {
         uint16_t tx = 0, ty = 0;
         bool touched = false;
         while (!touched) {
+            const BoardKey key = hasKeyboard() ? getKeyInput() : BOARD_KEY_NONE;
+            if (key == BOARD_KEY_ESC || key == BOARD_KEY_BACK || isBackButtonPressed()) { // as "Cancel" does
+                TouchDriver::waitForRelease(); // or the same press would leave the page behind it as well
+                drawWiFi();
+                return;
+            }
             if (TouchDriver::getTouch(&tx, &ty)) {
                 while (TouchDriver::getTouch(&tx, &ty)) { delay(10); }
                 touched = true;
