@@ -3,6 +3,8 @@
 #include "../../FileSystem/FileSystem.h"
 #include "../../Settings/TouchDriver.h"
 #include "../../Hal/Boards/Board.h"
+#include "../../Hal/Graphics/FramePusher.h"
+#include "../../Kernel/Core/ErrorPage.h"
 #include <esp_heap_caps.h>
 #include <esp_task_wdt.h>
 #include <esp_pthread.h>
@@ -109,6 +111,7 @@ void WAMRRuntime::shutdown() {
 
 static void resetTftState(TFT_eSPI* tft) {
     if (!tft) return;
+    FramePusher::wait();
     tft->setTextDatum(TL_DATUM);
     tft->setTextSize(1);
     tft->setSwapBytes(false);
@@ -117,28 +120,7 @@ static void resetTftState(TFT_eSPI* tft) {
 
 void WAMRRuntime::showErrorScreen(const char* title, const char* msg) {
     Serial.printf("[WAMRRuntime ERROR] %s: %s\n", title, msg ? msg : "");
-    if (!s_tft) return;
-
-    resetTftState(s_tft);
-    s_tft->fillScreen(TFT_RED);
-    s_tft->setTextColor(TFT_WHITE, TFT_RED);
-    s_tft->drawString(title, 10, 20, 4);
-    if (msg) {
-        s_tft->drawString(msg, 10, 65, 2);
-    }
-
-    int16_t closeX = s_tft->width() - 40;
-    s_tft->fillRoundRect(closeX, 0, 40, 30, 5, TFT_WHITE);
-    s_tft->setTextColor(TFT_RED, TFT_WHITE);
-    s_tft->drawString("X", closeX + 15, 8, 2);
-
-    uint16_t tx, ty;
-    while (true) {
-        if (TouchDriver::getTouch(&tx, &ty)) {
-            if (tx >= closeX && ty <= 40) break;
-        }
-        delay(50);
-    }
+    ErrorPage::show(s_tft, title, msg ? msg : "");
 }
 
 bool WAMRRuntime::showAotIramRecoveryScreen(const char* aotPath, size_t aotSize, const char* wasmFallbackPath) {
@@ -215,6 +197,7 @@ bool WAMRRuntime::showAotIramRecoveryScreen(const char* aotPath, size_t aotSize,
 
     s_tft->setTextColor(0x94B2, 0x0821);
     s_tft->drawString("Tap an option or [X] to return to launcher", 16, sh - 18, 1);
+    while (isBackButtonPressed()) delay(30); // it may have ended the app before
 
     // Rising-edge touch loop
     uint16_t tx = 0, ty = 0;
@@ -243,6 +226,12 @@ bool WAMRRuntime::showAotIramRecoveryScreen(const char* aotPath, size_t aotSize,
             }
         }
         wasTouched = touched;
+        if (isBackButtonPressed()) return false;
+        if (hasKeyboard()) { // Enter takes the .wasm, any other key leads back to the launcher
+            const BoardKey key = getKeyInput();
+            if (key == BOARD_KEY_ENTER && hasWasm) return true;
+            if (key != BOARD_KEY_NONE) return false;
+        }
         delay(30);
     }
 }
@@ -321,6 +310,7 @@ static void launchWamrThread(WAMRRunArgs& args) {
         pthread_join(tid, nullptr);
     } else {
         Serial.println("[WAMRRuntime] Failed to create pthread for WAMR!");
+        ErrorPage::showOutOfMemory(args.tft);
     }
 }
 

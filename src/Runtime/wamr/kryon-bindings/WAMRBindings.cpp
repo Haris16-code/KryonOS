@@ -1,9 +1,10 @@
 #include "WAMRBindings.h"
 #include "../../JSBindings.h"
+#include "../../AppResources.h"
+#include "../../../Kernel/Services/NotificationManager.h"
 
 void wamr_display_cleanup();
 void wamr_system_cleanup();
-void wamr_engines_cleanup();
 
 TFT_eSPI* WAMRBindings::s_tft = nullptr;
 String WAMRBindings::s_sandboxRoot = "";
@@ -39,6 +40,7 @@ bool WAMRBindings::checkSandboxPath(const char* rawPath, String& outResolved) {
 void WAMRBindings::registerAll(TFT_eSPI* tft) {
     s_tft = tft;
     JSBindings::setTFT(tft);
+    NotificationManager::begin(tft);
     if (s_allRegistered) return;
     registerHardwareSymbols();
     registerDisplaySymbols();
@@ -49,7 +51,7 @@ void WAMRBindings::registerAll(TFT_eSPI* tft) {
 }
 
 void WAMRBindings::cleanup() {
+    AppResources::release();
     wamr_display_cleanup();
     wamr_system_cleanup();
-    wamr_engines_cleanup();
 }

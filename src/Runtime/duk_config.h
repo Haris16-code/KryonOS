@@ -2962,7 +2962,14 @@ typedef struct duk_hthread duk_context;
 #undef DUK_USE_EXEC_INDIRECT_BOUND_CHECK
 #undef DUK_USE_EXEC_PREFER_SIZE
 #define DUK_USE_EXEC_REGCONST_OPTIMIZE
-#undef DUK_USE_EXEC_TIMEOUT_CHECK
+/* KryonOS: after every 262144 steps of an app the engine asks whether somebody wants to leave it, see JSBindings.cpp */
+#if defined(__cplusplus)
+extern "C"
+#else
+extern
+#endif
+int kryon_isAppLeft(void);
+#define DUK_USE_EXEC_TIMEOUT_CHECK(udata) kryon_isAppLeft()
 #undef DUK_USE_EXPLICIT_NULL_INIT
 #undef DUK_USE_EXTSTR_FREE
 #undef DUK_USE_EXTSTR_INTERN_CHECK
@@ -3004,7 +3011,7 @@ typedef struct duk_hthread duk_context;
 #define DUK_USE_HTML_COMMENTS
 #define DUK_USE_IDCHAR_FASTPATH
 #undef DUK_USE_INJECT_HEAP_ALLOC_ERROR
-#undef DUK_USE_INTERRUPT_COUNTER
+#define DUK_USE_INTERRUPT_COUNTER
 #undef DUK_USE_INTERRUPT_DEBUG_FIXUP
 #define DUK_USE_JC
 #define DUK_USE_JSON_BUILTIN
@@ -3020,10 +3027,17 @@ typedef struct duk_hthread duk_context;
 #define DUK_USE_LEXER_SLIDING_WINDOW
 #undef DUK_USE_LIGHTFUNC_BUILTINS
 #define DUK_USE_LITCACHE_SIZE 256
-#define DUK_USE_MARK_AND_SWEEP_RECLIMIT 256
+/* KryonOS: these limits are made for the stack of a PC, so the engine asks how much is left of this one, see HarixKernel.cpp */
+#if defined(__cplusplus)
+extern "C"
+#else
+extern
+#endif
+int kryon_isStackLow(void);
+#define DUK_USE_MARK_AND_SWEEP_RECLIMIT (kryon_isStackLow() ? 16 : 256)
 #define DUK_USE_MATH_BUILTIN
 #define DUK_USE_NATIVE_CALL_RECLIMIT 1000
-#undef DUK_USE_NATIVE_STACK_CHECK
+#define DUK_USE_NATIVE_STACK_CHECK() kryon_isStackLow()
 #define DUK_USE_NONSTD_ARRAY_SPLICE_DELCOUNT
 #undef DUK_USE_NONSTD_FUNC_CALLER_PROPERTY
 #undef DUK_USE_NONSTD_FUNC_SOURCE_PROPERTY

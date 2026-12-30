@@ -582,17 +582,6 @@ void GPSEngine::init() {
         startHardware();
     }
 
-    // Launch Core 0 FreeRTOS Worker Task
-    xTaskCreatePinnedToCore(
-        gpsTaskWorker,
-        "gpsTask",
-        6144,
-        nullptr,
-        2, // Priority 2
-        &s_taskHandle,
-        0  // Pinned to Core 0
-    );
-
     s_initialized = true;
 }
 
@@ -687,6 +676,17 @@ bool GPSEngine::startHardware() {
 
     s_hardwareRunning = true;
     s_latestStatus.enabled = true;
+    if (!s_taskHandle) { // only now: a board without GPS, or with GPS switched off, can use its 6 KB for something else
+        xTaskCreatePinnedToCore(
+            gpsTaskWorker,
+            "gpsTask",
+            6144,
+            nullptr,
+            2, // Priority 2
+            &s_taskHandle,
+            0  // Pinned to Core 0
+        );
+    }
     Serial.printf("[GPS] Hardware started at %u baud (pins RX:%d, TX:%d, PWR:%d)\n", s_currentBaud, BOARD_GPS_RX_PIN, BOARD_GPS_TX_PIN, BOARD_POWERON);
     return true;
 }

@@ -8,6 +8,7 @@ public:
     static void init(TFT_eSPI *tft);
     static void draw();
     static void handleTouch(uint16_t x, uint16_t y);
+    static void handleKey(uint8_t bk);
 
     static void drawAbout();
     static void drawAboutLoading(int percent, const String& statusText);
@@ -36,12 +37,14 @@ public:
     static void handleManageAppsTouchMove(uint16_t x, uint16_t y);
     static void handleManageAppsTouchRelease();
     static void handleManageAppsKey(uint8_t bk);
+    static void closeManageApps();
 
     static void drawDefaultHome();
     static void handleDefaultHomeTouch(uint16_t x, uint16_t y);
 
     static void drawPermissions();
     static void handlePermissionsTouch(uint16_t x, uint16_t y);
+    static void closePermissions();
 
     static void drawTimeSettings();
     static void handleTimeTouch(uint16_t x, uint16_t y);
@@ -75,6 +78,7 @@ public:
     static void drawBackup();
     static void handleBackupTouch(uint16_t x, uint16_t y);
     static void feedBackupKeyboard(char c);
+    static void handleBackupKey(uint8_t bk);
 
 private:
     static TFT_eSPI *tftInstance;

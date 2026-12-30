@@ -35,6 +35,10 @@ bool HTTPServerEngine::listen(uint16_t port) {
         stop();
     }
 
+    if (!WiFiManager::startTcpIp()) {
+        Serial.println("[HttpServer] Too little memory for a server");
+        return false;
+    }
     s_port = port;
     s_server = new WiFiServer(s_port);
     s_server->begin();

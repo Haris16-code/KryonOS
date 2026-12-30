@@ -14,6 +14,7 @@
 #include "Runtime/wamr/WAMRRuntime.h"
 #include "Runtime/wamr/kryon-bindings/WAMRBindings.h"
 #include "Kernel/Core/HarixKernel.h"
+#include "Kernel/Screens.h"
 #include "WebServerApp/WebServerAppUI.h"
 #include "Kernel/TimeManager.h"
 #include "Kernel/WiFiManager.h"
@@ -21,6 +22,7 @@
 #include "Launcher/HelpCenterUI.h"
 #include "Settings/TouchDriver.h"
 #include "Kernel/Services/NotificationManager.h"
+#include "Kernel/Services/Network/TLSHelper.h"
 #include "Kernel/Services/KryonCloud/KryonCloudManager.h"
 #include "Kernel/Services/KryonCloud/KryonCloudUI.h"
 #if !defined(KRYONOS_DISABLE_OTA)
@@ -34,36 +36,8 @@
 #include "Hal/Bluetooth/BluetoothEngine.h"
 #include "Hal/GPS/GPSEngine.h"
 
-// Define states
-#define STATE_LAUNCHER 0
-#define STATE_SETTINGS 1
-#define STATE_RUN_APP 2
-#define STATE_INSTALLER 3
-#define STATE_CALIBRATOR 4
-#define STATE_WEB_APP 5
-#define STATE_SETTINGS_WIFI 6
-#define STATE_SETTINGS_ABOUT 7
-#define STATE_SETTINGS_APPS 8
-#define STATE_SETTINGS_TIME 9
-#define STATE_SETTINGS_TIME_MANUAL 10
-#define STATE_UPDATER_BOOT 11
-#define STATE_UPDATER_MANUAL 12
-#define STATE_APP_STORE 13
-#define STATE_HELP_CENTER 14
-#define STATE_SETTINGS_WIFI_SAVED 15
-#define STATE_KRYON_CLOUD 16
-#define STATE_SETTINGS_PERMISSIONS 17
-#define STATE_SETTINGS_DISPLAY 18
-#define STATE_SETTINGS_KEYBOARD 19
-#define STATE_SETTINGS_BATTERY 20
-#define STATE_SETTINGS_CONNECTIONS 21
-#define STATE_SETTINGS_BLUETOOTH 22
-#define STATE_SETTINGS_BACKUP 23
-#define STATE_SETTINGS_GPS 24
-#define STATE_SETTINGS_MANAGE_APPS 25
-#define STATE_SETTINGS_DEFAULT_HOME 26
-
 int currentState = STATE_LAUNCHER;
+int lastState = -1; // To trigger draws on state change
 static bool s_bypassCustomHome = false;
 void kryon_clearCustomHomeBypass() { s_bypassCustomHome = false; }
 
@@ -149,6 +123,7 @@ void setup() {
     initHardware();
     initDisplay();
     TouchDriver::init(&tft);
+    JSBindings::setTFT(&tft); // the settings ask about the home screen through it, also before the first app
 
     int16_t bootCX = tft.width() / 2;
     int16_t bootCY = tft.height() / 2;
@@ -176,15 +151,13 @@ void setup() {
     TimeManager::init();
     
     // Initialize Web Manager (Only if not disabled)
+    TLSHelper::begin();
+    bool wifiConnected = false;
     if (!FileSystem::exists("/local/nowifi.txt")) {
         tft.fillScreen(TFT_BLACK);
         tft.drawString("Connecting WiFi...", bootCX, bootCY, 2);
         Serial.println("DEBUG: Starting WebManager...");
-        if (WebManager::init()) {
-            tft.drawString("WiFi Connected!", bootCX, bootCY - 20, 2);
-            tft.drawString(WebManager::getIPAddress(), bootCX, bootCY + 20, 2);
-            delay(2000);
-        }
+        wifiConnected = WebManager::init();
         Serial.println("DEBUG: WebManager initialized.");
     } else {
         Serial.println("DEBUG: WebManager Disabled by user (RAM Mode).");
@@ -216,6 +189,7 @@ void setup() {
     Serial.println("DEBUG: Scanning Local Apps...");
     tft.fillScreen(TFT_BLACK);
     tft.setTextDatum(MC_DATUM);
+    if (wifiConnected) tft.drawString("WiFi Connected! " + WebManager::getIPAddress(), bootCX, bootCY - 26, 2);
     tft.drawString("Loading Apps...", bootCX, bootCY, 2);
     tft.drawRect(bootCX - 102, bootCY + 30, 204, 14, TFT_WHITE); // Loading bar outline centered
     LauncherUI::scanLocalApps();
@@ -246,7 +220,7 @@ void setup() {
 #endif
     
     // Check for updates & send zero-auth telemetry ping on boot
-    if (currentState == STATE_LAUNCHER && WiFi.status() == WL_CONNECTED) {
+    if (currentState == STATE_LAUNCHER && WiFiManager::hasInternet()) {
 #if !defined(KRYONOS_DISABLE_OTA)
         Serial.println("DEBUG: Checking for updates...");
         if (SettingsUI::checkUpdateSilent()) {
@@ -298,6 +272,7 @@ void setup() {
             delay(80);
         } else {
             LauncherUI::draw();
+            lastState = STATE_LAUNCHER; // it is there, loop() need not draw it again
         }
 #if !defined(KRYONOS_DISABLE_OTA)
     } else if (currentState == STATE_UPDATER_BOOT) {
@@ -306,7 +281,134 @@ void setup() {
     }
 }
 
-int lastState = -1; // To trigger draws on state change
+// The home screen, or the app that the user has chosen instead
+static void drawHome() {
+    String customHome;
+    if (!s_bypassCustomHome && WAMRBindings::resolveHomeLauncherPath(customHome)) {
+        tft.setTextDatum(TL_DATUM);
+        tft.setTextSize(1);
+        tft.setSwapBytes(false);
+        WAMRRuntime::runFile(customHome.c_str(), &tft);
+
+        uint16_t ftx = 0, fty = 0;
+        while (TouchDriver::getTouch(&ftx, &fty)) { delay(10); esp_task_wdt_reset(); }
+
+        String pendingTarget, pendingArgs;
+        if (WAMRBindings::consumePendingLaunch(pendingTarget, pendingArgs)) {
+            tft.setTextDatum(TL_DATUM);
+            tft.setTextSize(1);
+            tft.setSwapBytes(false);
+            tft.fillScreen(TFT_BLACK);
+            if (pendingTarget == "settings" || pendingTarget == "sys.settings") {
+                currentState = STATE_SETTINGS;
+            } else if (pendingTarget == "installer" || pendingTarget == "sys.installer") {
+                currentState = STATE_INSTALLER;
+            } else if (pendingTarget == "appstore" || pendingTarget == "sys.appstore") {
+                currentState = STATE_APP_STORE;
+            } else if (pendingTarget == "kryoncloud" || pendingTarget == "sys.kryoncloud") {
+                currentState = STATE_KRYON_CLOUD;
+            } else if (pendingTarget == "helpcenter" || pendingTarget == "sys.helpcenter") {
+                currentState = STATE_HELP_CENTER;
+            } else if (pendingTarget == "webserver" || pendingTarget == "sys.webserver") {
+                currentState = STATE_WEB_APP;
+            } else {
+                HarixKernel::runFile(pendingTarget.c_str());
+                while (TouchDriver::getTouch(&ftx, &fty)) { delay(10); esp_task_wdt_reset(); }
+                tft.setTextDatum(TL_DATUM);
+                tft.setTextSize(1);
+                tft.setSwapBytes(false);
+                tft.fillScreen(TFT_BLACK);
+                currentState = STATE_LAUNCHER;
+            }
+            lastState = -1;
+            return;
+        } else if (WAMRRuntime::didLastRunFail()) {
+            // Only bypass custom home if it actually crashed/failed to load
+            s_bypassCustomHome = true;
+            tft.setTextDatum(TL_DATUM);
+            tft.setTextSize(1);
+            tft.setSwapBytes(false);
+            LauncherUI::draw();
+        } else {
+            // Re-enter custom launcher cleanly
+            lastState = -1;
+            return;
+        }
+    } else {
+        LauncherUI::draw();
+    }
+}
+
+static void drawKryonCloud() {
+    KryonCloudUI::resetToHome();
+    KryonCloudUI::draw();
+}
+
+#if !defined(KRYONOS_DISABLE_OTA)
+static void drawUpdaterAtStart() { SettingsUI::drawUpdater(true); }
+static void drawUpdater() { SettingsUI::drawUpdater(false); }
+#endif
+
+static void touchApp(uint16_t x, uint16_t y) {
+    if (x >= tft.width() - 45 && y <= 40) currentState = STATE_LAUNCHER; // the top-right "X" button
+}
+
+// A screen: what loop() calls for it. nullptr: it has no use for that.
+struct Screen {
+    int id;
+    bool topBar;                             // SystemTopBar, with clock and battery
+    int parent;                              // where the back key leads
+    void (*draw)();
+    void (*touch)(uint16_t x, uint16_t y);
+    void (*key)(uint8_t key);                // the other keys, and "back" for a screen without parent
+    void (*move)(uint16_t x, uint16_t y);    // a finger that stays on the display
+    void (*release)();                       // and leaves it
+    void (*close)();                         // another screen is shown
+};
+static const int NO_PARENT = -1;
+
+static constexpr Screen SCREENS[] = { // constexpr: it stays in the flash
+    {STATE_LAUNCHER, false, NO_PARENT, drawHome, LauncherUI::handleTouch, LauncherUI::handleKey, LauncherUI::handleTouchMove, LauncherUI::handleTouchRelease},
+    {STATE_RUN_APP, false, STATE_LAUNCHER, nullptr, touchApp},
+    {STATE_CALIBRATOR, false, NO_PARENT, TouchCalibrator::runCalibration},
+    {STATE_INSTALLER, true, NO_PARENT, InstallerUI::draw, InstallerUI::handleTouch, InstallerUI::handleKey, nullptr, nullptr, InstallerUI::close},
+    {STATE_APP_STORE, false, NO_PARENT, AppStoreUI::draw, AppStoreUI::handleTouch, AppStoreUI::handleKey, AppStoreUI::handleTouchMove, AppStoreUI::handleTouchRelease},
+    {STATE_HELP_CENTER, false, NO_PARENT, HelpCenterUI::draw, HelpCenterUI::handleTouch, HelpCenterUI::handleKey},
+    {STATE_KRYON_CLOUD, false, NO_PARENT, drawKryonCloud,
+        KryonCloudUI::handleTouch, KryonCloudUI::handleKey, KryonCloudUI::handleTouchMove, KryonCloudUI::handleTouchRelease},
+    {STATE_WEB_APP, false, STATE_SETTINGS, WebServerAppUI::draw, WebServerAppUI::handleTouch, WebServerAppUI::handleKey},
+    {STATE_SETTINGS, true, STATE_LAUNCHER, SettingsUI::draw, SettingsUI::handleTouch, SettingsUI::handleKey},
+    {STATE_SETTINGS_CONNECTIONS, true, STATE_SETTINGS, SettingsUI::drawConnections, SettingsUI::handleConnectionsTouch},
+    {STATE_SETTINGS_WIFI, true, STATE_SETTINGS_CONNECTIONS, SettingsUI::drawWiFi, SettingsUI::handleWiFiTouch},
+    {STATE_SETTINGS_WIFI_SAVED, false, STATE_SETTINGS_WIFI, SettingsUI::drawSavedNetworks, SettingsUI::handleSavedNetworksTouch},
+    {STATE_SETTINGS_BLUETOOTH, true, STATE_SETTINGS_CONNECTIONS, SettingsUI::drawBluetooth, SettingsUI::handleBluetoothTouch},
+    {STATE_SETTINGS_GPS, true, STATE_SETTINGS_CONNECTIONS, SettingsUI::drawGPSSettings, SettingsUI::handleGPSSettingsTouch},
+    {STATE_SETTINGS_DISPLAY, true, STATE_SETTINGS, SettingsUI::drawDisplay, SettingsUI::handleDisplayTouch},
+    {STATE_SETTINGS_KEYBOARD, true, STATE_SETTINGS, SettingsUI::drawKeyboard, SettingsUI::handleKeyboardTouch},
+    {STATE_SETTINGS_BATTERY, true, STATE_SETTINGS, SettingsUI::drawBattery, SettingsUI::handleBatteryTouch},
+    {STATE_SETTINGS_APPS, false, STATE_SETTINGS, SettingsUI::drawApps, SettingsUI::handleAppsTouch},
+    {STATE_SETTINGS_MANAGE_APPS, false, NO_PARENT, SettingsUI::drawManageApps, SettingsUI::handleManageAppsTouch, SettingsUI::handleManageAppsKey,
+        SettingsUI::handleManageAppsTouchMove, SettingsUI::handleManageAppsTouchRelease, SettingsUI::closeManageApps},
+    {STATE_SETTINGS_DEFAULT_HOME, false, STATE_SETTINGS_APPS, SettingsUI::drawDefaultHome, SettingsUI::handleDefaultHomeTouch},
+    {STATE_SETTINGS_PERMISSIONS, false, STATE_SETTINGS, SettingsUI::drawPermissions, SettingsUI::handlePermissionsTouch,
+        nullptr, nullptr, nullptr, SettingsUI::closePermissions},
+    {STATE_SETTINGS_TIME, false, STATE_SETTINGS, SettingsUI::drawTimeSettings, SettingsUI::handleTimeTouch},
+    {STATE_SETTINGS_TIME_MANUAL, false, STATE_SETTINGS_TIME, SettingsUI::drawTimeManual, SettingsUI::handleTimeManualTouch},
+    {STATE_SETTINGS_BACKUP, true, STATE_SETTINGS, SettingsUI::drawBackup, SettingsUI::handleBackupTouch, SettingsUI::handleBackupKey},
+    {STATE_SETTINGS_ABOUT, false, STATE_SETTINGS, SettingsUI::drawAbout, SettingsUI::handleAboutTouch},
+#if !defined(KRYONOS_DISABLE_OTA)
+    {STATE_UPDATER_BOOT, false, STATE_LAUNCHER, drawUpdaterAtStart, SettingsUI::handleUpdaterTouch},
+    {STATE_UPDATER_MANUAL, false, STATE_SETTINGS, drawUpdater, SettingsUI::handleUpdaterTouch},
+#endif
+};
+
+static const Screen& shownScreen() {
+    for (const Screen& screen : SCREENS) {
+        if (screen.id == currentState) return screen;
+    }
+    static constexpr Screen NOTHING = {-1, false, STATE_LAUNCHER};
+    return NOTHING;
+}
 
 static void handleHardwareNavigation(BoardKey bk) {
     if (bk == BOARD_KEY_NONE) return;
@@ -320,103 +422,10 @@ static void handleHardwareNavigation(BoardKey bk) {
         return;
     }
 
-    int16_t sw = tft.width();
-    int16_t sh = tft.height();
-    int footerH = 30;
-    int footerY = sh - footerH - 5;
-    int midFooterY = footerY + footerH / 2;
-
-    if (currentState == STATE_LAUNCHER) {
-        LauncherUI::handleKey((uint8_t)bk);
-    } else if (currentState == STATE_SETTINGS) {
-        if (bk == BOARD_KEY_ESC || bk == BOARD_KEY_BACK || bk == BOARD_KEY_DEL) {
-            currentState = STATE_LAUNCHER;
-        } else if (bk == BOARD_KEY_UP || bk == BOARD_KEY_DOWN || bk == BOARD_KEY_LEFT || bk == BOARD_KEY_RIGHT || bk == BOARD_KEY_ENTER) {
-            static int s_settingsSel = 0;
-            const int TOTAL_SETTINGS_ITEMS = 10;
-            if (bk == BOARD_KEY_UP) {
-                if (s_settingsSel >= 2) s_settingsSel -= 2;
-                else if (s_settingsSel > 0) s_settingsSel--;
-            } else if (bk == BOARD_KEY_DOWN) {
-                if (s_settingsSel + 2 < TOTAL_SETTINGS_ITEMS) s_settingsSel += 2;
-                else if (s_settingsSel < TOTAL_SETTINGS_ITEMS - 1) s_settingsSel++;
-            } else if (bk == BOARD_KEY_LEFT) {
-                if (s_settingsSel > 0) s_settingsSel--;
-            } else if (bk == BOARD_KEY_RIGHT) {
-                if (s_settingsSel < TOTAL_SETTINGS_ITEMS - 1) s_settingsSel++;
-            } else if (bk == BOARD_KEY_ENTER) {
-                int btnW = (sw - 32) / 2;
-                int col0X = 10 + btnW / 2;
-                int col1X = 10 + btnW + 12 + btnW / 2;
-                int btnH = (sh < 280) ? 26 : 34;
-                int rowGap = (sh < 280) ? 5 : 8;
-                int yStart = (sh < 280) ? 40 : 42;
-                int r = s_settingsSel / 2;
-                int c = s_settingsSel % 2;
-                int yPos = yStart + r * (btnH + rowGap) + btnH / 2;
-                int xPos = (c == 0) ? col0X : col1X;
-                SettingsUI::handleTouch(xPos, yPos);
-            }
-        }
-    } else if (currentState == STATE_APP_STORE) {
-        AppStoreUI::handleKey((uint8_t)bk);
-    } else if (currentState == STATE_INSTALLER) {
-        int colW = (sw - 10) / 4;
-        if (bk == BOARD_KEY_UP) {
-            InstallerUI::handleTouch(5 + colW / 2, midFooterY);
-        } else if (bk == BOARD_KEY_DOWN) {
-            InstallerUI::handleTouch(5 + colW + colW / 2, midFooterY);
-        } else if (bk == BOARD_KEY_ENTER) {
-            InstallerUI::handleTouch(5 + 2 * colW + colW / 2, midFooterY);
-        } else if (bk == BOARD_KEY_ESC || bk == BOARD_KEY_BACK || bk == BOARD_KEY_DEL) {
-            InstallerUI::handleTouch(5 + 3 * colW + colW / 2, midFooterY);
-        }
-    } else if (currentState == STATE_HELP_CENTER) {
-        if (bk == BOARD_KEY_UP) {
-            HelpCenterUI::handleTouch(sw / 2, 70);
-        } else if (bk == BOARD_KEY_DOWN) {
-            HelpCenterUI::handleTouch(sw / 2, 150);
-        } else if (bk == BOARD_KEY_ESC || bk == BOARD_KEY_BACK || bk == BOARD_KEY_DEL) {
-            HelpCenterUI::handleTouch(sw - 20, midFooterY);
-        }
-    } else if (currentState == STATE_WEB_APP) {
-        if (bk == BOARD_KEY_ESC || bk == BOARD_KEY_BACK || bk == BOARD_KEY_DEL) {
-            currentState = STATE_SETTINGS;
-        } else if (bk == BOARD_KEY_ENTER) {
-            WebServerAppUI::handleTouch(sw / 2, 135);
-        }
-    } else if (currentState == STATE_KRYON_CLOUD) {
-        KryonCloudUI::handleKey((uint8_t)bk);
-    } else if (currentState == STATE_SETTINGS_CONNECTIONS) {
-        if (bk == BOARD_KEY_ESC || bk == BOARD_KEY_BACK || bk == BOARD_KEY_DEL) {
-            currentState = STATE_SETTINGS;
-        }
-    } else if (currentState == STATE_SETTINGS_BLUETOOTH || currentState == STATE_SETTINGS_WIFI || currentState == STATE_SETTINGS_GPS) {
-        if (bk == BOARD_KEY_ESC || bk == BOARD_KEY_BACK || bk == BOARD_KEY_DEL) {
-            currentState = STATE_SETTINGS_CONNECTIONS;
-        }
-    } else if (currentState == STATE_SETTINGS_BACKUP) {
-        if (bk == BOARD_KEY_ESC || bk == BOARD_KEY_BACK || bk == BOARD_KEY_DEL) {
-            currentState = STATE_SETTINGS;
-        } else if (bk == BOARD_KEY_UP) {
-            SettingsUI::feedBackupKeyboard('w');
-        } else if (bk == BOARD_KEY_DOWN) {
-            SettingsUI::feedBackupKeyboard('s');
-        } else if (bk == BOARD_KEY_ENTER) {
-            SettingsUI::feedBackupKeyboard(13);
-        }
-    } else if (currentState == STATE_SETTINGS_MANAGE_APPS) {
-        SettingsUI::handleManageAppsKey((uint8_t)bk);
-    } else if ((currentState >= STATE_SETTINGS_ABOUT && currentState <= STATE_SETTINGS_TIME_MANUAL) ||
-               (currentState >= STATE_SETTINGS_DISPLAY && currentState <= STATE_SETTINGS_BATTERY)) {
-        if (bk == BOARD_KEY_ESC || bk == BOARD_KEY_BACK || bk == BOARD_KEY_DEL) {
-            currentState = STATE_SETTINGS;
-        }
-    } else if (currentState == STATE_RUN_APP) {
-        if (bk == BOARD_KEY_ESC || bk == BOARD_KEY_BACK) {
-            currentState = STATE_LAUNCHER;
-        }
-    }
+    const Screen& screen = shownScreen();
+    const bool back = (bk == BOARD_KEY_ESC || bk == BOARD_KEY_BACK || bk == BOARD_KEY_DEL);
+    if (back && screen.parent != NO_PARENT) currentState = screen.parent;
+    else if (screen.key) screen.key((uint8_t)bk);
 }
 
 void loop() {
@@ -427,99 +436,14 @@ void loop() {
         if (currentState != STATE_RUN_APP) {
             tft.fillScreen(TFT_BLACK); // Completely wipe screen when changing states!
         }
-        int oldState = currentState;
-        if (currentState == STATE_LAUNCHER) {
-            String customHome;
-            if (!s_bypassCustomHome && WAMRBindings::resolveHomeLauncherPath(customHome)) {
-                tft.setTextDatum(TL_DATUM);
-                tft.setTextSize(1);
-                tft.setSwapBytes(false);
-                WAMRRuntime::runFile(customHome.c_str(), &tft);
-
-                uint16_t ftx = 0, fty = 0;
-                while (TouchDriver::getTouch(&ftx, &fty)) { delay(10); esp_task_wdt_reset(); }
-
-                String pendingTarget, pendingArgs;
-                if (WAMRBindings::consumePendingLaunch(pendingTarget, pendingArgs)) {
-                    tft.setTextDatum(TL_DATUM);
-                    tft.setTextSize(1);
-                    tft.setSwapBytes(false);
-                    tft.fillScreen(TFT_BLACK);
-                    if (pendingTarget == "settings" || pendingTarget == "sys.settings") {
-                        currentState = STATE_SETTINGS;
-                    } else if (pendingTarget == "installer" || pendingTarget == "sys.installer") {
-                        currentState = STATE_INSTALLER;
-                    } else if (pendingTarget == "appstore" || pendingTarget == "sys.appstore") {
-                        currentState = STATE_APP_STORE;
-                    } else if (pendingTarget == "kryoncloud" || pendingTarget == "sys.kryoncloud") {
-                        currentState = STATE_KRYON_CLOUD;
-                    } else if (pendingTarget == "helpcenter" || pendingTarget == "sys.helpcenter") {
-                        currentState = STATE_HELP_CENTER;
-                    } else if (pendingTarget == "webserver" || pendingTarget == "sys.webserver") {
-                        currentState = STATE_WEB_APP;
-                    } else {
-                        HarixKernel::runFile(pendingTarget.c_str());
-                        while (TouchDriver::getTouch(&ftx, &fty)) { delay(10); esp_task_wdt_reset(); }
-                        tft.setTextDatum(TL_DATUM);
-                        tft.setTextSize(1);
-                        tft.setSwapBytes(false);
-                        tft.fillScreen(TFT_BLACK);
-                        currentState = STATE_LAUNCHER;
-                    }
-                    lastState = -1;
-                    return;
-                } else if (WAMRRuntime::didLastRunFail()) {
-                    // Only bypass custom home if it actually crashed/failed to load
-                    s_bypassCustomHome = true;
-                    tft.setTextDatum(TL_DATUM);
-                    tft.setTextSize(1);
-                    tft.setSwapBytes(false);
-                    LauncherUI::draw();
-                } else {
-                    // Re-enter custom launcher cleanly
-                    lastState = -1;
-                    return;
-                }
-            } else {
-                LauncherUI::draw();
-            }
+        for (const Screen& other : SCREENS) {
+            if (other.close && other.id != currentState) other.close();
         }
-        else if (currentState == STATE_SETTINGS) SettingsUI::draw();
-        else if (currentState == STATE_INSTALLER) InstallerUI::draw();
-        else if (currentState == STATE_CALIBRATOR) TouchCalibrator::runCalibration();
-        else if (currentState == STATE_WEB_APP) WebServerAppUI::draw();
-        else if (currentState == STATE_SETTINGS_CONNECTIONS) SettingsUI::drawConnections();
-        else if (currentState == STATE_SETTINGS_BLUETOOTH) SettingsUI::drawBluetooth();
-        else if (currentState == STATE_SETTINGS_GPS) SettingsUI::drawGPSSettings();
-        else if (currentState == STATE_SETTINGS_ABOUT) SettingsUI::drawAbout();
-        else if (currentState == STATE_SETTINGS_WIFI) SettingsUI::drawWiFi();
-        else if (currentState == STATE_SETTINGS_WIFI_SAVED) SettingsUI::drawSavedNetworks();
-        else if (currentState == STATE_SETTINGS_APPS) SettingsUI::drawApps();
-        else if (currentState == STATE_SETTINGS_MANAGE_APPS) SettingsUI::drawManageApps();
-        else if (currentState == STATE_SETTINGS_DEFAULT_HOME) SettingsUI::drawDefaultHome();
-        else if (currentState == STATE_SETTINGS_PERMISSIONS) SettingsUI::drawPermissions();
-        else if (currentState == STATE_SETTINGS_DISPLAY) SettingsUI::drawDisplay();
-        else if (currentState == STATE_SETTINGS_KEYBOARD) SettingsUI::drawKeyboard();
-        else if (currentState == STATE_SETTINGS_BATTERY) SettingsUI::drawBattery();
-        else if (currentState == STATE_SETTINGS_BACKUP) SettingsUI::drawBackup();
-        else if (currentState == STATE_SETTINGS_TIME) SettingsUI::drawTimeSettings();
-        else if (currentState == STATE_SETTINGS_TIME_MANUAL) SettingsUI::drawTimeManual();
-#if !defined(KRYONOS_DISABLE_OTA)
-        else if (currentState == STATE_UPDATER_BOOT) SettingsUI::drawUpdater(true);
-        else if (currentState == STATE_UPDATER_MANUAL) SettingsUI::drawUpdater(false);
-#endif
-        else if (currentState == STATE_APP_STORE) AppStoreUI::draw();
-        else if (currentState == STATE_HELP_CENTER) HelpCenterUI::draw();
-        else if (currentState == STATE_KRYON_CLOUD) {
-            KryonCloudUI::resetToHome();
-            KryonCloudUI::draw();
-        }
-        
-        // If state changed during drawing, don't set lastState to oldState
-        if (currentState == oldState) {
-            lastState = currentState;
-        } else {
-            lastState = -1; // Force next iteration to draw the new state
+        lastState = currentState;
+        if (shownScreen().draw) shownScreen().draw();
+        if (currentState != lastState) { // it leads to another screen, or wants to be drawn again: that comes first
+            lastState = -1;
+            return;
         }
     }
 
@@ -545,13 +469,7 @@ void loop() {
         s_lastHeaderTickMs = millis();
 
         // Update real-time clock and battery status ONLY in views that draw SystemTopBar
-        bool hasSystemTopBar = (currentState == STATE_SETTINGS ||
-                                currentState == STATE_INSTALLER || currentState == STATE_SETTINGS_WIFI ||
-                                currentState == STATE_SETTINGS_DISPLAY || currentState == STATE_SETTINGS_KEYBOARD ||
-                                currentState == STATE_SETTINGS_BATTERY || currentState == STATE_SETTINGS_CONNECTIONS ||
-                                currentState == STATE_SETTINGS_BLUETOOTH || currentState == STATE_SETTINGS_BACKUP ||
-                                currentState == STATE_SETTINGS_GPS);
-        if (hasSystemTopBar && !s_isDisplaySleeping) {
+        if (shownScreen().topBar && !s_isDisplaySleeping) {
             updateSystemTopBarRealTime(&tft);
         } else if (currentState == STATE_LAUNCHER && !s_isDisplaySleeping) {
             LauncherUI::updateStatusBar();
@@ -602,6 +520,7 @@ void loop() {
             return;
         }
 
+        const Screen& screen = shownScreen();
         bool processNow = false;
         
         if (!wasTouched) {
@@ -619,83 +538,13 @@ void loop() {
         }
         
         if (processNow) {
-            if (currentState == STATE_LAUNCHER) {
-                LauncherUI::handleTouch(x, y);
-            } else if (currentState == STATE_SETTINGS) {
-                SettingsUI::handleTouch(x, y);
-            } else if (currentState == STATE_SETTINGS_CONNECTIONS) {
-                SettingsUI::handleConnectionsTouch(x, y);
-            } else if (currentState == STATE_SETTINGS_BLUETOOTH) {
-                SettingsUI::handleBluetoothTouch(x, y);
-            } else if (currentState == STATE_SETTINGS_GPS) {
-                SettingsUI::handleGPSSettingsTouch(x, y);
-            } else if (currentState == STATE_INSTALLER) {
-                InstallerUI::handleTouch(x, y);
-            } else if (currentState == STATE_WEB_APP) {
-                WebServerAppUI::handleTouch(x, y);
-            } else if (currentState == STATE_SETTINGS_ABOUT) {
-                SettingsUI::handleAboutTouch(x, y);
-            } else if (currentState == STATE_SETTINGS_WIFI) {
-                SettingsUI::handleWiFiTouch(x, y);
-            } else if (currentState == STATE_SETTINGS_WIFI_SAVED) {
-                SettingsUI::handleSavedNetworksTouch(x, y);
-            } else if (currentState == STATE_SETTINGS_APPS) {
-                SettingsUI::handleAppsTouch(x, y);
-            } else if (currentState == STATE_SETTINGS_MANAGE_APPS) {
-                SettingsUI::handleManageAppsTouch(x, y);
-            } else if (currentState == STATE_SETTINGS_DEFAULT_HOME) {
-                SettingsUI::handleDefaultHomeTouch(x, y);
-            } else if (currentState == STATE_SETTINGS_PERMISSIONS) {
-                SettingsUI::handlePermissionsTouch(x, y);
-            } else if (currentState == STATE_SETTINGS_DISPLAY) {
-                SettingsUI::handleDisplayTouch(x, y);
-            } else if (currentState == STATE_SETTINGS_KEYBOARD) {
-                SettingsUI::handleKeyboardTouch(x, y);
-            } else if (currentState == STATE_SETTINGS_BATTERY) {
-                SettingsUI::handleBatteryTouch(x, y);
-            } else if (currentState == STATE_SETTINGS_BACKUP) {
-                SettingsUI::handleBackupTouch(x, y);
-            } else if (currentState == STATE_SETTINGS_TIME) {
-                SettingsUI::handleTimeTouch(x, y);
-            } else if (currentState == STATE_SETTINGS_TIME_MANUAL) {
-                SettingsUI::handleTimeManualTouch(x, y);
-#if !defined(KRYONOS_DISABLE_OTA)
-            } else if (currentState == STATE_UPDATER_BOOT || currentState == STATE_UPDATER_MANUAL) {
-                SettingsUI::handleUpdaterTouch(x, y);
-#endif
-            } else if (currentState == STATE_APP_STORE) {
-                AppStoreUI::handleTouch(x, y);
-            } else if (currentState == STATE_HELP_CENTER) {
-                HelpCenterUI::handleTouch(x, y);
-            } else if (currentState == STATE_KRYON_CLOUD) {
-                KryonCloudUI::handleTouch(x, y);
-            } else if (currentState == STATE_RUN_APP) {
-                // Check if user touched the top-right "X" button
-                int16_t exitBtnX = tft.width() - 45;
-                if (x >= exitBtnX && y <= 40) {
-                    currentState = STATE_LAUNCHER; // Exit app
-                }
-            }
-        } else if (currentState == STATE_LAUNCHER) {
-            LauncherUI::handleTouchMove(x, y);
-        } else if (currentState == STATE_APP_STORE) {
-            AppStoreUI::handleTouchMove(x, y);
-        } else if (currentState == STATE_SETTINGS_MANAGE_APPS) {
-            SettingsUI::handleManageAppsTouchMove(x, y);
-        } else if (currentState == STATE_KRYON_CLOUD) {
-            KryonCloudUI::handleTouchMove(x, y);
+            if (screen.touch) screen.touch(x, y);
+        } else if (screen.move) {
+            screen.move(x, y);
         }
         wasTouched = true;
     } else {
-        if (wasTouched && currentState == STATE_LAUNCHER) {
-            LauncherUI::handleTouchRelease();
-        } else if (wasTouched && currentState == STATE_APP_STORE) {
-            AppStoreUI::handleTouchRelease();
-        } else if (wasTouched && currentState == STATE_SETTINGS_MANAGE_APPS) {
-            SettingsUI::handleManageAppsTouchRelease();
-        } else if (wasTouched && currentState == STATE_KRYON_CLOUD) {
-            KryonCloudUI::handleTouchRelease();
-        }
+        if (wasTouched && shownScreen().release) shownScreen().release();
         wasTouched = false;
     }
 

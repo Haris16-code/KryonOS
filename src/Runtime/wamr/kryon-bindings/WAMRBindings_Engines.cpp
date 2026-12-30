@@ -9,10 +9,6 @@
 #endif
 #include "../../../Emulator/KryonEmuEngine.h"
 
-void wamr_engines_cleanup() {
-    KryonEmu::KryonEmuEngine::getInstance().unload();
-}
-
 // ============================================================================
 // Bluetooth (BluetoothEngine - Central, GATT, Advertiser, HID Keyboard)
 // ============================================================================
@@ -189,14 +185,12 @@ static int32_t w_emu_load(wasm_exec_env_t env, uint32_t core_off, uint32_t rom_o
     const char* raw = wamr_get_str(env, rom_off);
     String p;
     if (!core || !raw || !WAMRBindings::checkSandboxPath(raw, p)) return 0;
-    KryonEmu::KryonEmuEngine::getInstance().init(WAMRBindings::getTFT());
     return KryonEmu::KryonEmuEngine::getInstance().load(core, p.c_str()) ? 1 : 0;
 }
 static int32_t w_emu_loadBuffer(wasm_exec_env_t env, uint32_t core_off, uint32_t buf_off, uint32_t len) {
     const char* core = wamr_get_str(env, core_off);
     const uint8_t* ptr = (const uint8_t*)wamr_get_ptr(env, buf_off, len);
     if (!core || !ptr) return 0;
-    KryonEmu::KryonEmuEngine::getInstance().init(WAMRBindings::getTFT());
     return KryonEmu::KryonEmuEngine::getInstance().loadBuffer(core, ptr, len) ? 1 : 0;
 }
 static void    w_emu_unload(wasm_exec_env_t env)   { (void)env; KryonEmu::KryonEmuEngine::getInstance().unload(); }
@@ -268,7 +262,6 @@ static int32_t w_emu_loadWithOptions(wasm_exec_env_t env, uint32_t core_off, uin
     const char* opt = opt_off ? wamr_get_str(env, opt_off) : nullptr;
     String p;
     if (!core || !raw || !WAMRBindings::checkSandboxPath(raw, p)) return 0;
-    KryonEmu::KryonEmuEngine::getInstance().init(WAMRBindings::getTFT());
     return KryonEmu::KryonEmuEngine::getInstance().load(core, p.c_str(), opt) ? 1 : 0;
 }
 static int32_t w_emu_loadBufferWithOptions(wasm_exec_env_t env, uint32_t core_off, uint32_t buf_off, uint32_t len, uint32_t opt_off) {
@@ -276,7 +269,6 @@ static int32_t w_emu_loadBufferWithOptions(wasm_exec_env_t env, uint32_t core_of
     const uint8_t* ptr = (const uint8_t*)wamr_get_ptr(env, buf_off, len);
     const char* opt = opt_off ? wamr_get_str(env, opt_off) : nullptr;
     if (!core || !ptr) return 0;
-    KryonEmu::KryonEmuEngine::getInstance().init(WAMRBindings::getTFT());
     return KryonEmu::KryonEmuEngine::getInstance().loadBuffer(core, ptr, len, opt) ? 1 : 0;
 }
 static void w_emu_setPointer(wasm_exec_env_t env, int32_t x, int32_t y, int32_t pressed) {

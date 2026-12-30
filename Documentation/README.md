@@ -33,3 +33,4 @@ Documentation hub for on-device neural networks, model architectures, and traini
 ### 3. Hardware & Architecture
 * **[ESP32-S3 N16R8 Hardware Guide (ESP32_S3_N16R8_Guide.md)](./ESP32_S3_N16R8_Guide.md)**: Pinout configurations, Octal SPI PSRAM setup, LittleFS partitioning, and DMA display configuration.
 * **[Hardware Architecture (Hardware_Architecture.md)](./Hardware_Architecture.md)**: Dual-core architecture, memory hierarchy, bus topology, peripheral interfaces, and support for LilyGO T-Deck Plus, M5Stack Cardputer, CYD, and T-HMI.
+* **[Architecture: Rules and Proposals (Architecture_Proposals.md)](./Architecture_Proposals.md)**: The rules that the code follows for memory, screens, frames and files, and proposals for what could come next.

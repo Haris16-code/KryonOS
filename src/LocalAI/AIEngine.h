@@ -10,6 +10,7 @@
 #include "Runners/TextRunner.h"
 #include "Runners/ImageRunner.h"
 #include "../Runtime/duktape.h"
+#include "../Kernel/Core/InternalMemory.h"
 
 namespace LocalAI {
 
@@ -38,9 +39,11 @@ struct InferenceParams {
     int y;
 };
 
-class AIEngine {
+class AIEngine : public InInternalMemory {
 public:
-    static AIEngine& getInstance();
+    static AIEngine& getInstance(); // creates it
+    static bool isUsed() { return s_instance != nullptr; }
+    static void release();          // the app has ended
 
     bool init();
     bool loadModel(const String& filePath);
@@ -73,6 +76,7 @@ private:
     AIEngine();
     ~AIEngine();
 
+    static AIEngine* s_instance;
     static void workerTask(void* param);
     void runWorker();
 

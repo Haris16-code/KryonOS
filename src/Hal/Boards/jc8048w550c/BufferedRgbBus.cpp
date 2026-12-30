@@ -4,6 +4,7 @@
 #include <esp_heap_caps.h>
 #include <esp_intr_alloc.h>
 #include <esp_private/gdma.h>
+#include <esp_system.h>
 #include <soc/gdma_channel.h>
 #include <soc/gdma_struct.h>
 #include <hal/gdma_ll.h>
@@ -83,6 +84,14 @@ void IRAM_ATTR BufferedRgbBus::onTransferDone(void *) {
         s_bus.wanted = -1;
     }
     copy.int_ena.in_suc_eof = (s_bus.wanted >= 0);
+}
+
+// Before a restart: no new copy starts, and the last one gets the time to end. The restart also resets the controller of the
+// PSRAM. In the middle of a copy, the chip would then stand still until a watchdog resets it a second later.
+static void stopCopying(void) {
+    GDMA.channel[s_bus.lcdChannel].out.int_ena.val = 0;
+    GDMA.channel[s_bus.copyChannel].in.int_ena.val = 0;
+    delay(2);
 }
 
 // Links descriptors over a block of memory. The last one of the block gets the end mark.
@@ -211,6 +220,7 @@ bool BufferedRgbBus::init(void) {
     LCD_CAM.lc_dma_int_clr.val = 0xFFFFFFFF;
     LCD_CAM.lcd_user.lcd_update = 1;
     LCD_CAM.lcd_user.lcd_start = 1;
+    esp_register_shutdown_handler(stopCopying);
     return true;
 }
 

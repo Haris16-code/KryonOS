@@ -1,17 +1,15 @@
 #include "InstallerUI.h"
 #include "../FileSystem/FileSystem.h"
 #include "../Kernel/Core/HarixKernel.h"
+#include "../Kernel/Screens.h"
 #include "LauncherUI.h"
 #include "../Hal/Boards/Board.h"
 #include "../Settings/TouchDriver.h"
 #include <ArduinoJson.h>
 #include <esp_task_wdt.h>
 
-// External state variable
-extern int currentState;
-
 TFT_eSPI *InstallerUI::tftInstance = nullptr;
-FileEntry InstallerUI::files[200];
+FileEntry* InstallerUI::files = nullptr;
 int InstallerUI::fileCount = 0;
 String InstallerUI::currentPath = "/";
 String InstallerUI::autoInstallPath = "";
@@ -20,8 +18,8 @@ int InstallerUI::scrollOffset = 0;
 int InstallerUI::selectedIndex = 0;
 String InstallerUI::selectedFile = "";
 bool InstallerUI::showActionDialog = false;
-String InstallerUI::displayNames[200];
-bool InstallerUI::isAppPackage[200];
+String* InstallerUI::displayNames = nullptr;
+bool* InstallerUI::isAppPackage = nullptr;
 
 static int installState = 0; // 0=None, 1=OverwritePrompt, 2=Result, 3=AppInfo, 4=Installing, 5=PermissionReview
 static bool installResultOk = false;
@@ -165,9 +163,25 @@ AppMetadata InstallerUI::parseAppJson(const String& folderPath) {
 static bool needsRescan = true;
 static String lastScannedPath = "";
 
+void InstallerUI::close() {
+    delete[] files;
+    delete[] displayNames;
+    delete[] isAppPackage;
+    files = nullptr;
+    displayNames = nullptr;
+    isAppPackage = nullptr;
+    fileCount = 0;
+    needsRescan = true;
+}
+
 void InstallerUI::scanSD() {
     if (!needsRescan && currentPath == lastScannedPath) return;
     
+    if (!files) {
+        files = new FileEntry[MAX_FILES];
+        displayNames = new String[MAX_FILES];
+        isAppPackage = new bool[MAX_FILES]();
+    }
     needsRescan = false;
     lastScannedPath = currentPath;
     if (currentPath == "/") {
@@ -187,7 +201,7 @@ void InstallerUI::scanSD() {
             isAppPackage[i] = false;
         }
     } else {
-        fileCount = FileSystem::listDirectory(currentPath.c_str(), files, 200);
+        fileCount = FileSystem::listDirectory(currentPath.c_str(), files, MAX_FILES);
         
         if (fileCount > 0) {
             int sw = tftInstance->width();
@@ -927,8 +941,7 @@ void InstallerUI::handleTouch(uint16_t x, uint16_t y) {
                         FileSystem::deleteFile((selectedFile + "main.wasm").c_str());
                         FileSystem::deleteFile((selectedFile + "main.aot").c_str());
                         FileSystem::rmdir(selectedFile.c_str());
-                        extern int currentState;
-                        currentState = 13;
+                        currentState = STATE_APP_STORE;
                     } else {
                         drawFileList();
                     }
@@ -950,8 +963,7 @@ void InstallerUI::handleTouch(uint16_t x, uint16_t y) {
                 showActionDialog = false;
                 tftInstance->fillScreen(TFT_BLACK);
                 if (selectedFile.indexOf("tmp_download") != -1) {
-                    extern int currentState;
-                    currentState = 13;
+                    currentState = STATE_APP_STORE;
                 } else {
                     drawFileList();
                 }
@@ -997,8 +1009,7 @@ void InstallerUI::handleTouch(uint16_t x, uint16_t y) {
                         FileSystem::deleteFile((selectedFile + "main.wasm").c_str());
                         FileSystem::deleteFile((selectedFile + "main.aot").c_str());
                         FileSystem::rmdir(selectedFile.c_str());
-                        extern int currentState;
-                        currentState = 13; // Return to App Store instead of staying in Installer
+                        currentState = STATE_APP_STORE; // Return to App Store instead of staying in Installer
                     } else {
                         drawFileList();
                     }
@@ -1047,8 +1058,7 @@ void InstallerUI::handleTouch(uint16_t x, uint16_t y) {
                         FileSystem::deleteFile((selectedFile + "main.wasm").c_str());
                         FileSystem::deleteFile((selectedFile + "main.aot").c_str());
                         FileSystem::rmdir(selectedFile.c_str());
-                        extern int currentState;
-                        currentState = 13;
+                        currentState = STATE_APP_STORE;
                     } else {
                         drawFileList();
                     }
@@ -1075,8 +1085,7 @@ void InstallerUI::handleTouch(uint16_t x, uint16_t y) {
                 if (x >= btnRunX && x <= btnRunX + btnW) { // Run clicked
                     Serial.println("Running from SD: " + selectedFile);
                     
-                    extern int currentState;
-                    currentState = 2; // STATE_RUN_APP
+                    currentState = STATE_RUN_APP;
                     showActionDialog = false;
                     
                     tftInstance->fillScreen(TFT_BLACK);
@@ -1085,10 +1094,9 @@ void InstallerUI::handleTouch(uint16_t x, uint16_t y) {
                     HarixKernel::runFile(selectedFile.c_str());
 
                     if (HarixKernel::consumeExplicitExit()) {
-                        extern int lastState;
                         uint16_t ftx = 0, fty = 0;
                         while (TouchDriver::getTouch(&ftx, &fty)) { delay(10); esp_task_wdt_reset(); }
-                        currentState = 3; // STATE_INSTALLER
+                        currentState = STATE_INSTALLER;
                         lastState = -1;
                     } else {
                         tftInstance->fillRoundRect(sw - 40, 0, 40, 30, 5, TFT_RED);
@@ -1357,7 +1365,7 @@ void InstallerUI::handleTouch(uint16_t x, uint16_t y) {
     // Footer Buttons
     if (y >= footerY) {
         if (x < 5 + colW) { // ESC (BACK)
-            currentState = 0;
+            currentState = STATE_LAUNCHER;
             needsRescan = true;
             return;
         } else if (x >= 5 + colW && x < 5 + 2 * colW) { // UP
@@ -1393,8 +1401,37 @@ void InstallerUI::handleTouch(uint16_t x, uint16_t y) {
     
     // Quick jump back to launcher if pressing header
     if (y < 40) {
-        currentState = 0; // Back to launcher
+        currentState = STATE_LAUNCHER;
         needsRescan = true;
         return;
     }
+}
+
+void InstallerUI::handleKey(uint8_t key) { // touches the button that belongs to the key
+    const int w = tftInstance->width();
+    const int h = tftInstance->height();
+    const bool back = (key == BOARD_KEY_ESC || key == BOARD_KEY_BACK || key == BOARD_KEY_DEL);
+    const bool enter = (key == BOARD_KEY_ENTER);
+
+    if (showActionDialog) { // its buttons are in one row: Enter takes the first one, back the last one
+        const int boxW = min(280, w - 24);
+        int boxH = min(170, h - 36);
+        if (installState == 2) boxH = min(200, h - 36);
+        else if (installState == 3 || installState == 5) boxH = min(220, h - 20);
+        const int y = (h + boxH) / 2 - 30;
+        if (installState == 2) {
+            if (enter || back) handleTouch(w / 2, y); // the only one is "OK"
+        } else if (enter) {
+            handleTouch((w - boxW) / 2 + 30, y);
+        } else if (back) {
+            handleTouch((w + boxW) / 2 - 30, y);
+        }
+        return;
+    }
+
+    const int column = (w - 10) / 4; // UP, DN, SEL and BACK at the bottom
+    if (key == BOARD_KEY_UP) handleTouch(5 + column / 2, h - 20);
+    else if (key == BOARD_KEY_DOWN) handleTouch(5 + column + column / 2, h - 20);
+    else if (enter) handleTouch(5 + 2 * column + column / 2, h - 20);
+    else if (back) handleTouch(5 + 3 * column + column / 2, h - 20);
 }

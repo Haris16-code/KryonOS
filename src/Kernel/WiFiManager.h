@@ -25,6 +25,7 @@ public:
     static bool isEnabled();
     static void setEnabled(bool enable);
     static bool isConnected();
+    static bool startTcpIp(); // before a socket is opened, WiFi or not. false: too little memory
     static bool hasInternet();
     static bool checkInternetConnectivity(uint32_t timeoutMs = 3000);
     static String getSSID();
@@ -41,6 +42,8 @@ public:
     
     static bool connectTo(const String& ssid, const String& password, uint32_t timeoutMs = 8000);
     static bool smartAutoConnect();
+    static int scanNetworks(bool async); // like WiFi.scanNetworks(async): WiFi.scanComplete() and WiFi.SSID() have the result
+    static bool isOpenNetwork(int index); // whether a network in that result can be joined without a password
     static void backgroundLoop();
 
     static void autoMigrateLegacyCredentials();

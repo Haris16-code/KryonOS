@@ -1,8 +1,9 @@
 #include "HarixKernel.h"
+#include "ErrorPage.h"
+#include "../../Runtime/AppResources.h"
 #include "../../Runtime/JSBindings.h"
 #include "../../Runtime/wamr/WAMRRuntime.h"
 #include "../../FileSystem/FileSystem.h"
-#include "../../Settings/TouchDriver.h"
 #include "../../Hal/Microphone/Microphone.h"
 #include "../Services/NotificationManager.h"
 #include "../Services/IPCManager.h"
@@ -96,6 +97,20 @@ static void my_free(void *udata, void *ptr) {
     }
 }
 
+// Every call within a call takes some of the stack: a function that calls itself without an end, deeply nested data in
+// JSON.parse(), a long text for a regular expression. The engine asks this before, and the app gets a RangeError in time.
+//
+// Two things are left to do in the engines themselves:
+// - Duktape's compiler does not ask, so a source text with thousands of nested brackets still uses up the stack. A call of
+//   duk_native_stack_check() is missing in duk__comp_recursion_increase().
+// - WAMR has such a check in every function of a compiled app (.aot), but it does not know where the stack ends. That is what
+//   wasm_runtime_set_native_stack_boundary() is for.
+extern "C" int kryon_isStackLow() {
+    static const int RESERVE = 4096; // for the function that is called, and for the message about the error
+    const uint8_t here = 0;
+    return &here - pxTaskGetStackStart(nullptr) < RESERVE;
+}
+
 static void printToAllSerials(const String& str) {
     Serial.print(str);
     Serial.flush();
@@ -113,32 +128,11 @@ static void my_fatal(void *udata, const char *msg) {
     errStr += "\n================================================================================\n";
     printToAllSerials(errStr);
     
-    if (HarixKernel::tftInstance) {
-        HarixKernel::tftInstance->fillScreen(TFT_RED);
-        HarixKernel::tftInstance->setTextColor(TFT_WHITE, TFT_RED);
-        HarixKernel::tftInstance->drawString("Out Of Ram Error", 10, 20, 4);
-        HarixKernel::tftInstance->drawString("Please turn off WiFi in", 10, 60, 2);
-        HarixKernel::tftInstance->drawString("setting to free the ram", 10, 80, 2);
-        HarixKernel::tftInstance->drawString("and make this app running", 10, 100, 2);
-        
-        // Draw an 'X' to close/reboot
-        int16_t closeX = HarixKernel::tftInstance->width() - 40;
-        HarixKernel::tftInstance->fillRoundRect(closeX, 0, 40, 30, 5, TFT_WHITE);
-        HarixKernel::tftInstance->setTextColor(TFT_RED, TFT_WHITE);
-        HarixKernel::tftInstance->drawString("X", closeX + 15, 8, 2);
-        
-        // Wait for user to touch the X before rebooting!
-        uint16_t tx, ty;
-        while(true) {
-            if (TouchDriver::getTouch(&tx, &ty)) {
-                if (tx >= closeX && ty <= 40) break;
-            }
-            delay(50);
-        }
-    }
-    
     if (msg && strstr(msg, "alloc")) {
         printToAllSerials("out of memory\n");
+        ErrorPage::showOutOfMemory(HarixKernel::tftInstance);
+    } else {
+        ErrorPage::show(HarixKernel::tftInstance, "JS ENGINE ERROR", msg ? msg : "no message");
     }
     ESP.restart(); // Reboot when they close it
 }
@@ -154,12 +148,32 @@ void HarixKernel::init(TFT_eSPI *tft) {
 
 void HarixKernel::checkJSError(duk_context *ctx, duk_int_t result) {
     if (result != 0) {
+        duk_dup(ctx, -1); // duk_safe_to_string() replaces the error with its text
+        const String fullError = duk_safe_to_string(ctx, -1);
+        duk_pop(ctx);
+
+        // The app was left, while it waited or asked for a touch (OS_EXIT) or while it computed
+        if (fullError.indexOf("OS_EXIT") != -1 || fullError.indexOf("execution timeout") != -1) {
+            duk_pop(ctx);
+            return;
+        }
+
+        // Intercept OOM signals. The details of an error need memory, too, so nothing else is asked before
+        if (fullError.indexOf("alloc") != -1 || fullError.indexOf("out of memory") != -1) {
+            String oomReport = "\n================================================================================\n";
+            oomReport += "[KryonOS JS Error] OUT OF MEMORY (Heap Exhausted)\n";
+            oomReport += "================================================================================\n\n";
+            printToAllSerials(oomReport);
+            ErrorPage::showOutOfMemory(tftInstance);
+            duk_pop(ctx);
+            return;
+        }
+
         String errName = "Error";
         String errMsg = "";
         String fileName = "";
         int lineNumber = -1;
         String stackTrace = "";
-        String fullError = "";
 
         if (duk_is_error(ctx, -1)) {
             if (duk_get_prop_string(ctx, -1, "name")) {
@@ -186,50 +200,8 @@ void HarixKernel::checkJSError(duk_context *ctx, duk_int_t result) {
                 stackTrace = duk_safe_to_string(ctx, -1);
             }
             duk_pop(ctx);
-
-            fullError = duk_safe_to_string(ctx, -1);
         } else {
-            fullError = duk_safe_to_string(ctx, -1);
             errMsg = fullError;
-        }
-
-        // Intercept hidden OS Exit signal
-        if (fullError.indexOf("OS_EXIT") != -1 || errMsg.indexOf("OS_EXIT") != -1) {
-            duk_pop(ctx);
-            return;
-        }
-
-        // Intercept OOM signals
-        if (fullError.indexOf("alloc") != -1 || fullError.indexOf("out of memory") != -1 || errMsg.indexOf("out of memory") != -1) {
-            String oomReport = "\n================================================================================\n";
-            oomReport += "[KryonOS JS Error] OUT OF MEMORY (Heap Exhausted)\n";
-            oomReport += "================================================================================\n\n";
-            printToAllSerials(oomReport);
-
-            if (tftInstance) {
-                tftInstance->fillScreen(TFT_RED);
-                tftInstance->setTextColor(TFT_WHITE, TFT_RED);
-                tftInstance->drawString("Out Of Ram Error", 10, 20, 4);
-                tftInstance->drawString("Please turn off WiFi in", 10, 60, 2);
-                tftInstance->drawString("setting to free the ram", 10, 80, 2);
-                tftInstance->drawString("and make this app running", 10, 100, 2);
-                
-                // Draw an 'X' to close
-                int16_t closeX = tftInstance->width() - 40;
-                tftInstance->fillRoundRect(closeX, 0, 40, 30, 5, TFT_WHITE);
-                tftInstance->setTextColor(TFT_RED, TFT_WHITE);
-                tftInstance->drawString("X", closeX + 15, 8, 2);
-                
-                uint16_t tx, ty;
-                while(true) {
-                    if (TouchDriver::getTouch(&tx, &ty)) {
-                        if (tx >= closeX && ty <= 40) break;
-                    }
-                    delay(50);
-                }
-            }
-            duk_pop(ctx);
-            return;
         }
 
         // Output rich formatted error to all Serial Monitors (USB CDC and Hardware UART)
@@ -254,49 +226,12 @@ void HarixKernel::checkJSError(duk_context *ctx, duk_int_t result) {
 
         printToAllSerials(report);
 
-        if (tftInstance) {
-            tftInstance->fillScreen(TFT_RED);
-            tftInstance->setTextColor(TFT_WHITE, TFT_RED);
-            tftInstance->setTextDatum(TL_DATUM);
-            tftInstance->drawString("JS EXCEPTION!", 10, 10, 4);
-            
-            int yPos = 40;
-            if (errName.length() > 0) {
-                tftInstance->drawString(errName + ":", 10, yPos, 2);
-                yPos += 18;
-            }
-            if (fileName.length() > 0 || lineNumber > 0) {
-                String loc = (fileName.length() > 0 ? fileName : "app.js") + ":" + String(lineNumber);
-                tftInstance->drawString(loc, 10, yPos, 2);
-                yPos += 18;
-            }
-            
-            // Draw lines of message / stack
-            String displayStr = (errMsg.length() > 0) ? errMsg : fullError;
-            int startIdx = 0;
-            while (startIdx < displayStr.length() && yPos < 290) {
-                int nextNewline = displayStr.indexOf('\n', startIdx);
-                if (nextNewline == -1) nextNewline = displayStr.length();
-                String line = displayStr.substring(startIdx, nextNewline);
-                tftInstance->drawString(line, 10, yPos, 2);
-                yPos += 18;
-                startIdx = nextNewline + 1;
-            }
-
-            // Draw an 'X' to close
-            int16_t closeX = tftInstance->width() - 40;
-            tftInstance->fillRoundRect(closeX, 0, 40, 30, 5, TFT_WHITE);
-            tftInstance->setTextColor(TFT_RED, TFT_WHITE);
-            tftInstance->drawString("X", closeX + 15, 8, 2);
-            
-            uint16_t tx, ty;
-            while(true) {
-                if (TouchDriver::getTouch(&tx, &ty)) {
-                    if (tx >= closeX && ty <= 40) break;
-                }
-                delay(50);
-            }
+        String text = errName + ":\n";
+        if (fileName.length() > 0 || lineNumber > 0) {
+            text += (fileName.length() > 0 ? fileName : String("app.js")) + ":" + String(lineNumber) + "\n";
         }
+        text += errMsg.length() > 0 ? errMsg : fullError;
+        ErrorPage::show(tftInstance, "JS EXCEPTION!", text);
     }
     duk_pop(ctx); // pop result or error
 }
@@ -401,6 +336,11 @@ String HarixKernel::checkSyntax(const char* jsCode) {
     return params.result;
 }
 
+static duk_ret_t registerFunctions(duk_context *ctx, void *tft) {
+    JSBindings::init(ctx, (TFT_eSPI *)tft);
+    return 0;
+}
+
 void HarixKernel::runFile(const char* filePath) {
     s_explicitExit = false;
     if (filePath) {
@@ -420,36 +360,28 @@ void HarixKernel::runFile(const char* filePath) {
         ctx = nullptr;
     }
 
-    ctx = duk_create_heap(my_alloc, my_realloc, my_free, nullptr, my_fatal);
+    // What the engine takes before its first protected call has to be there: an error in that part has no way out but
+    // my_fatal(), which restarts the board
+    static constexpr size_t ENGINE_MEMORY = 72 * 1024; // it takes 66 KB
+    if (ESP.getFreeHeap() + ESP.getFreePsram() >= ENGINE_MEMORY) {
+        ctx = duk_create_heap(my_alloc, my_realloc, my_free, nullptr, my_fatal);
+    }
     if (!ctx) {
         printToAllSerials("Failed to create Duktape heap for app.\n");
-        if (tftInstance) {
-            tftInstance->fillScreen(TFT_RED);
-            tftInstance->setTextColor(TFT_WHITE, TFT_RED);
-            tftInstance->drawString("Out Of Ram Error", 10, 20, 4);
-            tftInstance->drawString("Please turn off WiFi in", 10, 60, 2);
-            tftInstance->drawString("setting to free the ram", 10, 80, 2);
-            tftInstance->drawString("and make this app running", 10, 100, 2);
-            
-            // Draw an 'X' to close
-            int16_t closeX = tftInstance->width() - 40;
-            tftInstance->fillRoundRect(closeX, 0, 40, 30, 5, TFT_WHITE);
-            tftInstance->setTextColor(TFT_RED, TFT_WHITE);
-            tftInstance->drawString("X", closeX + 15, 8, 2);
-            
-            uint16_t tx, ty;
-            while(true) {
-                if (TouchDriver::getTouch(&tx, &ty)) {
-                    if (tx >= closeX && ty <= 40) break;
-                }
-                delay(50);
-            }
-        }
+        ErrorPage::showOutOfMemory(tftInstance);
         return; // Soft exit back to OS
     }
 
-    JSBindings::init(ctx, tftInstance);
-    
+    // With the functions of the system it is about 200 KB. Where there is not that much, the app ends with a message
+    if (duk_safe_call(ctx, registerFunctions, tftInstance, 0, 1) != DUK_EXEC_SUCCESS) {
+        checkJSError(ctx, DUK_EXEC_ERROR);
+        AppResources::release();
+        duk_destroy_heap(ctx);
+        ctx = nullptr;
+        return;
+    }
+    duk_pop(ctx);
+
     // Configure strict app filesystem sandbox root
     {
         String pathStr = String(filePath);

@@ -8,6 +8,7 @@
 #include "../Kernel/Core/HarixKernel.h"
 #include "../Kernel/Services/Network/TLSHelper.h"
 #include "../Kernel/WiFiManager.h"
+#include "../Kernel/Screens.h"
 #include "../Keyboard/MyKeyboard.h"
 #include "../Settings/TouchDriver.h"
 #include <WiFi.h>
@@ -19,8 +20,6 @@
 #include <esp_task_wdt.h>
 #include <esp_heap_caps.h>
 
-extern int currentState;
-extern int lastState;
 extern void kryon_notifyLauncherActivity();
 
 // Route ArduinoJson v7 allocations to 8MB Octal PSRAM so Internal DRAM stays free for mbedTLS
@@ -46,6 +45,7 @@ bool AppStoreUI::isUpdateMode = false;
 AppStoreItem* AppStoreUI::catalogApps = nullptr;
 int  AppStoreUI::catalogCount = 0;
 bool AppStoreUI::catalogLoaded = false;
+bool AppStoreUI::needsRescan = false;
 
 String AppStoreUI::allCategories[APPSTORE_MAX_CATEGORIES];
 int AppStoreUI::allCategoryCount = 0;
@@ -55,7 +55,7 @@ int AppStoreUI::categoryUrlCount = 0;
 int AppStoreUI::filteredIndices[APPSTORE_MAX_APPS];
 int AppStoreUI::filteredCount = 0;
 
-AppStoreFileEntry AppStoreUI::selectedFiles[APPSTORE_MAX_FILES];
+AppStoreFileEntry* AppStoreUI::selectedFiles = nullptr;
 int AppStoreUI::selectedFileCount = 0;
 
 int AppStoreUI::activeTab = 0;
@@ -100,6 +100,11 @@ void AppStoreUI::ensureCatalogAllocated() {
         void* mem = heap_caps_calloc(APPSTORE_MAX_APPS, sizeof(AppStoreItem), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         if (!mem) mem = calloc(APPSTORE_MAX_APPS, sizeof(AppStoreItem));
         catalogApps = (AppStoreItem*)mem;
+    }
+    if (!selectedFiles) {
+        void* mem = heap_caps_calloc(APPSTORE_MAX_FILES, sizeof(AppStoreFileEntry), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!mem) mem = calloc(APPSTORE_MAX_FILES, sizeof(AppStoreFileEntry));
+        selectedFiles = (AppStoreFileEntry*)mem;
     }
 }
 
@@ -196,6 +201,14 @@ void AppStoreUI::cleanupDir(const String& dirPath) {
 void AppStoreUI::draw() {
     if (!tftInstance) return;
     ensureCatalogAllocated();
+    if (catalogLoaded && needsRescan) {
+        tftInstance->fillScreen(TFT_BLACK);
+        tftInstance->setTextColor(TFT_WHITE, TFT_BLACK);
+        tftInstance->setTextDatum(MC_DATUM);
+        tftInstance->drawString("Checking installed apps...", tftInstance->width() / 2, tftInstance->height() / 2, 2);
+        scanInstalledApps();
+        rebuildFilterList();
+    }
 
     if (storeState == 0) {
         if (!catalogLoaded) {
@@ -343,6 +356,10 @@ static bool downloadWithClient(HTTPClient& http, WiFiClientSecure& secureClient,
             file.close();
             http.end();
             kryon_notifyLauncherActivity();
+            if (downloaded < totalLen) {
+                dialogMessage = "Connection lost.\nPlease try again.";
+                return false;
+            }
             return true;
         } else {
             char tlsErrBuf[128] = {0};
@@ -406,8 +423,8 @@ bool AppStoreUI::downloadFile(const String& url, const String& destPath, const S
         return false;
     }
 
+    EndsWhenSilent<WiFiClientSecure> secureClient;
     HTTPClient http;
-    WiFiClientSecure secureClient;
     return downloadWithClient(http, secureClient, false, url, destPath,
                               modalMode, outCancelFlag, baseBytes, totalBytes,
                               appName, fileIdx, totalFiles, curPath, verifiedFlags,
@@ -447,8 +464,8 @@ bool AppStoreUI::fetchRootAndCategories() {
         return false;
     }
 
+    EndsWhenSilent<WiFiClientSecure> secureClient;
     HTTPClient http;
-    WiFiClientSecure secureClient;
     TLSHelper::configureTLS(secureClient, INDEX_URL);
 
     {
@@ -658,20 +675,36 @@ bool AppStoreUI::fetchRootAndCategories() {
     return true;
 }
 
+void AppStoreUI::requestRescan() {
+    needsRescan = true;
+}
+
 void AppStoreUI::scanInstalledApps() {
+    needsRescan = false;
+    // Each folder is read once: to ask for every app of the catalog by itself takes nearly a second
+    String folders[2];
+    for (int fsIdx = 0; fsIdx < 2; fsIdx++) {
+        if (fsIdx == 0 && !FileSystem::isSDMounted()) continue;
+        File dir = FileSystem::openFile(fsIdx == 0 ? "/sd/apps" : "/local/apps");
+        if (!dir) continue;
+        for (String name = dir.getNextFileName(); name.length() > 0; name = dir.getNextFileName()) folders[fsIdx] += name + "/";
+        folders[fsIdx].toLowerCase();   // an SD card does not tell capitals from small letters
+    }
+
     for (int c = 0; c < catalogCount; c++) {
         catalogApps[c].installed = false;
         catalogApps[c].installedVersion[0] = '\0';
         catalogApps[c].hasUpdate = false;
 
         String pkg = String(catalogApps[c].packageName);
+        String folder = "/" + pkg + "/";
+        folder.toLowerCase();
         for (int fsIdx = 0; fsIdx < 2; fsIdx++) {
-            if (fsIdx == 0 && !FileSystem::isSDMounted()) continue;
+            if (folders[fsIdx].indexOf(folder) < 0) continue;
             String base = (fsIdx == 0 ? "/sd/apps/" : "/local/apps/") + pkg + "/";
-            String jsonPath = base + "app.json";
-            if (!FileSystem::exists(jsonPath.c_str())) continue;
+            String jsonStr = FileSystem::readTextFile((base + "app.json").c_str());
+            if (jsonStr.length() == 0) continue;
 
-            String jsonStr = FileSystem::readTextFile(jsonPath.c_str());
             catalogApps[c].installed = true;
             copyStr(catalogApps[c].installedVersion, sizeof(catalogApps[c].installedVersion),
                     FileSystem::parseJsonValue(jsonStr, "version").c_str());
@@ -681,8 +714,8 @@ void AppStoreUI::scanInstalledApps() {
                 mainEntry = (strcmp(catalogApps[c].runtime, "wamr") == 0) ? "main.wasm" : "main.js";
             }
             String mainPath = base + mainEntry;
-            if (catalogApps[c].appSha256[0] != '\0' && FileSystem::exists(mainPath.c_str())) {
-                String localHash = CryptoEngine::sha256File(mainPath.c_str());
+            if (catalogApps[c].appSha256[0] != '\0') {
+                String localHash = CryptoEngine::sha256File(mainPath.c_str());   // empty if there is no such file
                 if (localHash.length() > 0 && !localHash.equalsIgnoreCase(catalogApps[c].appSha256)) {
                     catalogApps[c].hasUpdate = true;
                 }
@@ -788,8 +821,8 @@ bool AppStoreUI::loadAppDetails(int catIdx) {
     String catUrl  = getCategoryUrl(item);
     String metaUrl = getMetaUrl(item);
 
+    EndsWhenSilent<WiFiClientSecure> secureClient;
     HTTPClient http;
-    WiFiClientSecure secureClient;
     TLSHelper::configureTLS(secureClient, metaUrl.length() > 0 ? metaUrl : catUrl);
 
     selectedFileCount = 0;
@@ -1351,8 +1384,8 @@ bool AppStoreUI::installSingleAppDirect(int catIdx, bool useInstallerUI, bool fo
     uint32_t cancelFlag = 0;
     lastDrawnState = -1;
 
+    EndsWhenSilent<WiFiClientSecure> secureClient;
     HTTPClient http;
-    WiFiClientSecure secureClient;
     TLSHelper::configureTLS(secureClient, String(item.baseUrl));
 
     for (int i = 0; i < selectedFileCount; i++) {
@@ -1401,7 +1434,7 @@ bool AppStoreUI::installSingleAppDirect(int catIdx, bool useInstallerUI, bool fo
     if (useInstallerUI) {
         InstallerUI::autoInstallPath = destFolder;
         lastDrawnState = -1;
-        currentState = 3; // STATE_INSTALLER
+        currentState = STATE_INSTALLER;
         storeState = 0;
         return true;
     }
@@ -1676,7 +1709,7 @@ void AppStoreUI::handleTouch(uint16_t x, uint16_t y) {
         if (y < 27) {
             if (x < 52) {
                 lastDrawnState = -1;
-                currentState = 0;
+                currentState = STATE_LAUNCHER;
                 lastState = -1;
                 return;
             }
@@ -1820,7 +1853,7 @@ void AppStoreUI::handleTouch(uint16_t x, uint16_t y) {
         if (x >= sw / 2 - 48 && x <= sw / 2 + 48 && y >= okY - 6 && y <= okY + 32) {
             lastDrawnState = -1;
             if (!catalogLoaded) {
-                currentState = 0;
+                currentState = STATE_LAUNCHER;
                 lastState = -1;
             } else {
                 storeState = 0;
@@ -1990,7 +2023,7 @@ void AppStoreUI::handleKey(uint8_t bk) {
             }
         } else if (bk == BOARD_KEY_ESC || bk == BOARD_KEY_BACK || bk == BOARD_KEY_DEL) {
             lastDrawnState = -1;
-            currentState = 0;
+            currentState = STATE_LAUNCHER;
             lastState = -1;
         }
     } else if (storeState == 1) {
@@ -2012,7 +2045,7 @@ void AppStoreUI::handleKey(uint8_t bk) {
         if (bk == BOARD_KEY_ENTER || bk == BOARD_KEY_ESC || bk == BOARD_KEY_BACK) {
             lastDrawnState = -1;
             if (!catalogLoaded) {
-                currentState = 0;
+                currentState = STATE_LAUNCHER;
                 lastState = -1;
             } else {
                 storeState = 0;

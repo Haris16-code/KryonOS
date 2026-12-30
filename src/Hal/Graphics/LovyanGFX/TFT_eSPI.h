@@ -80,6 +80,10 @@ class TFT_eSprite : public RGB565Canvas<LGFX_Sprite> {
 public:
     explicit TFT_eSprite(LovyanGFX *parent = nullptr) : RGB565Canvas<LGFX_Sprite>(parent) { _psram = true; }
 
+    // LovyanGFX keeps a whole row of the sprite on the stack while it fills it
+    static const int32_t WIDEST = 4096;
+    void *createSprite(int32_t w, int32_t h) { return w > WIDEST ? nullptr : RGB565Canvas<LGFX_Sprite>::createSprite(w, h); }
+
     void fillSprite(uint32_t color) { fillScreen(color); }
     void *getPointer(void) { return getBuffer(); }
 

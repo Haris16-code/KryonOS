@@ -46,14 +46,14 @@ ScanDebounceEntry BluetoothEngine::s_scan_cache[24] = {};
 uint8_t BluetoothEngine::s_scan_cache_idx = 0;
 
 // Dual-tier ring buffer event queue for scan telemetry (DROP_OLDEST)
-DiscoveredDeviceData BluetoothEngine::s_scan_queue[16] = {};
+DiscoveredDeviceData* BluetoothEngine::s_scan_queue = nullptr;
 volatile uint8_t BluetoothEngine::s_scan_head = 0;
 volatile uint8_t BluetoothEngine::s_scan_tail = 0;
 volatile uint8_t BluetoothEngine::s_scan_count = 0;
 portMUX_TYPE BluetoothEngine::s_scan_mux = portMUX_INITIALIZER_UNLOCKED;
 
 // Notification event ring buffer
-CharValueChangeEvent BluetoothEngine::s_notify_queue[16] = {};
+CharValueChangeEvent* BluetoothEngine::s_notify_queue = nullptr;
 volatile uint8_t BluetoothEngine::s_notify_head = 0;
 volatile uint8_t BluetoothEngine::s_notify_tail = 0;
 volatile uint8_t BluetoothEngine::s_notify_count = 0;
@@ -280,6 +280,16 @@ String BluetoothEngine::getState() {
     return s_state;
 }
 
+bool BluetoothEngine::createQueues() {
+    auto allocate = [](size_t count, size_t size) { // in the PSRAM if there is one: no interrupt uses them, only tasks
+        void* memory = heap_caps_calloc(count, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        return memory ? memory : calloc(count, size);
+    };
+    if (!s_scan_queue) s_scan_queue = (DiscoveredDeviceData*)allocate(16, sizeof(DiscoveredDeviceData));
+    if (!s_notify_queue) s_notify_queue = (CharValueChangeEvent*)allocate(16, sizeof(CharValueChangeEvent));
+    return s_scan_queue && s_notify_queue;
+}
+
 bool BluetoothEngine::enable(const String& mode) {
     (void)mode;
     if (s_state == "poweredOn") {
@@ -299,7 +309,7 @@ bool BluetoothEngine::enable(const String& mode) {
 
     // Bluedroid + OSI alarms require ~55-65 KB of Internal DRAM; fail gracefully if low
     size_t freeInternal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    if (freeInternal < 60000) {
+    if (freeInternal < 60000 || !createQueues()) {
         Serial.printf("[BluetoothEngine] Insufficient Internal DRAM (%u bytes) for BLE init\n", (unsigned)freeInternal);
         s_state = "poweredOff";
         s_enabled = false;
@@ -309,6 +319,7 @@ bool BluetoothEngine::enable(const String& mode) {
 
     try {
         BLEDevice::init(s_deviceName.c_str());
+        if (!BLEDevice::getInitialized()) throw ESP_FAIL; // the radio is another chip on some boards, and did not start
         BLEDevice::setPower(ESP_PWR_LVL_P9);
         s_txPower = 9;
         s_enabled = true;

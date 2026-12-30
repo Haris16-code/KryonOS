@@ -113,6 +113,10 @@ const char* getBoardModelName(void);
 int getBackButtonPin(void); // -1 if the board has none
 bool isBackButtonPressed(void);
 
+// false: the chip has no pin with this number, or it lies between the chip and its own flash or PSRAM. Whoever switches one
+// of those over stops everything, until the watchdog restarts the board.
+bool isUsablePin(int pin);
+
 // Board-reserved pins (only for boards built with BOARD_RESERVES_PINS)
 bool isBoardPin(int pin);
 

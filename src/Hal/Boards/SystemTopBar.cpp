@@ -16,6 +16,22 @@ bool isBackButtonPressed(void) {
     return pin >= 0 && digitalRead(pin) == LOW;
 }
 
+bool isUsablePin(int pin) {
+    // The drivers keep only the lowest eight bits of the number: 286 would be pin 30
+    if (pin < 0 || pin >= SOC_GPIO_PIN_COUNT || !GPIO_IS_VALID_GPIO(pin)) return false;
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+#if defined(CONFIG_SPIRAM_MODE_OCT)
+    return pin < 26 || pin > 37; // PSRAM with eight data lines needs 33 to 37, too
+#else
+    return pin < 26 || pin > 32;
+#endif
+#elif defined(CONFIG_IDF_TARGET_ESP32)
+    return pin < 6 || pin > 11;
+#else
+    return true; // ESP32-P4: the memory has pins of its own, without numbers
+#endif
+}
+
 TrackballState __attribute__((weak)) getTrackballState(void) {
     TrackballState st = {0, 0, 0, 0, 0, 0, 0, 0, false, false};
     return st;

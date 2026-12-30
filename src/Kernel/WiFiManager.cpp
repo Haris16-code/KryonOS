@@ -6,6 +6,8 @@
 #include "../Hal/Bluetooth/BluetoothEngine.h"
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
+#include <esp_heap_caps.h>
+#include <esp_netif.h>
 #include <esp_task_wdt.h>
 #include <esp_wifi.h>
 #include <lwip/dns.h>
@@ -42,11 +44,16 @@ void WiFiManager::init() {
     smartAutoConnect();
 }
 
+// The file is looked for only once, because loop() asks this on every pass
+static int8_t s_enabled = -1;
+
 bool WiFiManager::isEnabled() {
-    return !FileSystem::exists("/local/nowifi.txt");
+    if (s_enabled < 0) s_enabled = FileSystem::exists("/local/nowifi.txt") ? 0 : 1;
+    return s_enabled == 1;
 }
 
 void WiFiManager::setEnabled(bool enable) {
+    s_enabled = enable ? 1 : 0;
     if (enable) {
         if (FileSystem::exists("/local/nowifi.txt")) {
             FileSystem::deleteFile("/local/nowifi.txt");
@@ -67,10 +74,20 @@ bool WiFiManager::isConnected() {
     return (WiFi.status() == WL_CONNECTED && WiFi.localIP() != IPAddress(0, 0, 0, 0));
 }
 
+// The first use of WiFi starts TCP/IP. A socket that is opened before stops the whole system, and one that is opened after
+// a start without enough internal memory waits for ever: the task that should answer does not exist.
+bool WiFiManager::startTcpIp() {
+    static const size_t TASK_BYTES = 8192; // with some room for the first socket
+    static bool started = false;
+    if (!started && heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < TASK_BYTES) return false;
+    started = esp_netif_init() == ESP_OK;
+    return started;
+}
+
 bool WiFiManager::hasInternet() {
     if (!isConnected()) return false;
     // Cache result for 30 seconds to avoid flooding check server
-    if (millis() - lastInternetCheck > 30000 || !internetReachable) {
+    if (lastInternetCheck == 0 || millis() - lastInternetCheck > 30000) {
         internetReachable = checkInternetConnectivity(2500);
         lastInternetCheck = millis();
         if (internetReachable) {
@@ -82,8 +99,40 @@ bool WiFiManager::hasInternet() {
     return internetReachable;
 }
 
+// Asks both name servers once a second for the host of CAPTIVE_PORTAL_URL, until one of them has its address.
+// HTTPClient alone finds out only after 14 to 19 s that none of them answers.
+static bool nameServerKnowsHost(uint32_t timeoutMs) {
+    // The question: number "KO", recursion wanted, one question and no answers, the name in parts with their lengths, type A, class IN
+    static const char QUESTION[] = "KO" "\1\0" "\0\1" "\0\0\0\0\0\0" "\21connectivitycheck" "\7gstatic" "\3com" "\0" "\0\1" "\0\1";
+    WiFiUDP udp;
+    udp.begin(0);
+    const unsigned long start = millis();
+    for (unsigned long asked = 0; millis() - start < timeoutMs; vTaskDelay(pdMS_TO_TICKS(20))) {
+        if (udp.parsePacket() > 0) {
+            uint8_t answer[8] = {0};
+            udp.read(answer, sizeof(answer));
+            udp.flush(); // the next answer is taken only when nothing of this one is left
+            const bool noError = (answer[3] & 0x0F) == 0;
+            const bool hasAddress = answer[6] != 0 || answer[7] != 0;
+            if (noError && hasAddress) return true;
+        }
+        if (millis() - start < asked * 1000) continue;
+        asked++;
+        for (int i = 0; i < 2; i++) {
+            const IPAddress server = WiFi.dnsIP(i);
+            if (server == IPAddress(0, 0, 0, 0)) continue;
+            udp.beginPacket(server, 53);
+            udp.write((const uint8_t*)QUESTION, sizeof(QUESTION) - 1);
+            udp.endPacket();
+        }
+    }
+    return false;
+}
+
 bool WiFiManager::checkInternetConnectivity(uint32_t timeoutMs) {
     if (WiFi.status() != WL_CONNECTED || WiFi.localIP() == IPAddress(0, 0, 0, 0)) return false;
+    const unsigned long start = millis();
+    if (!nameServerKnowsHost(timeoutMs)) return false;
 
     // Up to 2 attempts with brief gap to absorb initial DNS / ARP latency
     for (int attempt = 0; attempt < 2; attempt++) {
@@ -99,6 +148,7 @@ bool WiFiManager::checkInternetConnectivity(uint32_t timeoutMs) {
         if (httpCode == 204 || httpCode == 200) {
             return true;
         }
+        if (millis() - start > timeoutMs) return false; // nobody is there: a second attempt would only take as long again
         if (attempt == 0) {
             vTaskDelay(pdMS_TO_TICKS(250));
         }
@@ -270,6 +320,20 @@ struct CandidateAP {
     unsigned long lastConnected;
 };
 
+// Listens on every channel for one or two of the beacons that an access point sends ten times a second. WiFi.scanNetworks(async)
+// asks for them, but on the channels 12 to 14 nobody may ask, and version 2 of the Arduino core leaves open how long to listen
+// there: networks were not found, or the search took up to 4.5 s longer.
+int WiFiManager::scanNetworks(bool async) {
+    return WiFi.scanNetworks(async, false, true, 200);
+}
+
+// WiFi.encryptionType() alone is not enough: the hotspot of a Linux computer offers WPA, WPA2 and WPA3 together, and version 2 of
+// the Arduino core calls that an open network. It does know the cipher, and an open network has none.
+bool WiFiManager::isOpenNetwork(int index) {
+    const wifi_ap_record_t* network = (const wifi_ap_record_t*)WiFi.getScanInfoByIndex(index);
+    return network && network->authmode == WIFI_AUTH_OPEN && network->pairwise_cipher == WIFI_CIPHER_TYPE_NONE;
+}
+
 bool WiFiManager::smartAutoConnect() {
     if (!isEnabled() || savedNetworks.empty()) {
         return false;
@@ -280,7 +344,7 @@ bool WiFiManager::smartAutoConnect() {
     WiFi.disconnect();
     vTaskDelay(pdMS_TO_TICKS(100));
 
-    int numScanned = WiFi.scanNetworks(false, false);
+    int numScanned = scanNetworks(false);
     if (numScanned <= 0) {
         Serial.println("[WiFiManager] No APs discovered in scan.");
         currentState = WIFI_STATE_DISCONNECTED;
@@ -332,11 +396,9 @@ bool WiFiManager::smartAutoConnect() {
             continue;
         }
 
-        // Test WAN internet connectivity
-        bool wanOk = checkInternetConnectivity(3500);
-        if (wanOk) {
+        // connectTo() has just tested WAN internet connectivity
+        if (internetReachable) {
             Serial.printf("[WiFiManager] Online WAN connectivity confirmed on '%s'!\n", cand.ssid.c_str());
-            internetReachable = true;
             currentState = WIFI_STATE_ONLINE;
             saveNetwork(cand.ssid, cand.password);
             return true;
@@ -372,15 +434,19 @@ void WiFiManager::backgroundLoop() {
             if (currentState != WIFI_STATE_DISCONNECTED) {
                 currentState = WIFI_STATE_DISCONNECTED;
                 internetReachable = false;
+                lastInternetCheck = 0; // ask again as soon as the link is back
                 Serial.println("[WiFiManager] WiFi link or IP lease lost.");
                 if (WebManager::isServerRunning()) {
                     WebManager::stopServer();
                 }
             }
         } else {
-            // Connected with valid IP: if user has enabled Web Server and it's not yet started, launch it
-            if (FileSystem::exists("/local/web_on.txt") && !WebManager::isServerRunning()) {
-                WebManager::startServer();
+            // Connected with valid IP: if user has enabled Web Server and it's not yet started, launch it.
+            // Once a second is enough, because looking for a file takes longer than the rest of loop()
+            static unsigned long lastLook = 0;
+            if (!WebManager::isServerRunning() && millis() - lastLook > 1000) {
+                lastLook = millis();
+                if (FileSystem::exists("/local/web_on.txt")) WebManager::startServer();
             }
         }
     }
