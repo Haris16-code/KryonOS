@@ -390,8 +390,8 @@ void LauncherUI::scanLocalApps() {
             if (!appJsonPath.endsWith("/")) appJsonPath += "/";
             appJsonPath += "app.json";
 
-            if (FileSystem::exists(appJsonPath.c_str())) {
-                String jsonContent = FileSystem::readTextFile(appJsonPath.c_str());
+            const String jsonContent = FileSystem::readTextFile(appJsonPath.c_str()); // empty if this is not the folder of an app
+            if (jsonContent.length() > 0) {
                 JsonDocument doc;
                 DeserializationError jsonErr = deserializeJson(doc, jsonContent);
                 String name = "", pkgName = "", category = "Utility", iconField = "", iconBgField = "";
