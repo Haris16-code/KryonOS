@@ -65,6 +65,7 @@
 #define STATE_SETTINGS_DEFAULT_HOME 26
 
 int currentState = STATE_LAUNCHER;
+int lastState = -1; // To trigger draws on state change
 static bool s_bypassCustomHome = false;
 void kryon_clearCustomHomeBypass() { s_bypassCustomHome = false; }
 
@@ -301,6 +302,7 @@ void setup() {
             delay(80);
         } else {
             LauncherUI::draw();
+            lastState = STATE_LAUNCHER; // it is there, loop() need not draw it again
         }
 #if !defined(KRYONOS_DISABLE_OTA)
     } else if (currentState == STATE_UPDATER_BOOT) {
@@ -309,7 +311,6 @@ void setup() {
     }
 }
 
-int lastState = -1; // To trigger draws on state change
 
 static void handleHardwareNavigation(BoardKey bk) {
     if (bk == BOARD_KEY_NONE) return;
