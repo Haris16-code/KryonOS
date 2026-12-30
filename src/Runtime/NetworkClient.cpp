@@ -18,11 +18,10 @@ HttpResponse KryonHttpClient::request(const String& method, const String& url, c
         return response;
     }
 
-    HTTPClient http;
+    EndsWhenSilent<WiFiClientSecure> secureClient(timeoutMs);
+    EndsWhenSilent<WiFiClient> plainClient(timeoutMs);
+    HTTPClient http; // after the clients: its destructor still uses the one that it was given
     TLSHelper::configureHTTP(http, timeoutMs);
-
-    WiFiClientSecure secureClient;
-    WiFiClient plainClient;
 
     if (url.startsWith("https://")) {
         TLSHelper::configureTLS(secureClient, url);
@@ -64,6 +63,11 @@ HttpResponse KryonHttpClient::request(const String& method, const String& url, c
     if (httpCode > 0) {
         response.status = httpCode;
         response.body = http.getString();
+        const int length = response.body.length();
+        if (length > 0 && length < http.getSize()) { // half an answer is none
+            response.status = HTTPC_ERROR_CONNECTION_LOST;
+            response.error = http.errorToString(response.status);
+        }
     } else {
         response.status = httpCode;
         response.error = http.errorToString(httpCode);
@@ -80,11 +84,10 @@ bool KryonHttpClient::downloadFile(const String& url, const String& destPath,
         return false;
     }
 
-    HTTPClient http;
+    EndsWhenSilent<WiFiClientSecure> secureClient(timeoutMs);
+    EndsWhenSilent<WiFiClient> plainClient(timeoutMs);
+    HTTPClient http; // after the clients: its destructor still uses the one that it was given
     TLSHelper::configureHTTP(http, timeoutMs);
-
-    WiFiClientSecure secureClient;
-    WiFiClient plainClient;
 
     if (url.startsWith("https://")) {
         TLSHelper::configureTLS(secureClient, url);

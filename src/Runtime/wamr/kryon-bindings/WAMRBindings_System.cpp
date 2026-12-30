@@ -6,6 +6,7 @@
 #include "../../WebSocketClient.h"
 #include "../../HTTPServerEngine.h"
 #include "../../../Hal/Audio/AudioEngine.h"
+#include "../../../Hal/Graphics/FramePusher.h"
 #include "../../../Hal/Microphone/Microphone.h"
 #include "../../../Hal/Boards/Board.h"
 #include "../../../FileSystem/FileSystem.h"
@@ -22,11 +23,7 @@
 static std::vector<JSWebSocket*> s_wamrWebSockets;
 
 void wamr_system_cleanup() {
-    Microphone::stopStream();
-    Microphone::stop();
-    if (hasRGBLED()) setRGBLED(0, 0, 0);
     AudioEngine::stop();
-    NotificationManager::clearAll();
     HTTPServerEngine::reset(nullptr);
     for (JSWebSocket* ws : s_wamrWebSockets) {
         if (ws) delete ws;
@@ -42,9 +39,8 @@ static uint32_t w_micros(wasm_exec_env_t env) { (void)env; return (uint32_t)micr
 static void w_delay(wasm_exec_env_t env, uint32_t ms) {
     (void)env;
     static uint32_t s_lastIdleYieldMs = 0;
-    static uint32_t s_lastNotifMs = 0;
+    NotificationManager::wait(WAMRBindings::getTFT(), ms);
     if (ms > 0) {
-        delay(ms);
         s_lastIdleYieldMs = millis();
     } else {
         uint32_t now = millis();
@@ -55,14 +51,13 @@ static void w_delay(wasm_exec_env_t env, uint32_t ms) {
             taskYIELD();
         }
     }
-    uint32_t now = millis();
-    if (NotificationManager::hasActiveNotification() && (now - s_lastNotifMs >= 33)) {
-        TFT_eSPI* tft = WAMRBindings::getTFT();
-        if (tft) NotificationManager::updateAndRender(tft, WAMRBindings::getActiveSprite() == nullptr);
-        s_lastNotifMs = now;
-    }
 }
-static void w_delayMicroseconds(wasm_exec_env_t env, uint32_t us) { (void)env; delayMicroseconds(us); }
+static void w_delayMicroseconds(wasm_exec_env_t env, uint32_t us) {
+    const uint32_t start = micros();
+    if (us > LONGEST_BUSY_WAIT_US) w_delay(env, us / 1000 - 1);
+    const uint32_t waited = micros() - start;
+    if (waited < us) delayMicroseconds(us - waited);
+}
 static int32_t w_shouldExit(wasm_exec_env_t env) { (void)env; return WAMRRuntime::shouldExit() ? 1 : 0; }
 static void w_exit(wasm_exec_env_t env) {
     WAMRRuntime::requestProgrammaticExit();
@@ -100,6 +95,7 @@ static int32_t w_getTouch(wasm_exec_env_t env, uint32_t x_off, uint32_t y_off) {
     int32_t* py = (int32_t*)wamr_get_ptr(env, y_off, sizeof(int32_t));
     if (!px || !py) return 0;
     uint16_t tx = 0, ty = 0;
+    FramePusher::letGameDraw();
     if (TouchDriver::getTouch(&tx, &ty)) {
         extern void kryon_notifyLauncherActivity();
         kryon_notifyLauncherActivity();
@@ -113,7 +109,7 @@ static int32_t w_getTouch(wasm_exec_env_t env, uint32_t x_off, uint32_t y_off) {
 static int32_t w_prompt(wasm_exec_env_t env, uint32_t init_off, uint32_t msg_off, int32_t max_input, uint32_t out_buf, uint32_t max_len) {
     const char* initTxt = wamr_get_str(env, init_off);
     const char* msg = wamr_get_str(env, msg_off);
-    WAMRBindings::waitForDisplay();
+    FramePusher::wait();
     String res = MyKeyboard::getString(initTxt ? String(initTxt) : "", msg ? String(msg) : "Input", max_input > 0 ? max_input : 30);
     return wamr_write_str(env, out_buf, max_len, res.c_str());
 }

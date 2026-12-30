@@ -1,0 +1,11 @@
+{
+  "name": "Frame Test (WASM)",
+  "packageName": "com.kryonos.frametest.wasm",
+  "version": "1.0.0",
+  "author": "KryonOS Team",
+  "description": "Sends whole frames as fast as it can, and draws straight onto the display right after one.",
+  "type": "Utility",
+  "category": "Diagnostics",
+  "api": 4,
+  "main": "main.wasm"
+}

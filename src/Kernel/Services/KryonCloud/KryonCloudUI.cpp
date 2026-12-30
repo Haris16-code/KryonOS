@@ -2,12 +2,10 @@
 #include "../../../Keyboard/MyKeyboard.h"
 #include "../../../Hal/Boards/Board.h"
 #include "../../../FileSystem/Dialogs/FilePickerDialog.h"
+#include "../../Screens.h"
 #include <WiFi.h>
 #include <esp_task_wdt.h>
 #include <math.h>
-
-extern int currentState;
-extern int lastState;
 
 TFT_eSPI *KryonCloudUI::tftInstance = nullptr;
 CloudUISubState KryonCloudUI::currentSubState = CLOUD_STATE_PAIRING;
@@ -316,7 +314,7 @@ void KryonCloudUI::handleTopNavTouch(uint16_t x, uint16_t y) {
     int sw = tftInstance->width();
     if (y <= 25 && (int)x >= sw - 40) {
         freeRenderCache();
-        currentState = 0; // STATE_LAUNCHER
+        currentState = STATE_LAUNCHER;
         lastState = -1;
         return;
     }
@@ -420,7 +418,7 @@ void KryonCloudUI::handlePairingTouch(uint16_t x, uint16_t y) {
     int sh = tftInstance->height();
     if (y <= 32 && (int)x >= sw - 40) {
         freeRenderCache();
-        currentState = 0;
+        currentState = STATE_LAUNCHER;
         lastState = -1;
         return;
     }
@@ -1463,7 +1461,7 @@ void KryonCloudUI::handleKey(uint8_t bk) {
     if (!tftInstance) return;
     if (bk == BOARD_KEY_ESC || bk == BOARD_KEY_BACK || bk == BOARD_KEY_DEL) {
         freeRenderCache();
-        currentState = 0; // STATE_LAUNCHER
+        currentState = STATE_LAUNCHER;
         lastState = -1;
         return;
     }

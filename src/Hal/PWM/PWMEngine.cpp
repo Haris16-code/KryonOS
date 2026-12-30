@@ -39,7 +39,7 @@ int PWMEngine::allocateChannel() {
 }
 
 bool PWMEngine::isReservedPin(int pin) {
-    if (pin < 0) return true;
+    if (!isUsablePin(pin)) return true;
 
     // Reserved Display & Touch SPI Pins
 #ifdef TFT_CS

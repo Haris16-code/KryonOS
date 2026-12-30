@@ -1,0 +1,38 @@
+#ifndef SCREENS_H
+#define SCREENS_H
+
+// Everything KryonOS can show
+enum {
+    STATE_LAUNCHER,
+    STATE_SETTINGS,
+    STATE_RUN_APP,
+    STATE_INSTALLER,
+    STATE_CALIBRATOR,
+    STATE_WEB_APP,
+    STATE_SETTINGS_WIFI,
+    STATE_SETTINGS_ABOUT,
+    STATE_SETTINGS_APPS,
+    STATE_SETTINGS_TIME,
+    STATE_SETTINGS_TIME_MANUAL,
+    STATE_UPDATER_BOOT,
+    STATE_UPDATER_MANUAL,
+    STATE_APP_STORE,
+    STATE_HELP_CENTER,
+    STATE_SETTINGS_WIFI_SAVED,
+    STATE_KRYON_CLOUD,
+    STATE_SETTINGS_PERMISSIONS,
+    STATE_SETTINGS_DISPLAY,
+    STATE_SETTINGS_KEYBOARD,
+    STATE_SETTINGS_BATTERY,
+    STATE_SETTINGS_CONNECTIONS,
+    STATE_SETTINGS_BLUETOOTH,
+    STATE_SETTINGS_BACKUP,
+    STATE_SETTINGS_GPS,
+    STATE_SETTINGS_MANAGE_APPS,
+    STATE_SETTINGS_DEFAULT_HOME,
+};
+
+extern int currentState; // what is shown. Whoever wants another screen sets this, and loop() draws it.
+extern int lastState;    // what was drawn last. -1: loop() draws the current one again
+
+#endif // SCREENS_H

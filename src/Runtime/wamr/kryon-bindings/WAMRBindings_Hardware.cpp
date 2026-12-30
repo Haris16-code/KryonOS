@@ -12,11 +12,18 @@
 // ============================================================================
 // GPIO
 // ============================================================================
-static void w_pinMode(wasm_exec_env_t env, int32_t pin, int32_t mode) { (void)env; pinMode(pin, mode); }
+// An error in the app instead of a board that stands still
+static bool isPinAllowed(wasm_exec_env_t env, int32_t pin) {
+    if (isUsablePin(pin)) return true;
+    wasm_runtime_set_exception(wasm_runtime_get_module_inst(env), "this pin does not exist or belongs to the memory of the board");
+    return false;
+}
+
+static void w_pinMode(wasm_exec_env_t env, int32_t pin, int32_t mode) { if (isPinAllowed(env, pin)) pinMode(pin, mode); }
 static void w_digitalWrite(wasm_exec_env_t env, int32_t pin, int32_t val) { (void)env; digitalWrite(pin, val); }
 static int32_t w_digitalRead(wasm_exec_env_t env, int32_t pin) { (void)env; return digitalRead(pin); }
 static int32_t w_analogRead(wasm_exec_env_t env, int32_t pin) { (void)env; return analogRead(pin); }
-static void w_analogWrite(wasm_exec_env_t env, int32_t pin, int32_t val) { (void)env; analogWrite(pin, val); }
+static void w_analogWrite(wasm_exec_env_t env, int32_t pin, int32_t val) { if (isPinAllowed(env, pin)) analogWrite(pin, val); }
 static uint32_t w_pulseIn(wasm_exec_env_t env, int32_t pin, int32_t state, uint32_t timeout) {
     (void)env;
     return (uint32_t)pulseIn(pin, state, timeout);

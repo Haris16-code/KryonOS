@@ -24,7 +24,9 @@ struct AppMetadata {
 class InstallerUI {
 private:
     static TFT_eSPI *tftInstance;
-    static FileEntry files[200];
+    // The lists are there while this page is open. Each has room for MAX_FILES entries.
+    static const int MAX_FILES = 200;
+    static FileEntry* files;
     static int fileCount;
     static String currentPath;
     
@@ -36,8 +38,8 @@ private:
     static bool showActionDialog;
     
     // App metadata cache for display names on root items
-    static String displayNames[200];
-    static bool isAppPackage[200];
+    static String* displayNames;
+    static bool* isAppPackage;
 
     static void scanSD();
     static void drawFileList();
@@ -53,6 +55,8 @@ public:
     static void init(TFT_eSPI *tft);
     static void draw();
     static void handleTouch(uint16_t x, uint16_t y);
+    static void handleKey(uint8_t key);
+    static void close(); // another page is shown
 };
 
 #endif // INSTALLER_UI_H

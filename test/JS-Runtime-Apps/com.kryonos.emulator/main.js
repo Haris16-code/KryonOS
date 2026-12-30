@@ -306,6 +306,17 @@
         }
     }
 
+    function showStartError(title, hint) {
+        System.fillRect(35, 75, 250, 90, 0x6000);
+        System.drawRect(35, 75, 250, 90, 0xF800);
+        System.setTextColor(0xFFFF, 0x6000);
+        System.drawString(title, 55, 95, 2);
+        System.setTextColor(0xFFE0, 0x6000);
+        System.drawString(hint, 50, 125, 1);
+        System.delay(1800);
+        drawBrowser();
+    }
+
     function launchSelectedRom() {
         if (!romList.length || selectedRomIdx >= romList.length) return;
         var rom = romList[selectedRomIdx];
@@ -329,14 +340,7 @@
 
         var loaded = KryonEmu.load("gb", rom.path);
         if (!loaded) {
-            System.fillRect(35, 75, 250, 90, 0x6000);
-            System.drawRect(35, 75, 250, 90, 0xF800);
-            System.setTextColor(0xFFFF, 0x6000);
-            System.drawString("Failed to load ROM file!", 55, 95, 2);
-            System.setTextColor(0xFFE0, 0x6000);
-            System.drawString("Check header or SD card format.", 50, 125, 1);
-            System.delay(1800);
-            drawBrowser();
+            showStartError("Failed to load ROM file!", "Check header or SD card format.");
             return;
         }
 
@@ -356,7 +360,11 @@
         KryonEmu.setInputMask(0, 0);
 
         // Start dual-core hardware-paced emulation (Core 1: CPU+APU+Audio, Core 0: Async Display)
-        KryonEmu.start();
+        if (!KryonEmu.start()) {
+            KryonEmu.unload();
+            showStartError("Not enough memory!", "Turn off WiFi or Bluetooth in the settings.");
+            return;
+        }
         appState = STATE_PLAYING;
     }
 

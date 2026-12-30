@@ -3,6 +3,8 @@
 #include "../../../Hal/Bluetooth/BluetoothEngine.h"
 #include <WiFi.h>
 #include <esp_wifi.h>
+#include <esp_heap_caps.h>
+#include <mbedtls/platform.h>
 
 String TLSHelper::extractHost(const String& url) {
     String host = url;
@@ -21,6 +23,18 @@ String TLSHelper::extractHost(const String& url) {
     host.trim();
     host.toLowerCase();
     return host;
+}
+
+// The encryption of a connection needs about 50 KB: 16 KB for a record in each direction, and the certificates of the server. The library
+// takes all of it from the internal memory, and beside the WiFi and an app there is not that much. So its large blocks come from the PSRAM.
+static void* largeFromPSRAM(size_t count, size_t size) {
+    static const size_t LARGE = 1024;
+    void* block = count * size < LARGE ? nullptr : heap_caps_calloc(count, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return block ? block : heap_caps_calloc(count, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+}
+
+void TLSHelper::begin() {
+    if (psramFound()) mbedtls_platform_set_calloc_free(largeFromPSRAM, heap_caps_free);
 }
 
 void TLSHelper::configureTLS(WiFiClientSecure& client, const String& url) {

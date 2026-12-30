@@ -262,6 +262,10 @@ String MyKeyboard::getString(String initialText, String promptMsg, int maxLen) {
 
     while (!done) {
         esp_task_wdt_reset();
+        if (isBackButtonPressed()) {
+            cancelled = true;
+            break;
+        }
 
         if (hasKeyboard()) {
             BoardKey bk = getKeyInput();
@@ -388,11 +392,7 @@ String MyKeyboard::getString(String initialText, String promptMsg, int maxLen) {
         delay(10);
     }
 
-    uint16_t rx = 0, ry = 0;
-    while (TouchDriver::getTouch(&rx, &ry)) {
-        delay(15);
-        esp_task_wdt_reset();
-    }
+    TouchDriver::waitForRelease();
     delay(60);
 
     if (spr) {

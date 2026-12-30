@@ -7,6 +7,7 @@
 #include <SPI.h>
 #include <FS.h>
 #include "SD.h"
+#include "../../../Kernel/Screens.h"
 #include <TFT_eSPI.h>
 
 // ============================================================================
@@ -751,8 +752,7 @@ static float getEstimatedCurrentDraw(void) {
     float i_base = 45.0f; // ESP32-S3 dual-core baseline + RTOS scheduler
 
     // High CPU flag if app running or high processing
-    extern int currentState;
-    float i_cpu = (currentState == 2) ? 30.0f : 0.0f;
+    float i_cpu = (currentState == STATE_RUN_APP) ? 30.0f : 0.0f;
 
     // Display backlight current (0mA off, 15mA controller + up to 65mA LEDs)
     uint8_t disp_bl = getBacklightLevel();

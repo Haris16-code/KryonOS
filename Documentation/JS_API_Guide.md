@@ -71,7 +71,7 @@ The `System` object provides low-level hardware-accelerated bindings to the ESP3
 #### `System.delay(ms)`
 - **Parameters:** `ms` (Integer) - The amount of milliseconds to pause execution.
 - **Returns:** `undefined`
-- **Description:** Pauses JavaScript execution. **CRITICAL:** This function commands the C++ kernel to perform Garbage Collection in the background. If you have an infinite `while(true)` loop, you MUST include a `System.delay(10)` call to prevent the OS from crashing due to heap exhaustion.
+- **Description:** Pauses JavaScript execution. The back button and the exit corner (top right) end the app meanwhile. **CRITICAL:** This function commands the C++ kernel to perform Garbage Collection in the background. If you have an infinite `while(true)` loop, you MUST include a `System.delay(10)` call to prevent the OS from crashing due to heap exhaustion.
 
 #### `System.delayMicroseconds(us)`
 - **Parameters:** `us` (Integer) - The amount of microseconds to pause execution.
@@ -88,7 +88,7 @@ The `System` object provides low-level hardware-accelerated bindings to the ESP3
 - **Description:** Polls the SPI Touch Controller. 
   - `touched` is `true` if a finger/stylus is pressing the screen.
   - `x` and `y` represent pixel coordinates. If `touched` is `false`, `x` and `y` default to 0.
-- **Hidden Exit Trigger:** If a user touches `x >= 200` and `y <= 40` (Top-Right corner), the C++ Kernel will instantly abort the JS Engine and force-close the app to prevent users from getting permanently locked out of the OS. The BOOT button of the LCDwiki ES3C28P and the Guition JC4880P443C does the same at the app's next `System.delay()` or `System.getTouch()`, and ends a WebAssembly app at its next `shouldExit()`.
+- **Hidden Exit Trigger:** If a user touches `x >= 200` and `y <= 40` (Top-Right corner), the C++ Kernel will instantly abort the JS Engine and force-close the app to prevent users from getting permanently locked out of the OS. The BOOT button of the LCDwiki ES3C28P and the Guition JC4880P443C does the same. Both also work while an app waits or only computes. The button ends a WebAssembly app at its next `shouldExit()`.
 
 #### `System.getInfo()`
 - **Returns:** `Object` -> `{ totalRAM: Integer, freeRAM: Integer, minFreeRAM: Integer, maxAllocRAM: Integer, cpuFreqMHz: Integer, chipModel: String, deviceName: String, boardModel: String, chipCores: Integer, chipRevision: Integer, flashSize: Integer, uptimeMs: Integer }`
@@ -320,6 +320,7 @@ KryonOS enables direct hardware control of the ESP32 microcontroller pins via `S
 #### `System.gpio.pinMode(pin, mode)`
 - **Parameters:** `pin` (Integer hardware pin number), `mode` (GPIO Constant)
 - **Description:** Sets the physical electrical state of an ESP32 pin (e.g. setting pin 2 to OUTPUT to drive an LED).
+- **Memory pins:** The pins between the chip and its own flash and PSRAM are refused with a `RangeError`, because the whole system would stop: 26 to 32 on an ESP32-S3 (and 33 to 37 with octal PSRAM), 6 to 11 on an ESP32. `System.gpio.analogWrite()` and `System.pwm` refuse them, too.
 
 #### `System.gpio.digitalWrite(pin, state)`
 - **Parameters:** `pin` (Integer), `state` (HIGH or LOW)
@@ -712,6 +713,8 @@ The `Network` global object provides high-speed, secure HTTP/HTTPS REST communic
 ### 8.2 HTTP / HTTPS REST Requests
 All REST calls support TLS/HTTPS automatically (`setInsecure()` enabled) and yield to the FreeRTOS Task Watchdog Timer (TWDT) to prevent freezes.
 
+`timeoutMs` is how long to wait for the server: for the beginning of its answer, and again when it falls silent in the middle. A request that failed has a negative `status`, and `error` says why.
+
 #### `Network.get(url, [headers], [timeoutMs = 8000], [showDialog = false])`
 - **Returns:** `{ status: Number, body: String, error: String }`
 - **Example:**
@@ -738,7 +741,7 @@ All REST calls support TLS/HTTPS automatically (`setInsecure()` enabled) and yie
 
 ### 8.3 Streaming File Downloads
 #### `Network.downloadFile(url, destPath, [onProgressCallback], [timeoutMs = 15000], [showDialog = false])`
-- **Returns:** `Boolean` (`true` on success)
+- **Returns:** `Boolean` (`true` on success, `false` also when nothing arrives for `timeoutMs`)
 - **Description:** Streams chunks in 1024-byte buffers directly from network to flash storage (`/local/...`) or SD Card (`/sd/...`) without RAM bloat.
 - **Example:**
   ```javascript

@@ -1,5 +1,8 @@
 #include "KryonEmuEngine.h"
 #include "../Hal/Audio/AudioEngine.h"
+#include "../Hal/Graphics/DisplayLock.h"
+#include "../Hal/Graphics/FramePusher.h"
+#include "../Runtime/JSBindings.h"
 #include <esp_heap_caps.h>
 #include "../FileSystem/SDCard.h"
 #include <LittleFS.h>
@@ -128,15 +131,22 @@ static bool fileRemove(const char* rawPath) {
     return LittleFS.remove(p.c_str()) || SD_CARD.remove(p.c_str());
 }
 
+KryonEmuEngine* KryonEmuEngine::s_instance = nullptr;
+
 KryonEmuEngine& KryonEmuEngine::getInstance() {
-#if defined(TARGET_CYD_35C)
-    // Allocate lazily on heap so classic ESP32 DRAM (.dram0.bss) does not overflow
-    static KryonEmuEngine* instance = new KryonEmuEngine();
-    return *instance;
-#else
-    static KryonEmuEngine instance;
-    return instance;
-#endif
+    if (!s_instance) {
+        s_instance = new KryonEmuEngine();
+        s_instance->init(JSBindings::getTFT()); // the display of both runtimes
+    }
+    return *s_instance;
+}
+
+void KryonEmuEngine::release() {
+    if (!s_instance) return;
+    s_instance->unload();
+    if (s_instance->m_emuTaskHandle || s_instance->m_displayTaskHandle) return; // it did not stop in time and still needs the engine
+    delete s_instance;
+    s_instance = nullptr;
 }
 
 KryonEmuEngine::KryonEmuEngine()
@@ -190,6 +200,10 @@ KryonEmuEngine::KryonEmuEngine()
     memset(m_joypadState, 0, sizeof(m_joypadState));
     memset(&m_romInfo, 0, sizeof(m_romInfo));
     memset(&m_gb, 0, sizeof(m_gb));
+    memset(&m_apu, 0, sizeof(m_apu));
+#if !defined(KRYONOS_DISABLE_J2ME)
+    memset(&m_j2meCtx, 0, sizeof(m_j2meCtx));
+#endif
 
     // Classic Game Boy DMG Pea Soup Green Palette (RGB565)
     // 0: lightest (0x9E70), 1: light (0x8648), 2: dark (0x4B68), 3: darkest (0x1A44)
@@ -203,6 +217,9 @@ KryonEmuEngine::KryonEmuEngine()
 
 KryonEmuEngine::~KryonEmuEngine() {
     unload();
+    for (void* buffer : { (void*)m_nativeFb[0], (void*)m_nativeFb[1], (void*)m_stripBuf, (void*)m_scaledLineBuf, (void*)m_audioPcmBuf }) {
+        heap_caps_free(buffer);
+    }
     if (m_stateMutex) {
         vSemaphoreDelete(m_stateMutex);
         m_stateMutex = nullptr;
@@ -545,9 +562,11 @@ void KryonEmuEngine::unload() {
     if (m_j2meActive) {
         m_j2meCtx.stopReq = true;
     }
+#endif
     if (m_state == EMU_STATE_RUNNING || m_state == EMU_STATE_PAUSED) {
-        pause();
+        pause(); // waits until the game has stopped using the display, the sound and its memory
     }
+#if !defined(KRYONOS_DISABLE_J2ME)
     if (m_j2meActive) {
         int timeout = 300;
         while (m_emuTaskHandle && timeout-- > 0) {
@@ -557,6 +576,7 @@ void KryonEmuEngine::unload() {
         m_j2meActive = false;
     }
 #endif
+    DisplayLock::stop();
 
     emuCloseAudioHardware();
 
@@ -588,7 +608,7 @@ void KryonEmuEngine::displayTaskFn(void* param) {
         if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(50)) > 0) {
             if (engine->m_state != EMU_STATE_RUNNING) break;
             engine->m_displayBusy = true;
-            engine->renderFrameToDisplay();
+            engine->showFrameOfGame();
             engine->m_displayBusy = false;
             // Yield >= 2ms to IDLE0 on Core 0 so Task Watchdog & WiFi/system tasks run smoothly
             vTaskDelay(pdMS_TO_TICKS(2));
@@ -633,29 +653,38 @@ void KryonEmuEngine::emuTaskFn(void* param) {
 
 bool KryonEmuEngine::start() {
     if (m_state != EMU_STATE_LOADED && m_state != EMU_STATE_PAUSED) return false;
+    const EmuState before = m_state;
+    DisplayLock::start();
+    FramePusher::wait();
     m_state = EMU_STATE_RUNNING;
     m_displayBusy = false;
+    if (startTasks()) return true;
 
+    Serial.println("[KryonEMU] Too little internal memory for the tasks of the game");
+    pause(); // one of the two may have started: it ends here
+    m_state = before;
+    DisplayLock::stop();
+    return false;
+}
+
+bool KryonEmuEngine::startTasks() {
 #if !defined(KRYONOS_DISABLE_J2ME)
     if (m_j2meActive) {
         m_j2meCtx.stopReq = false;
-        if (!m_emuTaskHandle) {
-            xTaskCreatePinnedToCore(emuTaskFn, "kryonEmuJ2me", 20480, this, 1, &m_emuTaskHandle, 1);
-        }
-        return true;
+        return m_emuTaskHandle ||
+               xTaskCreatePinnedToCore(emuTaskFn, "kryonEmuJ2me", 20480, this, 1, &m_emuTaskHandle, 1) == pdPASS;
     }
 #endif
 
     // Core 0: Asynchronous Internal-SRAM Strip Display Blit Task (priority 1)
-    if (!m_displayTaskHandle) {
-        xTaskCreatePinnedToCore(displayTaskFn, "kryonEmuDisp", 4096, this, 1, &m_displayTaskHandle, 0);
+    if (!m_displayTaskHandle &&
+        xTaskCreatePinnedToCore(displayTaskFn, "kryonEmuDisp", 4096, this, 1, &m_displayTaskHandle, 0) != pdPASS) {
+        return false;
     }
 
     // Core 1: Real-Time Game Boy CPU + APU + I2S Audio Pacing Task (priority 1, shares Core 1 fairly with JS controls)
-    if (!m_emuTaskHandle) {
-        xTaskCreatePinnedToCore(emuTaskFn, "kryonEmu", 6144, this, 1, &m_emuTaskHandle, 1);
-    }
-    return true;
+    return m_emuTaskHandle ||
+           xTaskCreatePinnedToCore(emuTaskFn, "kryonEmu", 6144, this, 1, &m_emuTaskHandle, 1) == pdPASS;
 }
 
 void KryonEmuEngine::pause() {
@@ -743,7 +772,10 @@ bool KryonEmuEngine::stepFrame() {
         if (!m_displayBusy) {
             xTaskNotifyGive(m_displayTaskHandle);
         }
-    } else {
+    } else if (m_emuTaskHandle) {
+        showFrameOfGame();
+    } else { // the app itself runs the game, frame by frame
+        FramePusher::wait();
         renderFrameToDisplay();
     }
 
@@ -752,7 +784,7 @@ bool KryonEmuEngine::stepFrame() {
     if (m_audioPcmBuf) {
         if (!m_muted && m_volume > 0) {
             minigb_apu_audio_callback(&m_apu, m_audioPcmBuf);
-            int32_t vol = (int32_t)m_volume; // 0..100
+            int32_t vol = (int32_t)(m_volume * ::AudioEngine::userLoudness() * 2.56f); // 0..256
             size_t numFrames = m_audioPcmSamples / 2;
             static int32_t s_filter_state = 0;
 
@@ -760,8 +792,8 @@ bool KryonEmuEngine::stepFrame() {
                 int32_t left = m_audioPcmBuf[f * 2];
                 int32_t right = m_audioPcmBuf[f * 2 + 1];
 
-                // Clean mono sum with volume scaling (vol=100 maps to 1.0x, peak ~28640 / 32767 with zero clipping)
-                int32_t rawMono = ((left + right) * vol) / 200;
+                // Clean mono sum with volume scaling (vol=256 maps to 1.0x, peak ~28640 / 32767 with zero clipping)
+                int32_t rawMono = ((left + right) * vol) / 512;
 
                 // Smooth 1st-order IIR low-pass filter (~5.2 kHz cutoff) to eliminate square-wave aliasing rasp
                 s_filter_state = s_filter_state + ((rawMono - s_filter_state) >> 1);
@@ -1002,6 +1034,12 @@ uint8_t KryonEmuEngine::audioRead(uint16_t addr) {
 
 void KryonEmuEngine::audioWrite(uint16_t addr, uint8_t val) {
     minigb_apu_audio_write(&m_apu, addr, val);
+}
+
+void KryonEmuEngine::showFrameOfGame() {
+    if (!DisplayLock::takeForGame()) return;
+    renderFrameToDisplay();
+    DisplayLock::giveFromGame();
 }
 
 void KryonEmuEngine::renderFrameToDisplay() {

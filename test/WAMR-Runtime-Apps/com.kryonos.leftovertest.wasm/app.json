@@ -1,0 +1,11 @@
+{
+  "name": "Leftover Test (WASM)",
+  "packageName": "com.kryonos.leftovertest.wasm",
+  "version": "1.0.0",
+  "author": "KryonOS Team",
+  "description": "Switches Bluetooth and a PWM output on and ends without switching them off.",
+  "type": "Utility",
+  "category": "Diagnostics",
+  "api": 4,
+  "main": "main.wasm"
+}

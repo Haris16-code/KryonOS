@@ -3,18 +3,17 @@
 #include "../../LauncherUI.h"
 #include "../../../Runtime/wamr/WAMRRuntime.h"
 #include "../../../Kernel/Services/IPCManager.h"
+#include "../../../Kernel/Screens.h"
 #include "../../../FileSystem/FileSystem.h"
 #include "../../../Settings/TouchDriver.h"
 #include <SD.h>
 #include <esp_task_wdt.h>
 
-extern int currentState;
-extern int lastState;
 
 void BrowserApp::launch(TFT_eSPI* tft) {
     if (!tft) return;
 
-    currentState = 2; // STATE_RUN_APP
+    currentState = STATE_RUN_APP;
     LauncherUI::freeRenderCache();
 
     tft->fillScreen(TFT_BLACK);
@@ -48,7 +47,7 @@ void BrowserApp::launch(TFT_eSPI* tft) {
             delay(10);
             esp_task_wdt_reset();
         }
-        currentState = 0;
+        currentState = STATE_LAUNCHER;
         lastState = -1;
         return;
     }

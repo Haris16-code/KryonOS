@@ -8,6 +8,11 @@
 #define mbedtls_md5_finish_ret mbedtls_md5_finish
 #endif
 #include <vector>
+#include <functional>
+#include <dirent.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 static SPIClass *sdSPI = nullptr;
 static bool sdMounted = false;
@@ -88,6 +93,22 @@ static fs::FS* getTargetFS(const char* path, String& relPath) {
         relPath = relPath.substring(0, relPath.length() - 1);
     }
     return targetFS;
+}
+
+// The same path for open(), stat() and opendir(), such as "/littlefs/apps/clock". Empty if there is no such drive.
+// Each of these looks for a file once. The Arduino classes look for it again and again: on a JC8048W550C, exists() takes
+// 49 ms for a file that stat() finds in 19 ms, and a small file is read in 69 ms instead of 10 ms.
+static String getMountedPath(const char* path) {
+    String relPath;
+    fs::FS* targetFS = getTargetFS(path, relPath);
+    if (!targetFS || !relPath.startsWith("/")) return "";
+    const String mountPoint = (targetFS == &SD_CARD) ? "/sd" : "/littlefs";
+    return (relPath == "/") ? mountPoint : mountPoint + relPath;
+}
+
+static bool getInfo(const char* path, struct stat& info) {
+    const String mounted = getMountedPath(path);
+    return mounted.length() > 0 && stat(mounted.c_str(), &info) == 0;
 }
 
 bool FileSystem::init() {
@@ -221,41 +242,21 @@ File FileSystem::openFile(const char* path, const char* mode) {
 }
 
 String FileSystem::readTextFile(const char* path) {
-    if (path == nullptr) return "";
-    
-    String relPath;
-    fs::FS* targetFS = getTargetFS(path, relPath);
-    if (!targetFS) return "";
-    
-    File file = targetFS->open(relPath.c_str());
-    if (!file || file.isDirectory()) {
-        return "";
-    }
-    
-    size_t size = file.size();
-    if (size == 0) {
-        file.close();
-        return "";
-    }
-    
+    const String mounted = getMountedPath(path);
+    const int file = (mounted.length() > 0) ? open(mounted.c_str(), O_RDONLY) : -1;
+    if (file < 0) return "";
+
     // Pre-allocate String to prevent massive heap fragmentation
     String content;
-    if (!content.reserve(size)) {
+    const off_t size = lseek(file, 0, SEEK_END);
+    if (size > 0 && !content.reserve(size)) {
         Serial.println("Memory allocation failed for reading file.");
-        file.close();
-        return "";
+    } else if (size > 0 && lseek(file, 0, SEEK_SET) == 0) {
+        char buffer[512];
+        ssize_t bytesRead;
+        while ((bytesRead = read(file, buffer, sizeof(buffer))) > 0) content.concat(buffer, bytesRead);
     }
-    
-    // Read in 512-byte chunks
-    uint8_t buffer[512];
-    while (file.available()) {
-        size_t bytesRead = file.read(buffer, sizeof(buffer));
-        for (size_t i = 0; i < bytesRead; i++) {
-            content += (char)buffer[i];
-        }
-    }
-    
-    file.close();
+    close(file);
     return content;
 }
 
@@ -282,13 +283,8 @@ bool FileSystem::writeTextFile(const char* path, const char* content) {
 }
 
 bool FileSystem::exists(const char* path) {
-    if (path == nullptr) return false;
-    
-    String relPath;
-    fs::FS* targetFS = getTargetFS(path, relPath);
-    if (!targetFS) return false;
-    
-    return targetFS->exists(relPath.c_str());
+    struct stat info;
+    return getInfo(path, info);
 }
 
 bool FileSystem::deleteFile(const char* path) {
@@ -307,69 +303,46 @@ bool FileSystem::formatLittleFS() {
     return LittleFS.format();
 }
 
+// Hands each name in a folder to found(), with true for a folder, until found() returns false
+static void forEachIn(const char* dirPath, const std::function<bool(const char*, bool)>& found) {
+    const String mounted = getMountedPath(dirPath);
+    DIR* dir = (mounted.length() > 0) ? opendir(mounted.c_str()) : nullptr;
+    if (!dir) return;
+    while (struct dirent* entry = readdir(dir)) {
+        if (!found(entry->d_name, entry->d_type == DT_DIR)) break;
+    }
+    closedir(dir);
+}
+
 int FileSystem::listDir(const char* dirPath, String* resultFiles, int maxFiles) {
     if (dirPath == nullptr || resultFiles == nullptr) return 0;
-    
-    String relativePath;
-    fs::FS* targetFS = getTargetFS(dirPath, relativePath);
-    if (!targetFS) return 0;
-    
-    File dir = targetFS->open(relativePath.c_str());
-    if (!dir || !dir.isDirectory()) {
-        return 0;
-    }
 
+    // Return full absolute path e.g. /local/apps/file.js or /sd/apps/file.js
+    String prefix = dirPath;
+    if (!prefix.endsWith("/")) prefix += "/";
     int count = 0;
-    File file = dir.openNextFile();
-    while (file && count < maxFiles) {
-        String name = file.name();
-        if (name.endsWith("/")) name = name.substring(0, name.length() - 1);
-        int lastSlash = name.lastIndexOf('/');
-        if (lastSlash >= 0) name = name.substring(lastSlash + 1);
-        
-        // Return full absolute path e.g. /local/apps/file.js or /sd/apps/file.js
-        String fullPath = String(dirPath);
-        if (!fullPath.endsWith("/")) fullPath += "/";
-        fullPath += name;
-        resultFiles[count++] = fullPath;
-        
-        file = dir.openNextFile();
-    }
+    forEachIn(dirPath, [&](const char* name, bool) {
+        if (count == maxFiles) return false;
+        resultFiles[count++] = prefix + name;
+        return true;
+    });
     return count;
 }
 
 int FileSystem::listDirectory(const char* dirPath, FileEntry* entries, int maxEntries) {
     if (dirPath == nullptr || entries == nullptr) return 0;
-    
-    String relativePath;
-    fs::FS* targetFS = getTargetFS(dirPath, relativePath);
-    if (!targetFS) return 0;
-    
-    File dir = targetFS->open(relativePath.c_str());
-    if (!dir || !dir.isDirectory()) {
-        return 0;
-    }
 
+    String prefix = dirPath;
+    if (!prefix.endsWith("/")) prefix += "/";
     int count = 0;
-    File file = dir.openNextFile();
-    while (file && count < maxEntries) {
-        String baseName = file.name();
-        if (baseName.endsWith("/")) baseName = baseName.substring(0, baseName.length() - 1);
-        int lastSlash = baseName.lastIndexOf('/');
-        if (lastSlash >= 0) baseName = baseName.substring(lastSlash + 1);
-        
-        entries[count].name = baseName;
-        
-        String fullPath = String(dirPath);
-        if (!fullPath.endsWith("/")) fullPath += "/";
-        fullPath += baseName;
-        
-        entries[count].path = fullPath;
-        entries[count].isDir = file.isDirectory();
-        
+    forEachIn(dirPath, [&](const char* name, bool isDir) {
+        if (count == maxEntries) return false;
+        entries[count].name = name;
+        entries[count].path = prefix + name;
+        entries[count].isDir = isDir;
         count++;
-        file = dir.openNextFile();
-    }
+        return true;
+    });
     return count;
 }
 
@@ -683,25 +656,13 @@ bool FileSystem::rmdir(const char* path, bool recursive, int depth) {
 }
 
 bool FileSystem::isDirectory(const char* path) {
-    String relPath;
-    fs::FS* targetFS = getTargetFS(path, relPath);
-    if (!targetFS) return false;
-    File file = targetFS->open(relPath.c_str());
-    if (!file) return false;
-    bool isDir = file.isDirectory();
-    file.close();
-    return isDir;
+    struct stat info;
+    return getInfo(path, info) && S_ISDIR(info.st_mode);
 }
 
 bool FileSystem::isFile(const char* path) {
-    String relPath;
-    fs::FS* targetFS = getTargetFS(path, relPath);
-    if (!targetFS) return false;
-    File file = targetFS->open(relPath.c_str());
-    if (!file) return false;
-    bool isF = !file.isDirectory();
-    file.close();
-    return isF;
+    struct stat info;
+    return getInfo(path, info) && S_ISREG(info.st_mode);
 }
 
 bool FileSystem::appendTextFile(const char* path, const char* content) {
@@ -727,25 +688,13 @@ bool FileSystem::renameFile(const char* pathFrom, const char* pathTo) {
 }
 
 size_t FileSystem::getFileSize(const char* path) {
-    String relPath;
-    fs::FS* targetFS = getTargetFS(path, relPath);
-    if (!targetFS) return 0;
-    File file = targetFS->open(relPath.c_str());
-    if (!file) return 0;
-    size_t size = file.size();
-    file.close();
-    return size;
+    struct stat info;
+    return (getInfo(path, info) && S_ISREG(info.st_mode)) ? info.st_size : 0;
 }
 
 time_t FileSystem::getLastModified(const char* path) {
-    String relPath;
-    fs::FS* targetFS = getTargetFS(path, relPath);
-    if (!targetFS) return 0;
-    File file = targetFS->open(relPath.c_str());
-    if (!file) return 0;
-    time_t mod = file.getLastWrite();
-    file.close();
-    return mod;
+    struct stat info;
+    return getInfo(path, info) ? info.st_mtime : 0;
 }
 
 uint64_t FileSystem::getTotalSpace(const char* drive) {

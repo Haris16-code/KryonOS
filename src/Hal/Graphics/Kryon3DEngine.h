@@ -34,7 +34,9 @@ struct PointLight3D {
 
 class Kryon3DEngine {
 public:
-    static Kryon3DEngine& getInstance();
+    static Kryon3DEngine& getInstance(); // created when an app uses it
+    static bool isUsed() { return s_instance != nullptr; }
+    static void release();               // after the app, with its textures and meshes
 
     void setTarget(TFT_eSprite* sprite, int width, int height);
     void releaseTarget();
@@ -88,6 +90,7 @@ public:
     int getHeight() const { return m_h; }
 
 private:
+    static Kryon3DEngine* s_instance;
     Kryon3DEngine();
     ~Kryon3DEngine();
 

@@ -1,6 +1,7 @@
 #include "AIEngine.h"
 #include "../FileSystem/FileSystem.h"
 #include "../Hal/Boards/Board.h"
+#include "../Hal/Graphics/FramePusher.h"
 #include <esp_heap_caps.h>
 #include <ArduinoJson.h>
 
@@ -39,9 +40,20 @@ AIEngine::~AIEngine() {
     }
 }
 
+AIEngine* AIEngine::s_instance = nullptr;
+
 AIEngine& AIEngine::getInstance() {
-    static AIEngine instance;
-    return instance;
+    if (!s_instance) s_instance = new AIEngine();
+    return *s_instance;
+}
+
+void AIEngine::release() {
+    if (!s_instance) return;
+    s_instance->unload();
+    for (int i = 0; i < 50 && s_instance->m_workerTaskHandle; i++) vTaskDelay(pdMS_TO_TICKS(10));
+    if (s_instance->m_workerTaskHandle) return; // it did not stop in time and still needs the engine
+    delete s_instance;
+    s_instance = nullptr;
 }
 
 bool AIEngine::init() {
@@ -649,6 +661,7 @@ bool AIEngine::blitLastFrame(int x, int y) {
         if (x < 0) x = 0;
         if (y < 0) y = 0;
     }
+    FramePusher::wait();
     tft.pushImage(x, y, w, h, buf);
     return true;
 }
@@ -738,6 +751,7 @@ void AIEngine::poll(duk_context* ctx) {
                     if (drawX < 0) drawX = 0;
                     if (drawY < 0) drawY = 0;
                 }
+                FramePusher::wait();
                 tft.pushImage(drawX, drawY, evt.frame.width, evt.frame.height, (uint16_t*)evt.frame.buffer);
             }
 

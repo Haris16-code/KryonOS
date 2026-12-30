@@ -3,3 +3,4 @@
 emulator-cores
 pull-requests
 pull-requests/
+__pycache__/

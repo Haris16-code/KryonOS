@@ -6,6 +6,7 @@
 #include <TFT_eSPI.h>
 #include <vector>
 #include "KryonEmuTypes.h"
+#include "../Kernel/Core/InternalMemory.h"
 #define PEANUT_GB_HEADER_ONLY 1
 #define ENABLE_SOUND 1
 #include "Cores/GameBoy/peanut_gb.h"
@@ -16,18 +17,18 @@
 
 namespace KryonEmu {
 
-class KryonEmuEngine {
+class KryonEmuEngine : public InInternalMemory {
 public:
-    static KryonEmuEngine& getInstance();
+    static KryonEmuEngine& getInstance(); // creates it: 22 KB, and 13 KB of the internal memory for its buffers
+    static void release();                // the app has ended
 
     // Engine Lifecycle & Cores
-    void init(TFT_eSPI* tft);
     std::vector<const char*> getCores();
     bool getCoreInfo(const char* coreId, CoreInfo& info);
     bool load(const char* coreId, const char* romPath, const char* options = nullptr);
     bool loadBuffer(const char* coreId, const uint8_t* buffer, size_t size, const char* options = nullptr);
     void unload();
-    bool start();
+    bool start(); // false: no game is loaded, or there is too little internal memory for its tasks
     void pause();
     void resume();
     void reset(bool hardReset = false);
@@ -128,9 +129,13 @@ public:
 private:
     KryonEmuEngine();
     ~KryonEmuEngine();
+    void init(TFT_eSPI* tft);
+    static KryonEmuEngine* s_instance;
 
+    bool startTasks();
     void applyCheats();
     void renderFrameToDisplay();
+    void showFrameOfGame();
     void scaleAndBlitScanline(uint8_t line);
     String getSavePath(const char* slotOrPath, const char* ext);
     static void emuTaskFn(void* param);
