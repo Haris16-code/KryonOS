@@ -3195,7 +3195,7 @@ void SettingsUI::scanAndConnectWiFi() {
     WiFi.mode(WIFI_STA);
     WiFi.disconnect();
     delay(50);
-    WiFi.scanNetworks(true); // Async scan
+    WiFiManager::scanNetworks(true); // Async scan
 
     // Animated spinner while scanning
     int spinAngle = 0;

@@ -303,6 +303,13 @@ struct CandidateAP {
     unsigned long lastConnected;
 };
 
+// Listens on every channel for one or two of the beacons that an access point sends ten times a second. WiFi.scanNetworks(async)
+// asks for them, but on the channels 12 to 14 nobody may ask, and version 2 of the Arduino core leaves open how long to listen
+// there: networks were not found, or the search took up to 4.5 s longer.
+int WiFiManager::scanNetworks(bool async) {
+    return WiFi.scanNetworks(async, false, true, 200);
+}
+
 bool WiFiManager::smartAutoConnect() {
     if (!isEnabled() || savedNetworks.empty()) {
         return false;
@@ -313,7 +320,7 @@ bool WiFiManager::smartAutoConnect() {
     WiFi.disconnect();
     vTaskDelay(pdMS_TO_TICKS(100));
 
-    int numScanned = WiFi.scanNetworks(false, false);
+    int numScanned = scanNetworks(false);
     if (numScanned <= 0) {
         Serial.println("[WiFiManager] No APs discovered in scan.");
         currentState = WIFI_STATE_DISCONNECTED;

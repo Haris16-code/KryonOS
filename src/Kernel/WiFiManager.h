@@ -41,6 +41,7 @@ public:
     
     static bool connectTo(const String& ssid, const String& password, uint32_t timeoutMs = 8000);
     static bool smartAutoConnect();
+    static int scanNetworks(bool async); // like WiFi.scanNetworks(async): WiFi.scanComplete() and WiFi.SSID() have the result
     static void backgroundLoop();
 
     static void autoMigrateLegacyCredentials();
