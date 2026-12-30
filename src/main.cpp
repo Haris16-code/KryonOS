@@ -591,6 +591,7 @@ void loop() {
 
 #if defined(KRYONOS_TEST_CONSOLE)
     TestConsole::loop(); // takes the serial port for itself
+    if (const BoardKey key = TestConsole::getKey()) handleHardwareNavigation(key);
 #else
     // Check for Serial Monitor commands (e.g. typing 'cal' triggers fresh calibration)
     if (Serial.available()) {

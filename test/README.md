@@ -29,6 +29,8 @@ These applications utilize the **KryonOS API Level 4** and require **KryonOS v4.
 | Suite | What it checks |
 |---|---|
 | `screens` | Every page of the settings opens, and the BACK button that is drawn on it leads back. On boards with a back button, that button does too, and it ends a JavaScript and a WebAssembly application. |
+| `home` | The pages of the home screen are turned by the arrows, by a finger and by keys. Each is another one and looks as before when it comes back, a page that a finger stops goes on, and the frame of the keys leaves nothing behind. Small apps fill three pages for it and are deleted afterwards. |
+| `keys` | The back key leads from each page of the settings where the BACK button on it leads, and out of the help. The back button closes the list of networks. |
 | `images` | PNG, BMP and JPEG pictures of many kinds and widths are compared pixel by pixel with the same pattern drawn by `fillRect()`: also cut off at the edge of the screen, in a sprite, and with files that are missing or broken. |
 | `installer` | The App Installer replaces an application and a single file from the SD card, an application that is installed again from its own folder stays, its questions can be answered by key, and Help is left with its BACK button. Only with an SD card, of which it uses the folder `board_test` and deletes it afterwards. |
 | `api` | `com.kryonos.apitest` reports no failure. With an SD card it also writes, reads and deletes a file on it. |

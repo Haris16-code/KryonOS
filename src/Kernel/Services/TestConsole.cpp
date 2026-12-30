@@ -17,6 +17,7 @@
 #include "../../Hal/Boards/Board.h"
 #include "../../Hal/Graphics/FramePusher.h"
 #include "../../Runtime/JSBindings.h"
+#include "../../Settings/TouchDriver.h"
 #if defined(BOARD_SOUND_IN_BOARD_LAYER)
 #include <Wire.h>
 #include <driver/i2s.h>
@@ -30,12 +31,14 @@ static const uint32_t ARRIVES_MS = 500;   // a permission question ignores finge
 static const size_t MAX_LINE = 200;
 static const size_t TRANSFER_BLOCK = 64;  // tools/board_test.py has the same number
 
-static uint16_t s_pressX = 0, s_pressY = 0;
+static int s_pressX = 0, s_pressY = 0;
+static int s_pressToX = 0, s_pressToY = 0; // where the finger leaves the screen
 static uint32_t s_pressMs = 0;            // 0: nothing is pressed or about to be
 static uint32_t s_pressAfter = 0, s_pressedAt = 0;
 static bool s_pressBegan = false;
 static String s_line = "";
 static String s_appToRun = "";
+static BoardKey s_key = BOARD_KEY_NONE;
 static String s_number = "";              // of the command being carried out, like "#12 "
 static String s_answeredNumber = "", s_lastAnswer = "";
 static bool s_busy = false;
@@ -63,13 +66,17 @@ static uint8_t *allocate(size_t bytes) {
     return memory ? memory : (uint8_t *)malloc(bytes);
 }
 
-static void press(int x, int y, int ms) {
+static void swipe(int x, int y, int toX, int toY, int ms, uint32_t after = ARRIVES_MS) {
     s_pressX = x;
     s_pressY = y;
-    s_pressAfter = millis() + ARRIVES_MS;
+    s_pressToX = toX;
+    s_pressToY = toY;
+    s_pressAfter = millis() + after;
     s_pressBegan = false;
     s_pressMs = ms;
 }
+
+static void press(int x, int y, int ms, uint32_t after = ARRIVES_MS) { swipe(x, y, x, y, ms, after); }
 
 // ============================================================
 // PRESS A TEXT WHERE IT IS DRAWN
@@ -151,11 +158,15 @@ static bool findText(const String &text, int font, int height, int *centreX, int
 // ============================================================
 // One line for each row, so that a message printed by another task in between does no harm. A row is a list
 // of runs: how many pixels, then their colour, high byte first.
-static void sendScreen(int x, int y, int w, int h) {
+static void clip(int &x, int &y, int &w, int &h) {
     x = constrain(x, 0, tft.width() - 1);
     y = constrain(y, 0, tft.height() - 1);
     w = constrain(w, 1, tft.width() - x);
     h = constrain(h, 1, tft.height() - y);
+}
+
+static void sendScreen(int x, int y, int w, int h) {
+    clip(x, y, w, h);
     std::vector<uint16_t> row(w);
     FramePusher::wait();
     std::vector<uint8_t> runs(w * 3);
@@ -181,6 +192,20 @@ static void sendScreen(int x, int y, int w, int h) {
         sendLine(text.data());
     }
     answer("ok");
+}
+
+// sum <x> <y> <w> <h>: one number for a part of the screen. It is the same again only for the same picture, and much
+// faster than the picture itself.
+static void sumScreen(int x, int y, int w, int h) {
+    clip(x, y, w, h);
+    std::vector<uint16_t> row(w);
+    uint32_t crc = 0;
+    FramePusher::wait();
+    for (int line = 0; line < h; line++) {
+        tft.readRect(x, y + line, w, 1, row.data());
+        crc = esp_rom_crc32_le(crc, (const uint8_t *)row.data(), w * sizeof(uint16_t));
+    }
+    answer("ok " + String(crc));
 }
 
 // ============================================================
@@ -373,16 +398,23 @@ static void command(String line) {
     space = line.indexOf(' ');
     String name = (space < 0) ? line : line.substring(0, space);
     String arguments = (space < 0) ? "" : line.substring(space + 1);
-    int a = 0, b = 0, c = 0, d = 0;
-    int numbers = sscanf(arguments.c_str(), "%d %d %d %d", &a, &b, &c, &d);
+    int a = 0, b = 0, c = 0, d = 0, e = 0;
+    int numbers = sscanf(arguments.c_str(), "%d %d %d %d %d", &a, &b, &c, &d, &e);
 
     if (name == "info") {
         answer("ok KryonOS " KRYONOS_VERSION ", screen " + String(tft.width()) + "x" + String(tft.height()) +
                ", state " + String(currentState) + ", heap " + String(ESP.getFreeHeap()) +
                ", least " + String(ESP.getMinFreeHeap()) + ", psram " + String(ESP.getFreePsram()) + ", up " + String(millis()));
     } else if (name == "tap" && numbers >= 2) {
-        press(a, b, numbers >= 3 ? c : PRESS_MS);
+        press(a, b, numbers >= 3 ? c : PRESS_MS, numbers >= 4 ? d : ARRIVES_MS);
         answer("ok");
+    } else if (name == "swipe" && numbers >= 5) {
+        swipe(a, b, c, d, e);
+        answer("ok");
+    } else if (name == "key") {
+        s_key = arguments == "left" ? BOARD_KEY_LEFT : arguments == "right" ? BOARD_KEY_RIGHT : arguments == "up" ? BOARD_KEY_UP :
+                arguments == "down" ? BOARD_KEY_DOWN : arguments == "back" ? BOARD_KEY_BACK : BOARD_KEY_NONE;
+        answer(s_key == BOARD_KEY_NONE ? "failed: left, right, up, down or back" : "ok");
     } else if ((name == "press" || name == "find") && arguments.length() > 0) {
         int x = 0, y = 0;
         // Font 2 is that of every button, and the home screen has font 1
@@ -394,6 +426,8 @@ static void command(String line) {
     } else if (name == "screen") {
         if (numbers >= 4) sendScreen(a, b, c, d);
         else sendScreen(0, 0, tft.width(), tft.height());
+    } else if (name == "sum" && numbers >= 4) {
+        sumScreen(a, b, c, d);
     } else if (name == "sound" && numbers >= 1) {
         int space = arguments.indexOf(' ');
         sendSound(constrain(a, 100, 5000), space < 0 ? "" : arguments.substring(space + 1));
@@ -438,7 +472,8 @@ static void command(String line) {
         delay(100);
         ESP.restart();
     } else {
-        answer("failed: info, tap <x> <y> [ms], press <text>, find <text>, screen [<x> <y> <w> <h>], run <app folder>, "
+        answer("failed: info, tap <x> <y> [ms [after]], swipe <x> <y> <to x> <to y> <ms>, press <text>, find <text>, "
+               "key <left|right|up|down|back>, screen [<x> <y> <w> <h>], sum <x> <y> <w> <h>, run <app folder>, "
                "back [ms], volume [0 to 100], sound <ms> [tone <frequency> <ms> | notification | <file>], "
                "permissions <package> [<name>,<name> | none], receive <path> <size>, send <path>, check <path>, delete <path>, wifi, reboot");
     }
@@ -477,9 +512,16 @@ bool TestConsole::getTouch(uint16_t *x, uint16_t *y) {
         s_pressMs = 0;
         return false;
     }
-    *x = s_pressX;
-    *y = s_pressY;
+    const int gone = millis() - s_pressedAt;
+    *x = s_pressX + (s_pressToX - s_pressX) * gone / (int)s_pressMs;
+    *y = s_pressY + (s_pressToY - s_pressY) * gone / (int)s_pressMs;
     return true;
+}
+
+BoardKey TestConsole::getKey() {
+    const BoardKey key = s_key;
+    s_key = BOARD_KEY_NONE;
+    return key;
 }
 
 void TestConsole::reportFinger(uint16_t x, uint16_t y) {
@@ -506,6 +548,7 @@ void TestConsole::loop() {
     }
     String mainFile = FileSystem::parseJsonValue(FileSystem::readTextFile((folder + "app.json").c_str()), "main");
     HarixKernel::runFile((folder + (mainFile.length() > 0 ? mainFile : String("main.js"))).c_str());
+    TouchDriver::waitForRelease(); // as the home screen does: the touch that ended the app must not open another one
     sendLine("[TEST] app ended\n");
     currentState = STATE_LAUNCHER;
     lastState = -1; // it did not see the change, and would not draw the home screen again

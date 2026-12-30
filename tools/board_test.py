@@ -10,6 +10,8 @@ what passed. The board needs an image with the test console, see test/README.md.
 
 Suites (all of them when none is named):
     screens     opens every page of the settings and leaves it with the button that is drawn on it
+    home        the pages of the home screen, by finger and by keys, with enough apps for some pages
+    keys        the back key leads from each page of the settings where the BACK button on it leads
     images      com.kryonos.imagetest: every picture is compared pixel by pixel with the same pattern
     installer   the App Installer replaces apps and single files, and loses none
     api         com.kryonos.apitest
@@ -313,6 +315,65 @@ def wrong_pixels(picture, reference, tolerance):
 # ----------------------------------------------------------------------------
 # SUITES
 # ----------------------------------------------------------------------------
+def suite_home(board, report, save):
+    """Turns the pages of the home screen in every way. Small apps fill some more pages for it."""
+    TOP, DOCK, APPS = 28, 24, 34  # the bars of the home screen, as in LauncherUI.cpp, and enough apps for three pages
+    left, right, middle = 20, board.width - 20, board.height // 2
+
+    def page():
+        return board.ask(f"sum 0 {TOP} {board.width} {board.height - TOP - DOCK}")
+
+    def after(command):
+        """The page that is shown after a command, when nothing moves any more."""
+        board.ask(command)
+        time.sleep(1.4)
+        return page()
+
+    def arrow(x):
+        return f"tap {x} {board.height - DOCK // 2} 80"
+
+    def folder(i):
+        return f"/local/apps/com.kryonos.page{i:02}"
+
+    try:
+        for i in range(APPS):
+            board.put(json.dumps({"name": f"Page {i:02}", "version": "1.0", "main": "main.js", "package": f"com.kryonos.page{i:02}"}).encode(),
+                      folder(i) + "/app.json")
+        board.restart()
+        time.sleep(1)
+        pages = [page()]
+        while len(pages) < 9 and (following := after(arrow(right))) != pages[-1]:
+            pages.append(following)
+        report(len(pages) >= 3 and len(set(pages)) == len(pages), "Every page is another one", f"{len(pages)} pages")
+        back = [after(arrow(left)) for _ in pages[1:]]
+        report(back == pages[-2::-1], "Turned back, each page looks as before",
+               " ".join("same" if a == b else "different" for a, b in zip(back, pages[-2::-1])))
+        moved = [after(f"swipe {right} {middle} {left} {middle} 400"), after(f"swipe {left} {middle} {right} {middle} 400")]
+        report(moved == [pages[1], pages[0]], "A finger moves the pages")
+        report(after(f"swipe {left} {middle} {right} {middle} 400") == pages[0], "There is nothing before the first page")
+
+        board.ask(arrow(right) + " 0")
+        time.sleep(0.12)  # the page is on its way when the next finger comes, on a place without an icon
+        report(after(f"tap {board.width // 2} {TOP + 1} 40 0") == pages[1], "A page that a finger stops goes on afterwards")
+        after(arrow(left))
+
+        once, moved = after("key right"), [after("key right"), after("key left"), after("key left")]
+        report(moved[1] == once and len({once, *moved, pages[0]}) == 4, "The keys move a frame that leaves nothing behind")
+        for _ in range(5):  # no screen has more rows
+            framed = after("key down")
+        report(framed != pages[1] and [after(arrow(left)), after(arrow(right))] == pages[:2], "They turn the page, too, and a finger takes the frame away")
+
+        after(arrow(left))
+        board.press("Settings", 5)
+        time.sleep(0.5)
+        board.press("EXIT", 5)
+        time.sleep(1)
+        report(page() == pages[0], "After the settings it is as before")
+    finally:
+        for i in range(APPS):
+            board.ask("delete " + folder(i))
+
+
 def suite_images(board, report, save):
     board.run("com.kryonos.imagetest")
     pages, last = 0, None
@@ -761,6 +822,76 @@ def suite_screens(board, report, save):
             board.restart()
 
 
+def suite_keys(board, report, save):
+    """The back key has to lead from each page of the settings where the BACK button on it leads, and out of the help."""
+    low = board.height < 280
+    pages = [(page,) for page in (("Keyboard Light", "Battery & Power", "Time & Region", "About Device", "Backup & Restore", "System Updates")
+                                  if low else ("Keyboard", "Battery", "Time", "About", "Backup", "Updates"))]
+    pages += [("Permissions Mgr" if low else "Permissions",), ("Connections",), ("Connections", "WiFi Settings"),
+              ("Connections", "Bluetooth Settings"), ("Connections", "GPS Location Services"),
+              ("Connections", "WiFi Settings", "Saved (" if low else "Saved Networks ("),
+              ("Manage Apps" if low else "Apps",), ("Manage Apps" if low else "Apps", "Manage Apps"),
+              ("Manage Apps" if low else "Apps", "Default apps > Home app")]
+
+    def after(command, seconds=20):
+        """The page that is shown after it, or None if the board could not do it"""
+        before, end = board.state(), time.time() + seconds
+        while board.ask(command) is None:  # the page may still be drawing
+            if time.time() > end:
+                return None
+        for _ in range(8):
+            time.sleep(0.2)
+            if board.state() != before:
+                break
+        time.sleep(0.3)
+        return board.state()
+
+    def walk(page):
+        """Opens it from the home screen. Returns whether it is there."""
+        for _ in range(4):
+            if board.state() == 0:
+                break
+            after("key back")
+        else:
+            board.restart()
+        return after("press Settings") and all(after("press " + text, 6) for text in page)
+
+    board.restart()
+    for page in pages:
+        led = []
+        for way in "press BACK", "key back":
+            if not walk(page):
+                break
+            led.append((board.state(), after(way)))
+        if len(led) < 2:
+            print(f"        {' > '.join(page)}: cannot be opened at the moment")
+            continue
+        report(led[0] == led[1] and led[0][0] != led[0][1], " > ".join(page),
+               "" if led[0] == led[1] else f"from {led[0][0]} the button leads to {led[0][1]}, the key to {led[1][1]}")
+
+    board.restart()  # the help has pages inside of it: Enter leads to a text in three steps, the back key home in four
+    page = after("press Help")
+    for _ in range(3):
+        after("key enter")
+    text = page and board.state() == page and board.ask("find DN") is not None and board.ask("find SEL") is None
+    for _ in range(4):
+        after("key back")
+    report(text and board.state() == 0, "Help: Enter leads to a text, and the back key home",
+           "" if text and board.state() == 0 else "the back key does not lead out" if text else "there is no text")
+
+    # A search for networks ends in a list that stays until somebody closes it. The key of the console does not reach it
+    if board.ask("back 1") is None:
+        return
+    board.ask("light 5")  # the radio and a bright display together need more than some USB hubs give
+    if not (walk(("Connections", "WiFi Settings")) and board.press("Scan Nearby") and board.wait_for_text("Select Network", 20)):
+        print("        The list of networks: there is none at the moment")
+        return
+    page = board.state()
+    board.ask("back")
+    time.sleep(1)
+    report(board.state() == page and board.ask("find Select Network") is None, "The back button closes the list of networks")
+
+
 def loudness(samples):
     middle = sum(samples) / len(samples)
     return math.sqrt(sum((s - middle) ** 2 for s in samples) / len(samples))
@@ -844,6 +975,8 @@ def suite_sound(board, report, save):
 
 # Each with the test apps that it needs
 SUITES = {"screens": (suite_screens, "com.kryonos.permissiontest", "com.kryonos.benchmark.wasm"),
+          "home": (suite_home,),
+          "keys": (suite_keys,),
           "images": (suite_images, "com.kryonos.imagetest"),
           "installer": (suite_installer, "com.kryonos.imagetest"),
           "api": (suite_api, "com.kryonos.apitest"),
