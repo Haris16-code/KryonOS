@@ -390,7 +390,7 @@ static constexpr Screen SCREENS[] = { // constexpr: it stays in the flash
     {STATE_SETTINGS_BATTERY, true, STATE_SETTINGS, SettingsUI::drawBattery, SettingsUI::handleBatteryTouch},
     {STATE_SETTINGS_APPS, false, STATE_SETTINGS, SettingsUI::drawApps, SettingsUI::handleAppsTouch},
     {STATE_SETTINGS_MANAGE_APPS, false, NO_PARENT, SettingsUI::drawManageApps, SettingsUI::handleManageAppsTouch, SettingsUI::handleManageAppsKey,
-        SettingsUI::handleManageAppsTouchMove, SettingsUI::handleManageAppsTouchRelease},
+        SettingsUI::handleManageAppsTouchMove, SettingsUI::handleManageAppsTouchRelease, SettingsUI::closeManageApps},
     {STATE_SETTINGS_DEFAULT_HOME, false, STATE_SETTINGS_APPS, SettingsUI::drawDefaultHome, SettingsUI::handleDefaultHomeTouch},
     {STATE_SETTINGS_PERMISSIONS, false, STATE_SETTINGS, SettingsUI::drawPermissions, SettingsUI::handlePermissionsTouch,
         nullptr, nullptr, nullptr, SettingsUI::closePermissions},

@@ -1834,7 +1834,10 @@ void SettingsUI::handleAboutTouch(uint16_t x, uint16_t y) {
 // MANAGE APPS MENU
 // ----------------------------------------------------
 
-static FileEntry appEntries[50];
+// The list is there while this page is open. It has room for MAX_LISTED_APPS.
+struct ListedApp { FileEntry file; String name; };
+static const int MAX_LISTED_APPS = 50;
+static ListedApp* s_listedApps = nullptr;
 static int totalApps = -1;
 static int appScroll = 0;
 static int appSelected = -1;
@@ -1866,7 +1869,6 @@ static void saveAppInstallPreference() {
     }
 }
 
-static String s_appDisplayNames[50];
 static bool   s_maFullRedraw = true;
 static int    s_maTouchStartY = -1;
 static int    s_maTouchStartScroll = 0;
@@ -1894,12 +1896,13 @@ void SettingsUI::drawManageApps() {
         loadAppInstallPreference();
         totalApps = 0;
         const char* appDirs[2] = { "/local/apps/", "/sd/apps/" };
-        FileEntry* rawEntries = new FileEntry[50];
+        if (!s_listedApps) s_listedApps = new ListedApp[MAX_LISTED_APPS];
+        FileEntry* rawEntries = new FileEntry[MAX_LISTED_APPS];
         if (rawEntries) {
             for (int d = 0; d < 2; d++) {
                 if (!FileSystem::exists(appDirs[d])) continue;
-                int rawCount = FileSystem::listDirectory(appDirs[d], rawEntries, 50);
-                for (int i = 0; i < rawCount && totalApps < 50; i++) {
+                int rawCount = FileSystem::listDirectory(appDirs[d], rawEntries, MAX_LISTED_APPS);
+                for (int i = 0; i < rawCount && totalApps < MAX_LISTED_APPS; i++) {
                     if (rawEntries[i].isDir) {
                         String baseDir = rawEntries[i].path;
                         if (!baseDir.endsWith("/")) baseDir += "/";
@@ -1927,18 +1930,14 @@ void SettingsUI::drawManageApps() {
                             continue;
                         }
 
-                        appEntries[totalApps] = rawEntries[i];
-                        s_appDisplayNames[totalApps] = parsedName;
-                        totalApps++;
+                        s_listedApps[totalApps++] = {rawEntries[i], parsedName};
                     } else {
                         String lowerName = rawEntries[i].name;
                         lowerName.toLowerCase();
                         if (!lowerName.endsWith(".js") && !lowerName.endsWith(".wasm") && !lowerName.endsWith(".aot")) {
                             continue;
                         }
-                        appEntries[totalApps] = rawEntries[i];
-                        s_appDisplayNames[totalApps] = rawEntries[i].name;
-                        totalApps++;
+                        s_listedApps[totalApps++] = {rawEntries[i], rawEntries[i].name};
                     }
                 }
             }
@@ -2007,7 +2006,7 @@ void SettingsUI::drawManageApps() {
             int listIndex = appScroll + i;
             if (listIndex >= totalApps) break;
 
-            FileEntry& entry = appEntries[listIndex];
+            FileEntry& entry = s_listedApps[listIndex].file;
             int yPos = startY + i * itemH;
             bool isSel = (listIndex == appSelected);
             uint16_t cardBg = isSel ? 0x1925 : 0x0841;
@@ -2016,8 +2015,7 @@ void SettingsUI::drawManageApps() {
             tftInstance->fillRoundRect(9, yPos + 1, cardW, itemH - 3, 5, cardBg);
             tftInstance->drawRoundRect(9, yPos + 1, cardW, itemH - 3, 5, cardBd);
 
-            String displayName = (listIndex < 50 && s_appDisplayNames[listIndex].length() > 0)
-                                 ? s_appDisplayNames[listIndex] : entry.name;
+            String displayName = s_listedApps[listIndex].name;
             int maxChars = max(14, (cardW - 60) / 8);
             if ((int)displayName.length() > maxChars) {
                 displayName = displayName.substring(0, maxChars - 2) + "..";
@@ -2051,7 +2049,7 @@ void SettingsUI::drawManageApps() {
 
     // Draw Pop-Up Menu
     if (appMenuOpen && appSelected != -1) {
-        FileEntry sel = appEntries[appSelected];
+        FileEntry sel = s_listedApps[appSelected].file;
         bool isSD = sel.path.startsWith("/sd");
 
         int modalW = min(220, sw - 30);
@@ -2107,7 +2105,7 @@ void SettingsUI::handleManageAppsTouch(uint16_t x, uint16_t y) {
         int bH = 28;
 
         if (x >= bX && x <= bX + bW) {
-            FileEntry sel = appEntries[appSelected];
+            FileEntry sel = s_listedApps[appSelected].file;
             bool isSD = sel.path.startsWith("/sd");
             
             if (y >= b1Y && y <= b1Y + bH) {
@@ -2213,14 +2211,17 @@ void SettingsUI::handleManageAppsTouch(uint16_t x, uint16_t y) {
     }
 
     // Bottom Nav: BACK
-    if (y >= footerY) {
-        totalApps = -1; // Reset state for next visit
-        appScroll = 0;
-        appSelected = -1;
-        appMenuOpen = false;
-        s_maFullRedraw = true;
-        currentState = STATE_SETTINGS_APPS;
-    }
+    if (y >= footerY) currentState = STATE_SETTINGS_APPS;
+}
+
+void SettingsUI::closeManageApps() {
+    delete[] s_listedApps;
+    s_listedApps = nullptr;
+    totalApps = -1;
+    appScroll = 0;
+    appSelected = -1;
+    appMenuOpen = false;
+    s_maFullRedraw = true;
 }
 
 void SettingsUI::handleManageAppsTouchMove(uint16_t x, uint16_t y) {
@@ -2327,11 +2328,6 @@ void SettingsUI::handleManageAppsKey(uint8_t bk) {
             drawManageApps();
         }
     } else if (bk == BOARD_KEY_ESC || bk == BOARD_KEY_BACK || bk == BOARD_KEY_DEL) {
-        totalApps = -1;
-        appScroll = 0;
-        appSelected = -1;
-        appMenuOpen = false;
-        s_maFullRedraw = true;
         currentState = STATE_SETTINGS_APPS;
     }
 }
@@ -2397,7 +2393,6 @@ void SettingsUI::handleAppsTouch(uint16_t x, uint16_t y) {
         tftInstance->setTextColor(TFT_LIGHTGREY, 0x10A3);
         tftInstance->drawString("Scanning SD & LittleFS", sw / 2, sh / 2 + 14, 1);
 
-        totalApps = -1;
         currentState = STATE_SETTINGS_MANAGE_APPS;
         return;
     }
