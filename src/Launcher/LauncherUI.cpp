@@ -35,13 +35,10 @@ bool LauncherUI::needsRescan = true;
 // ============================================================================
 // Responsive Grid Metrics & PSRAM Sprite / 32-Slot LRU Icon Cache
 // ============================================================================
-static TFT_eSprite* s_gridSprite = nullptr;
-static uint16_t*    s_gridBuf = nullptr;
-static TFT_eSprite* s_pageSpr[2] = { nullptr, nullptr };
-static uint16_t*    s_pageBuf[2] = { nullptr, nullptr };
-static int          s_pageCachePage[2] = { -1, -1 };
-static int          s_pageCacheSel[2] = { -1, -1 };
-static bool         s_pageCacheShowSel[2] = { false, false };
+// The page that is shown and its neighbours, each as a picture. They go to the display side by side, as they are.
+static constexpr int PAGE_PICTURES = 3;
+static TFT_eSprite* s_pagePicture[PAGE_PICTURES] = { nullptr, nullptr, nullptr };
+static int          s_pageInPicture[PAGE_PICTURES] = { -1, -1, -1 }; // -1: none
 
 static float    s_gridAnimX = 0.0f;
 static float    s_animStartX = 0.0f;
@@ -121,7 +118,7 @@ static GridMetrics computeMetrics(TFT_eSPI* tft) {
     m.cellW = (m.sw - 12) / m.cols;
     m.cellH = max(m.iconSize + 18, availH / m.rows);
     m.gridStartX = (m.sw - m.cols * m.cellW) / 2;
-    m.gridStartY = 4; // relative to s_gridSprite (starts at y = topBarH)
+    m.gridStartY = 4; // relative to the page's picture, which starts at y = topBarH
     return m;
 }
 
@@ -349,22 +346,13 @@ void LauncherUI::init(TFT_eSPI *tft) {
 }
 
 void LauncherUI::freeRenderCache() {
-    if (s_gridSprite) {
-        s_gridSprite->deleteSprite();
-        delete s_gridSprite;
-        s_gridSprite = nullptr;
-        s_gridBuf = nullptr;
-    }
-    for (int i = 0; i < 2; i++) {
-        if (s_pageSpr[i]) {
-            s_pageSpr[i]->deleteSprite();
-            delete s_pageSpr[i];
-            s_pageSpr[i] = nullptr;
-            s_pageBuf[i] = nullptr;
+    for (int i = 0; i < PAGE_PICTURES; i++) {
+        if (s_pagePicture[i]) {
+            s_pagePicture[i]->deleteSprite();
+            delete s_pagePicture[i];
+            s_pagePicture[i] = nullptr;
         }
-        s_pageCachePage[i] = -1;
-        s_pageCacheSel[i] = -1;
-        s_pageCacheShowSel[i] = false;
+        s_pageInPicture[i] = -1;
     }
     for (int i = 0; i < ICON_CACHE_SLOTS; i++) {
         if (s_iconCache[i].pixels) {
@@ -381,8 +369,7 @@ void LauncherUI::scanLocalApps() {
     for (int i = 0; i < ICON_CACHE_SLOTS; i++) {
         s_iconCache[i].itemIdx = -1;
     }
-    s_pageCachePage[0] = -1;
-    s_pageCachePage[1] = -1;
+    for (int& page : s_pageInPicture) page = -1;
 
     const char* appDirs[] = { "/local/apps/", "/sd/apps/" };
     for (int d = 0; d < 2; d++) {
@@ -728,33 +715,48 @@ void LauncherUI::drawGridPage(TFT_eSprite* spr, uint16_t* sprBuf, int sprW, int 
     }
 }
 
-static int ensurePageSprite(TFT_eSPI* tft, int page, int gridW, int gridH, int currentPg, int selIdx) {
-    (void)selIdx;
-    for (int i = 0; i < 2; i++) {
-        if (s_pageSpr[i] && s_pageBuf[i] && s_pageCachePage[i] == page) {
-            return i;
-        }
+static bool createPagePicture(TFT_eSPI* tft, int index, int width, int height) {
+    TFT_eSprite* picture = new TFT_eSprite(tft);
+    picture->setColorDepth(16);
+    if (!picture->createSprite(width, height)) {
+        delete picture;
+        return false;
+    }
+    s_pagePicture[index] = picture;
+    return true;
+}
+
+// The picture of a page. A page without one is drawn into an empty one, or else over the page that is farthest from
+// what is shown now, so that turning pages never draws over one that is still to be seen.
+static TFT_eSprite* pagePicture(TFT_eSPI* tft, const GridMetrics& m, int page) {
+    for (int i = 0; i < PAGE_PICTURES; i++) {
+        if (s_pagePicture[i] && s_pageInPicture[i] == page) return s_pagePicture[i];
     }
 
-    int slot = (s_pageCachePage[0] == currentPg && s_pageCachePage[1] != currentPg) ? 1 : 0;
-    if (!s_pageSpr[slot]) {
-        s_pageSpr[slot] = new TFT_eSprite(tft);
-        if (!s_pageSpr[slot]) return -1;
-        s_pageSpr[slot]->setColorDepth(16);
-        s_pageBuf[slot] = (uint16_t*)s_pageSpr[slot]->createSprite(gridW, gridH);
-        if (!s_pageBuf[slot]) {
-            delete s_pageSpr[slot];
-            s_pageSpr[slot] = nullptr;
-            return -1;
+    const int gridH = m.sh - m.topBarH - m.dockH;
+    int chosen = -1;
+    for (int i = 0; i < PAGE_PICTURES && chosen < 0; i++) {
+        const bool empty = s_pagePicture[i] ? s_pageInPicture[i] < 0 : createPagePicture(tft, i, m.sw, gridH);
+        if (empty) chosen = i;
+    }
+    if (chosen < 0) {
+        const float shown = -s_gridAnimX / (float)m.sw; // 0.5: half of the first page and half of the second one
+        float farthest = -1.0f;
+        for (int i = 0; i < PAGE_PICTURES; i++) {
+            if (!s_pagePicture[i]) continue; // there was no memory for it
+            const float distance = fabsf((float)s_pageInPicture[i] - shown);
+            if (distance <= farthest) continue;
+            farthest = distance;
+            chosen = i;
         }
     }
+    if (chosen < 0) return nullptr;
 
-    s_pageSpr[slot]->fillSprite(0x0821);
-    LauncherUI::drawGridPage(s_pageSpr[slot], s_pageBuf[slot], gridW, gridH, page);
-    s_pageCachePage[slot] = page;
-    s_pageCacheShowSel[slot] = s_showSelector;
-    s_pageCacheSel[slot] = -1;
-    return slot;
+    TFT_eSprite* picture = s_pagePicture[chosen];
+    picture->fillSprite(0x0821);
+    LauncherUI::drawGridPage(picture, (uint16_t*)picture->getPointer(), m.sw, gridH, page);
+    s_pageInPicture[chosen] = page;
+    return picture;
 }
 
 static void drawFooterBar(TFT_eSPI* tft, const GridMetrics& m, int curPage, int totalPages) {
@@ -898,90 +900,31 @@ void LauncherUI::drawGridFrame(bool drawTopBar, bool drawDock) {
     }
     return;
 #endif
-    if (!s_gridSprite) {
-        s_gridSprite = new TFT_eSprite(tftInstance);
-        if (s_gridSprite) {
-            s_gridSprite->setColorDepth(16);
-            s_gridBuf = (uint16_t*)s_gridSprite->createSprite(m.sw, gridH);
-            if (!s_gridBuf) {
-                delete s_gridSprite;
-                s_gridSprite = nullptr;
-            }
-        }
-    }
-
-    // Static fast path: push cached page sprite directly (or composite selection border in RAM)
-    if (!s_isDragging && fabsf(s_gridAnimX - (float)(-currentPage * m.sw)) < 0.5f) {
-        int slot = ensurePageSprite(tftInstance, currentPage, m.sw, gridH, currentPage, selectedIndex);
-        if (slot >= 0) {
-            tftInstance->resetViewport();
-            tftInstance->setSwapBytes(false);
-            if (s_showSelector && s_gridSprite && s_gridBuf && s_pageBuf[slot]) {
-                int localSlot = selectedIndex - currentPage * m.perPage;
-                memcpy(s_gridBuf, s_pageBuf[slot], (size_t)m.sw * gridH * sizeof(uint16_t));
-                if (localSlot >= 0 && localSlot < m.perPage) {
-                    int col = localSlot % m.cols;
-                    int row = localSlot / m.cols;
-                    int cellX = m.gridStartX + col * m.cellW;
-                    int cellY = m.gridStartY + row * m.cellH;
-                    s_gridSprite->drawRoundRect(cellX + 2, cellY + 1, m.cellW - 4, m.cellH - 3, 8, TFT_CYAN);
-                    s_gridSprite->drawRoundRect(cellX + 3, cellY + 2, m.cellW - 6, m.cellH - 5, 7, TFT_CYAN);
-                }
-                s_gridSprite->pushSprite(0, m.topBarH);
-            } else {
-                s_pageSpr[slot]->pushSprite(0, m.topBarH);
-            }
-            return;
-        }
-    }
-
-    if (!s_gridSprite || !s_gridBuf) return;
-
-    int offsetPx = (int)roundf(s_gridAnimX);
-    int leftPage = (int)floorf(-s_gridAnimX / (float)m.sw);
-    int p0 = max(0, leftPage);
-    int p1 = min(totalPages - 1, leftPage + 1);
-
-    int slot0 = ensurePageSprite(tftInstance, p0, m.sw, gridH, currentPage, selectedIndex);
-    int slot1 = (p1 != p0) ? ensurePageSprite(tftInstance, p1, m.sw, gridH, currentPage, selectedIndex) : -1;
-
-    const uint16_t bgSwapped = (uint16_t)((0x0821 >> 8) | (0x0821 << 8));
-    bool needFill = (offsetPx > 0) || (offsetPx + totalPages * m.sw < m.sw);
-
-    for (int y = 0; y < gridH; y++) {
-        uint16_t* dstRow = s_gridBuf + y * m.sw;
-        if (needFill) {
-            for (int x = 0; x < m.sw; x++) dstRow[x] = bgSwapped;
-        }
-        if (slot0 >= 0) {
-            int dx0 = offsetPx + p0 * m.sw;
-            int cStart = max(0, dx0);
-            int cEnd = min(m.sw, dx0 + m.sw);
-            if (cEnd > cStart) {
-                int sStart = cStart - dx0;
-                memcpy(dstRow + cStart, s_pageBuf[slot0] + y * m.sw + sStart, (size_t)(cEnd - cStart) * 2);
-            }
-        }
-        if (slot1 >= 0) {
-            int dx1 = offsetPx + p1 * m.sw;
-            int cStart = max(0, dx1);
-            int cEnd = min(m.sw, dx1 + m.sw);
-            if (cEnd > cStart) {
-                int sStart = cStart - dx1;
-                memcpy(dstRow + cStart, s_pageBuf[slot1] + y * m.sw + sStart, (size_t)(cEnd - cStart) * 2);
-            }
-        }
-    }
-
+    const int offset = (int)roundf(s_gridAnimX);
+    const int end = offset + totalPages * m.sw;
     tftInstance->resetViewport();
     tftInstance->setSwapBytes(false);
-    s_gridSprite->pushSprite(0, m.topBarH);
+    for (int page = max(0, -offset / m.sw); page < totalPages && offset + page * m.sw < m.sw; page++) {
+        TFT_eSprite* picture = pagePicture(tftInstance, m, page);
+        if (picture) picture->pushSprite(offset + page * m.sw, m.topBarH);
+    }
+
+    // Beside the first and the last page, while a finger pulls them away from the edge
+    if (offset > 0) tftInstance->fillRect(0, m.topBarH, offset, gridH, 0x0821);
+    if (end < m.sw) tftInstance->fillRect(end, m.topBarH, m.sw - end, gridH, 0x0821);
+
+    // The frame around the icon that the keys have chosen, while no page moves
+    const int localSlot = selectedIndex - currentPage * m.perPage;
+    if (s_showSelector && offset == -currentPage * m.sw && localSlot >= 0 && localSlot < m.perPage) {
+        int cellX = m.gridStartX + (localSlot % m.cols) * m.cellW;
+        int cellY = m.topBarH + m.gridStartY + (localSlot / m.cols) * m.cellH;
+        tftInstance->drawRoundRect(cellX + 2, cellY + 1, m.cellW - 4, m.cellH - 3, 8, TFT_CYAN);
+        tftInstance->drawRoundRect(cellX + 3, cellY + 2, m.cellW - 6, m.cellH - 5, 7, TFT_CYAN);
+    }
 }
 
 static void startPageAnimation(int targetPage, int sw, int totalPages, TFT_eSPI* tft, const GridMetrics& m) {
-    // Pre-render target page before starting the animation timer so frame 1 doesn't stall
-    int gridH = m.sh - m.topBarH - m.dockH;
-    ensurePageSprite(tft, targetPage, sw, gridH, targetPage, 0);
+    pagePicture(tft, m, targetPage); // before the clock starts, so that the first step does not wait for it
     s_animStartX = s_gridAnimX;
     s_animTargetX = -(float)(targetPage * sw);
     s_animStartMs = millis();
@@ -999,8 +942,7 @@ void LauncherUI::draw() {
     }
 
     s_showSelector = false;
-    s_pageCachePage[0] = -1;
-    s_pageCachePage[1] = -1;
+    for (int& page : s_pageInPicture) page = -1;
 
     int totalItems = SYS_APP_COUNT + appCount;
     int totalPages = max(1, (totalItems + m.perPage - 1) / m.perPage);
@@ -1022,12 +964,8 @@ void LauncherUI::draw() {
 
     drawGridFrame(true, true);
 
-    // Pre-render next page into second PSRAM sprite slot so the first swipe is 100% smooth
-    if (totalPages > 1) {
-        int nextPg = (currentPage + 1 < totalPages) ? (currentPage + 1) : 0;
-        int gridH = m.sh - m.topBarH - m.dockH;
-        ensurePageSprite(tftInstance, nextPg, m.sw, gridH, currentPage, selectedIndex);
-    }
+    // The next page, so that it is there when somebody turns to it
+    if (currentPage + 1 < totalPages) pagePicture(tftInstance, m, currentPage + 1);
 }
 
 void LauncherUI::tickAnimation() {
