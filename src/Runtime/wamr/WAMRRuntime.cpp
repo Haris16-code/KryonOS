@@ -308,6 +308,7 @@ static void launchWamrThread(WAMRRunArgs& args) {
         pthread_join(tid, nullptr);
     } else {
         Serial.println("[WAMRRuntime] Failed to create pthread for WAMR!");
+        ErrorPage::showOutOfMemory(args.tft);
     }
 }
 
