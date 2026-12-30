@@ -322,6 +322,13 @@ int WiFiManager::scanNetworks(bool async) {
     return WiFi.scanNetworks(async, false, true, 200);
 }
 
+// WiFi.encryptionType() alone is not enough: the hotspot of a Linux computer offers WPA, WPA2 and WPA3 together, and version 2 of
+// the Arduino core calls that an open network. It does know the cipher, and an open network has none.
+bool WiFiManager::isOpenNetwork(int index) {
+    const wifi_ap_record_t* network = (const wifi_ap_record_t*)WiFi.getScanInfoByIndex(index);
+    return network && network->authmode == WIFI_AUTH_OPEN && network->pairwise_cipher == WIFI_CIPHER_TYPE_NONE;
+}
+
 bool WiFiManager::smartAutoConnect() {
     if (!isEnabled() || savedNetworks.empty()) {
         return false;

@@ -3282,7 +3282,7 @@ void SettingsUI::scanAndConnectWiFi() {
             if (isSaved) {
                 tftInstance->setTextColor(TFT_CYAN, 0x18C3);
                 tftInstance->drawString("SAVED", sw - 55, yPos + 6, 2);
-            } else if (WiFi.encryptionType(i) == WIFI_AUTH_OPEN) {
+            } else if (WiFiManager::isOpenNetwork(i)) {
                 tftInstance->setTextColor(TFT_GREEN, TFT_DARKGREY);
                 tftInstance->drawString("OPEN", sw - 50, yPos + 6, 2);
             } else {
@@ -3356,7 +3356,7 @@ void SettingsUI::scanAndConnectWiFi() {
                 }
             }
 
-            if (password.length() == 0 && WiFi.encryptionType(tappedIndex) != WIFI_AUTH_OPEN) {
+            if (password.length() == 0 && !WiFiManager::isOpenNetwork(tappedIndex)) {
                 // Ask for password
                 String promptMsg = "Password for " + selectedSSID;
                 password = MyKeyboard::getString("", promptMsg, 64);
