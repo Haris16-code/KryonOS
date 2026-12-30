@@ -44,11 +44,16 @@ void WiFiManager::init() {
     smartAutoConnect();
 }
 
+// The file is looked for only once, because loop() asks this on every pass
+static int8_t s_enabled = -1;
+
 bool WiFiManager::isEnabled() {
-    return !FileSystem::exists("/local/nowifi.txt");
+    if (s_enabled < 0) s_enabled = FileSystem::exists("/local/nowifi.txt") ? 0 : 1;
+    return s_enabled == 1;
 }
 
 void WiFiManager::setEnabled(bool enable) {
+    s_enabled = enable ? 1 : 0;
     if (enable) {
         if (FileSystem::exists("/local/nowifi.txt")) {
             FileSystem::deleteFile("/local/nowifi.txt");
@@ -436,9 +441,12 @@ void WiFiManager::backgroundLoop() {
                 }
             }
         } else {
-            // Connected with valid IP: if user has enabled Web Server and it's not yet started, launch it
-            if (FileSystem::exists("/local/web_on.txt") && !WebManager::isServerRunning()) {
-                WebManager::startServer();
+            // Connected with valid IP: if user has enabled Web Server and it's not yet started, launch it.
+            // Once a second is enough, because looking for a file takes longer than the rest of loop()
+            static unsigned long lastLook = 0;
+            if (!WebManager::isServerRunning() && millis() - lastLook > 1000) {
+                lastLook = millis();
+                if (FileSystem::exists("/local/web_on.txt")) WebManager::startServer();
             }
         }
     }
