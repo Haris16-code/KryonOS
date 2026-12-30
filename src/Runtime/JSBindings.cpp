@@ -2407,12 +2407,12 @@ duk_ret_t JSBindings::js_ws_destructor(duk_context *ctx) {
 
     if (ws) {
         for (auto it = g_activeWebSockets.begin(); it != g_activeWebSockets.end(); ++it) {
-            if (*it == ws) {
+            if (*it == ws) { // otherwise cleanup() has deleted it already, when the app ended
                 g_activeWebSockets.erase(it);
+                delete ws;
                 break;
             }
         }
-        delete ws;
         duk_del_prop_string(ctx, 0, "\xFF\xFFws_ptr");
     }
     return 0;

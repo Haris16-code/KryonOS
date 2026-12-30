@@ -1,5 +1,6 @@
 #include "WebSocketClient.h"
 #include "../Kernel/Core/HarixKernel.h"
+#include "../Kernel/WiFiManager.h"
 #include <esp_task_wdt.h>
 
 JSWebSocket::JSWebSocket(const String& rawUrl, const String& rawProtocol, const String& extraHeaders) 
@@ -37,6 +38,18 @@ JSWebSocket::JSWebSocket(const String& rawUrl, const String& rawProtocol, const 
     client.onEvent([this](WStype_t type, uint8_t * payload, size_t length) {
         this->onSocketEvent(type, payload, length);
     });
+
+    if (!WiFiManager::startTcpIp()) {
+        readyState = 3; // CLOSED
+        WSEvent ev;
+        ev.type = 3;
+        ev.closeCode = 1006;
+        ev.closeReason = "Out of memory";
+        ev.wasClean = false;
+        ev.isBinary = false;
+        eventQueue.push(ev);
+        return;
+    }
 
     // Native C++ 20-second ping/pong keepalive
     client.enableHeartbeat(20000, 3000, 2);

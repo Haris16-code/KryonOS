@@ -6,6 +6,8 @@
 #include "../Hal/Bluetooth/BluetoothEngine.h"
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
+#include <esp_heap_caps.h>
+#include <esp_netif.h>
 #include <esp_task_wdt.h>
 #include <esp_wifi.h>
 #include <lwip/dns.h>
@@ -65,6 +67,16 @@ void WiFiManager::setEnabled(bool enable) {
 bool WiFiManager::isConnected() {
     if (!isEnabled()) return false;
     return (WiFi.status() == WL_CONNECTED && WiFi.localIP() != IPAddress(0, 0, 0, 0));
+}
+
+// The first use of WiFi starts TCP/IP. A socket that is opened before stops the whole system, and one that is opened after
+// a start without enough internal memory waits for ever: the task that should answer does not exist.
+bool WiFiManager::startTcpIp() {
+    static const size_t TASK_BYTES = 8192; // with some room for the first socket
+    static bool started = false;
+    if (!started && heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < TASK_BYTES) return false;
+    started = esp_netif_init() == ESP_OK;
+    return started;
 }
 
 bool WiFiManager::hasInternet() {
