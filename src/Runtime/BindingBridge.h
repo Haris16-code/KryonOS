@@ -48,6 +48,16 @@ inline int32_t wamr_write_bytes(wasm_exec_env_t exec_env, uint32_t buf_offset, u
     return (int32_t)copyLen;
 }
 
+// A number far outside of the display, like the result of a division by zero, would keep the display library busy for
+// minutes. So the drawing functions of both runtimes take none beyond this.
+static const int32_t FARTHEST_COORDINATE = 32767;
+
+template <typename... Numbers>
+inline void limitCoordinates(Numbers&... numbers) {
+    const int32_t limited[] = {(numbers = constrain(numbers, -FARTHEST_COORDINATE, FARTHEST_COORDINATE))...};
+    (void)limited;
+}
+
 // ============================================================================
 // Single-Source Dual-Runtime Binding Macros (Duktape JS + WAMR)
 // Write a C++ function once in NativeAPI, then use KRYON_DUAL_FN_* to

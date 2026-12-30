@@ -1,4 +1,5 @@
 #include "JSBindings.h"
+#include "BindingBridge.h"
 #include "NetworkClient.h"
 #include "WebSocketClient.h"
 #include "HTTPServerEngine.h"
@@ -1015,18 +1016,21 @@ static inline int jsPhysH() {
 }
 
 static inline int scaleX(int x) {
+    limitCoordinates(x);
     if (s_jsNativeRes) return x;
     int pw = jsPhysW();
     return (pw == JS_LOGICAL_W) ? x : (x * pw + (JS_LOGICAL_W / 2)) / JS_LOGICAL_W;
 }
 
 static inline int scaleY(int y) {
+    limitCoordinates(y);
     if (s_jsNativeRes) return y;
     int ph = jsPhysH();
     return (ph == JS_LOGICAL_H) ? y : (y * ph + (JS_LOGICAL_H / 2)) / JS_LOGICAL_H;
 }
 
 static inline int scaleW(int x, int w) {
+    limitCoordinates(x, w);
     if (w <= 0) return 0;
     if (s_jsNativeRes) return w;
     int pw = jsPhysW();
@@ -1036,6 +1040,7 @@ static inline int scaleW(int x, int w) {
 }
 
 static inline int scaleH(int y, int h) {
+    limitCoordinates(y, h);
     if (h <= 0) return 0;
     if (s_jsNativeRes) return h;
     int ph = jsPhysH();
@@ -1045,6 +1050,7 @@ static inline int scaleH(int y, int h) {
 }
 
 static inline int scaleR(int r) {
+    limitCoordinates(r);
     if (r <= 0) return 0;
     if (s_jsNativeRes) return r;
     int pw = jsPhysW();
@@ -1057,6 +1063,7 @@ static inline int scaleR(int r) {
 }
 
 static inline int scaleCornerR(int r) {
+    limitCoordinates(r);
     if (r <= 0) return 0;
     if (s_jsNativeRes) return r;
     int pw = jsPhysW();
