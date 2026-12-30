@@ -4,7 +4,6 @@
 #include "../../Keyboard/MyKeyboard.h"
 #include "../../Hal/Boards/Board.h"
 #include "../../Hal/Graphics/FramePusher.h"
-#include <esp_heap_caps.h>
 #include <esp_task_wdt.h>
 #include <algorithm>
 
@@ -311,13 +310,7 @@ String FilePickerDialog::show(TFT_eSPI* tft, const FilePickerOptions& options) {
     int itemsPerPage = (listBottom - listTop) / rowStep;
     if (itemsPerPage < 4) itemsPerPage = 4;
 
-    // 1. Screen Snapshot in PSRAM
-    size_t snapSize = 240 * 320 * sizeof(uint16_t);
-    uint16_t* bgSnapshot = (uint16_t*)heap_caps_malloc(snapSize, MALLOC_CAP_SPIRAM);
-    // If PSRAM snapshot buffer is available, capture LCD pixels if driver supports readRect
-    // Otherwise it will be cleanly invalidated upon return
-
-    // 2. Initialize Directory State
+    // 1. Initialize Directory State
     String currentPath = options.startPath;
     if (currentPath.length() == 0) currentPath = "/local";
     if (!currentPath.startsWith("/")) currentPath = "/" + currentPath;
@@ -361,7 +354,7 @@ String FilePickerDialog::show(TFT_eSPI* tft, const FilePickerOptions& options) {
         openFolder(toCard ? "/sd" : "/local");
     };
 
-    // 3. Modal FreeRTOS Loop
+    // 2. Modal FreeRTOS Loop
     while (isOpen) {
         esp_task_wdt_reset();
 
@@ -489,12 +482,6 @@ String FilePickerDialog::show(TFT_eSPI* tft, const FilePickerOptions& options) {
         }
 
         delay(20);
-    }
-
-    // 4. Clean up snapshot buffer
-    if (bgSnapshot) {
-        heap_caps_free(bgSnapshot);
-        bgSnapshot = nullptr;
     }
 
     TouchDriver::waitForRelease();
