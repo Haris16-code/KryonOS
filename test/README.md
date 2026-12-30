@@ -46,6 +46,7 @@ These applications utilize the **KryonOS API Level 4** and require **KryonOS v4.
 | `leftovers` | An application switches Bluetooth and a PWM output on, creates a texture and ends: all of it is off and its memory free again. So is the memory of a 3D picture after the back button. |
 | `bluetooth` | Bluetooth is switched on and off in the settings four times and gives its memory back each time. Without enough memory it stays off, and it can be switched on when the memory is there again. |
 | `webassembly` | KryonBench 3D runs to its end as `.wasm` and as `.aot`. Where the compiled one is for another processor, or needs more fast memory than the board has free, the `.wasm` beside it runs. |
+| `mistakes` | `com.kryonos.mistaketest` does what goes wrong in applications: absurd numbers in every drawing function, pins that do not exist or belong to the memory, calls within calls without an end, waits and loops that never end, more memory than there is, sockets before WiFi was ever on. The system goes on after each of them. A WebAssembly application and a game are started while nearly no internal memory is free, and both have to say so. The back button closes the file dialog, the keyboard and a permission request, and not the application behind them. |
 
 Keep your fingers off the screen meanwhile: the board also reacts to them. The tool prints a note when it sees one.
 

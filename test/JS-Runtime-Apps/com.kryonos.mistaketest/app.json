@@ -1,0 +1,12 @@
+{
+  "name": "Mistake Test",
+  "packageName": "com.kryonos.mistaketest",
+  "version": "1.0.0",
+  "author": "KryonOS Team",
+  "description": "Does what goes wrong in apps: absurd numbers, pins that do not exist, endless waits, too much memory.",
+  "type": "Utility",
+  "category": "Diagnostics",
+  "api": 4,
+  "permissions": ["location"],
+  "main": "main.js"
+}

@@ -27,6 +27,7 @@ Suites (all of them when none is named):
     bluetooth   switched on and off in the settings again and again, and once without enough memory
     leftovers   com.kryonos.leftovertest.wasm: what an app has switched on is off when it has ended
     webassembly com.kryonos.benchmark.wasm and .aot run to their end
+    mistakes    com.kryonos.mistaketest: absurd numbers, wrong pins, endless waits and too little memory do not stop the system
 
 The exit code is 0 when everything passed. Needs pyserial.
 """
@@ -1144,6 +1145,171 @@ def suite_sound(board, report, save):
     print(f"        the microphone hears the tone: {100 * purity(middle, 3000, rate):.0f} % of a level of {loudness(middle):.0f}")
 
 
+def suite_mistakes(board, report, save):
+    """What goes wrong in an app has to end in an error or in nothing, but never in a system that stands still. Each part is a
+    start of the app. If one fails, the board is restarted for the next one."""
+    APP = "com.kryonos.mistaketest"
+    LONGEST = 1500  # ms for one drawing function with an absurd number
+    MARGIN = 4096   # bytes that may stay taken, as after any app
+
+    def start(part):
+        board.copy(part.encode(), f"/local/apps/{APP}/part.txt")
+        board.ask(f"run /local/apps/{APP}")
+
+    def said(pattern, seconds):
+        return board.wait_for(r"\[MistakeTest\] " + pattern, seconds)
+
+    def ended(seconds=5):
+        return board.wait_for(r"\[TEST\] app ended", seconds) is not None
+
+    def numbers():
+        start("numbers")
+        name = "nothing"
+        while match := said(r"(?:draws (\w+)|longest (\d+) ms, (\w+))", 20):
+            if match[2]:
+                return int(match[2]) <= LONGEST and ended(), f"{match[2]} ms at most, in {match[3]}()"
+            name = match[1]
+        return False, f"{name}() does not come back"
+
+    def depths():
+        start("depths")
+        name = "nothing"
+        while match := said(r"(?:tries (\w+)|depths (\d+), errors (\d+))", 60):
+            if match[2]:
+                return match[2] == match[3] and ended(), f"{match[3]} of {match[2]} end in an error"
+            name = match[1]
+        return False, f"it does not come back from {name}"
+
+    def pins():
+        start("pins")
+        match = said(r"pins (\d+), taken (.*)", 10)
+        return bool(match) and match[2] == "none" and ended(), f"{match[1]} pins, taken: {match[2]}" if match else "no answer"
+
+    def left(part):
+        start(part)
+        if not said("waits", 10):
+            return False, "the app does not start"
+        time.sleep(1)
+        if board.ask("back 300") is None:  # the corner is for boards without that button
+            board.ask(f"tap {board.width - 15} 15 300")
+        return ended(), ""
+
+    def memory():
+        def free():
+            return int(re.search(r"heap (\d+)", board.ask("info"))[1])
+        start("nothing")  # the first app after a start may leave something behind for good. That is not meant here
+        said("no such part", 10)
+        ended()
+        time.sleep(1)
+        before = free()
+        start("memory")
+        if not board.wait_for("OUT OF MEMORY", 120):
+            return False, "no message"
+        time.sleep(1)
+        board.ask(f"tap {board.width - 20} 15")  # the X of the message
+        if not ended():
+            return False, "the message does not close"
+        time.sleep(1)
+        after = free()
+        return after > before - MARGIN, f"{before} bytes before, {after} after"
+
+    def little_memory(app, bytes_left, held=0):
+        """Starts an app while only that much internal memory is free, as with WiFi and Bluetooth in use. If asked for,
+        the back button is still held for that many ms"""
+        too_much = int(re.search(r"heap (\d+)", board.ask("info"))[1]) - bytes_left
+        if board.ask(f"take {too_much}") is None:
+            raise BoardError(f"{too_much} bytes cannot be taken away")
+        if held:
+            board.ask(f"back {held}")
+        board.ask(f"run /local/apps/{app}")
+
+    def task():
+        little_memory("com.kryonos.frametest.wasm", 16000)
+        refused = board.wait_for("Failed to create pthread", 5)
+        time.sleep(1)
+        message = board.state() == 2  # it stays until somebody closes it
+        board.ask("take 0")
+        if not refused:
+            return False, "the app has started"
+        if not message:
+            return False, "no message"
+        board.ask(f"tap {board.width - 20} 15")
+        return ended(), ""
+
+    def held():
+        if board.ask("back 1") is None:
+            return None, "no back button on this board"
+        little_memory("com.kryonos.frametest.wasm", 16000, held=1500)
+        refused = board.wait_for("Failed to create pthread", 5)
+        time.sleep(2.5)
+        message = board.state() == 2
+        board.ask("take 0")
+        if not refused:
+            return False, "the app has started"
+        if not message:
+            return False, "it closes the message"
+        board.ask("back")
+        return ended(), ""
+
+    def game():
+        little_memory("com.kryonos.emulatortest", 8000)
+        match = board.wait_for(r'\[EmulatorTest\] .*"started":(\w+)', 15)
+        board.ask("take 0")
+        time.sleep(1)
+        if board.state() == 2:
+            board.ask(f"tap {board.width // 2} {board.height // 2}")  # ends the game, and the app with it
+        return bool(match) and match[1] == "false", f"started: {match[1]}" if match else "no answer"
+
+    def network():
+        start("network")
+        match = said(r"server (\w+)", 20)
+        return bool(match) and match[1] == "true" and ended(), "" if match else "no answer"
+
+    def dialog(part, expected):
+        start(part)
+        if not said("asks", 10):
+            return False, "the app does not start"
+        time.sleep(1.2)
+        if board.ask("back 250") is None:
+            return None, "no back button on this board"
+        answer = said("answer (.*)", 5)
+        if not answer:
+            return False, "it stays open"
+        if not said("goes on", 5):
+            return False, "the app behind it ends, too"
+        return answer[1] == expected and ended(), f"the answer is {answer[1]}"
+
+    board.restart()
+    board.ask(f"permissions {APP} none")
+    for what, check in (("Drawing with absurd numbers", numbers), ("Pins that an app cannot have", pins),
+                        ("Calls within calls without an end", depths),
+                        ("An endless delay() can be left", lambda: left("delay")),
+                        ("An endless delayMicroseconds() can be left", lambda: left("delayMicroseconds")),
+                        ("An app that only waits can be left", lambda: left("loop")),
+                        ("An app that only computes can be left", lambda: left("compute")),
+                        ("An app that catches every error can be left", lambda: left("computeAndCatch")),
+                        ("An app that takes all the memory ends with a message", memory),
+                        ("A WebAssembly app without memory for its task says so", task),
+                        ("A back button that is still held does not close that message", held),
+                        ("A game without memory for its tasks is not started", game),
+                        ("A server and a WebSocket before WiFi was ever on", network),
+                        ("The back button closes the file dialog", lambda: dialog("file", "null")),
+                        ("The back button closes the keyboard", lambda: dialog("text", '"kept"')),
+                        ('The back button means "Deny"', lambda: dialog("permission", '"denied"'))):
+        try:
+            good, details = check()
+        except BoardError as error:
+            good, details = False, str(error)
+        if good is None:
+            print(f"        {what}: {details}")
+        else:
+            report(bool(good), what, details)
+        if not good:
+            time.sleep(5)  # it may be restarting already
+            board.restart()
+        time.sleep(1)
+
+
 # Each with the test apps that it needs
 SUITES = {"screens": (suite_screens, "com.kryonos.permissiontest", "com.kryonos.benchmark.wasm"),
           "home": (suite_home,),
@@ -1162,7 +1328,8 @@ SUITES = {"screens": (suite_screens, "com.kryonos.permissiontest", "com.kryonos.
           "frames": (suite_frames, "com.kryonos.frametest", "com.kryonos.frametest.wasm"),
           "bluetooth": (suite_bluetooth,),
           "leftovers": (suite_leftovers, "com.kryonos.leftovertest.wasm", "com.kryonos.cube3d"),
-          "webassembly": (suite_webassembly, "com.kryonos.benchmark.wasm", "com.kryonos.benchmark.aot")}
+          "webassembly": (suite_webassembly, "com.kryonos.benchmark.wasm", "com.kryonos.benchmark.aot"),
+          "mistakes": (suite_mistakes, "com.kryonos.mistaketest", "com.kryonos.frametest.wasm", "com.kryonos.emulatortest")}
 
 
 def main():
