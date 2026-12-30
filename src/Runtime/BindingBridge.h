@@ -48,6 +48,9 @@ inline int32_t wamr_write_bytes(wasm_exec_env_t exec_env, uint32_t buf_offset, u
     return (int32_t)copyLen;
 }
 
+// delayMicroseconds() keeps the processor busy, and nothing can end it. Longer waits have to be left to delay().
+static const int32_t LONGEST_BUSY_WAIT_US = 16383;
+
 // A number far outside of the display, like the result of a division by zero, would keep the display library busy for
 // minutes. So the drawing functions of both runtimes take none beyond this.
 static const int32_t FARTHEST_COORDINATE = 32767;

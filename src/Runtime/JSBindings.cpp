@@ -1731,6 +1731,10 @@ static void drawJsExitOverlay(TFT_eSPI* tft) {
     tft->setTextDatum(prevDatum);
 }
 
+static bool isExitCorner(int x, int y) {
+    return x >= jsPhysW() - 40 && y <= 40; // top right
+}
+
 duk_ret_t JSBindings::js_getTouch(duk_context *ctx) {
     uint16_t rawX = 0, rawY = 0;
     bool touched = false;
@@ -1743,7 +1747,7 @@ duk_ret_t JSBindings::js_getTouch(duk_context *ctx) {
         int ph = jsPhysH();
         
         // Hidden OS Exit Button (Top Right Corner: 40x40 area)
-        if (touched && (int)rawX >= (pw - 40) && (int)rawY <= 40) {
+        if (touched && isExitCorner(rawX, rawY)) {
             s_jsExitOverlayUntil = 0;
             duk_error(ctx, DUK_ERR_ERROR, "OS_EXIT");
             return 0; // Unreachable, but good practice
@@ -1804,10 +1808,28 @@ duk_ret_t JSBindings::js_micros(duk_context *ctx) {
     return 1;
 }
 
+// Waits as long as the app wants. The back button and the exit corner end the app meanwhile: an app that never asks for a
+// touch could not be left on a board without that button.
+static void waitUnlessLeft(duk_context *ctx, TFT_eSPI *tft, int ms) {
+    static const uint32_t LOOK_EVERY_MS = 100;
+    static uint32_t lastLook = 0;
+    const uint32_t start = millis(), wanted = max(ms, 0);
+    uint32_t waited = 0;
+    do {
+        NotificationManager::wait(tft, min(wanted - waited, LOOK_EVERY_MS));
+        bool left = isBackButtonPressed();
+        if (!left && tft && millis() - lastLook >= LOOK_EVERY_MS) {
+            lastLook = millis();
+            uint16_t x = 0, y = 0;
+            left = TouchDriver::getTouch(&x, &y) && isExitCorner(x, y);
+        }
+        if (left) duk_error(ctx, DUK_ERR_ERROR, "OS_EXIT");
+        waited = millis() - start;
+    } while (waited < wanted);
+}
+
 duk_ret_t JSBindings::js_delay(duk_context *ctx) {
-    int ms = duk_require_int(ctx, 0);
-    NotificationManager::wait(tftInstance, (ms > 0 && ms < 30000) ? ms : 0); // Safety cap at 30 seconds
-    if (isBackButtonPressed()) duk_error(ctx, DUK_ERR_ERROR, "OS_EXIT");
+    waitUnlessLeft(ctx, tftInstance, duk_require_int(ctx, 0));
 
     // High-performance conditional polling: only poll subsystems if they are active
     if (!g_activeWebSockets.empty()) {
@@ -1839,10 +1861,12 @@ duk_ret_t JSBindings::js_delay(duk_context *ctx) {
 }
 
 duk_ret_t JSBindings::js_delayMicroseconds(duk_context *ctx) {
-    int us = duk_require_int(ctx, 0);
-    if (us > 0) {
-        delayMicroseconds(us);
-    }
+    const int us = duk_require_int(ctx, 0);
+    if (us <= 0) return 0;
+    const uint32_t start = micros();
+    if (us > LONGEST_BUSY_WAIT_US) waitUnlessLeft(ctx, tftInstance, us / 1000 - 1);
+    const uint32_t waited = micros() - start;
+    if (waited < (uint32_t)us) delayMicroseconds(us - waited);
     return 0;
 }
 

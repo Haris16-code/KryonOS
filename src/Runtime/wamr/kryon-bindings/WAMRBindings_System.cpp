@@ -55,7 +55,12 @@ static void w_delay(wasm_exec_env_t env, uint32_t ms) {
         }
     }
 }
-static void w_delayMicroseconds(wasm_exec_env_t env, uint32_t us) { (void)env; delayMicroseconds(us); }
+static void w_delayMicroseconds(wasm_exec_env_t env, uint32_t us) {
+    const uint32_t start = micros();
+    if (us > LONGEST_BUSY_WAIT_US) w_delay(env, us / 1000 - 1);
+    const uint32_t waited = micros() - start;
+    if (waited < us) delayMicroseconds(us - waited);
+}
 static int32_t w_shouldExit(wasm_exec_env_t env) { (void)env; return WAMRRuntime::shouldExit() ? 1 : 0; }
 static void w_exit(wasm_exec_env_t env) {
     WAMRRuntime::requestProgrammaticExit();

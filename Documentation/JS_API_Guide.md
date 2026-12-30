@@ -71,7 +71,7 @@ The `System` object provides low-level hardware-accelerated bindings to the ESP3
 #### `System.delay(ms)`
 - **Parameters:** `ms` (Integer) - The amount of milliseconds to pause execution.
 - **Returns:** `undefined`
-- **Description:** Pauses JavaScript execution. **CRITICAL:** This function commands the C++ kernel to perform Garbage Collection in the background. If you have an infinite `while(true)` loop, you MUST include a `System.delay(10)` call to prevent the OS from crashing due to heap exhaustion.
+- **Description:** Pauses JavaScript execution. The back button and the exit corner (top right) end the app meanwhile. **CRITICAL:** This function commands the C++ kernel to perform Garbage Collection in the background. If you have an infinite `while(true)` loop, you MUST include a `System.delay(10)` call to prevent the OS from crashing due to heap exhaustion.
 
 #### `System.delayMicroseconds(us)`
 - **Parameters:** `us` (Integer) - The amount of microseconds to pause execution.
