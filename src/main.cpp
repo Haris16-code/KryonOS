@@ -152,15 +152,12 @@ void setup() {
     
     // Initialize Web Manager (Only if not disabled)
     TLSHelper::begin();
+    bool wifiConnected = false;
     if (!FileSystem::exists("/local/nowifi.txt")) {
         tft.fillScreen(TFT_BLACK);
         tft.drawString("Connecting WiFi...", bootCX, bootCY, 2);
         Serial.println("DEBUG: Starting WebManager...");
-        if (WebManager::init()) {
-            tft.drawString("WiFi Connected!", bootCX, bootCY - 20, 2);
-            tft.drawString(WebManager::getIPAddress(), bootCX, bootCY + 20, 2);
-            delay(2000);
-        }
+        wifiConnected = WebManager::init();
         Serial.println("DEBUG: WebManager initialized.");
     } else {
         Serial.println("DEBUG: WebManager Disabled by user (RAM Mode).");
@@ -192,6 +189,7 @@ void setup() {
     Serial.println("DEBUG: Scanning Local Apps...");
     tft.fillScreen(TFT_BLACK);
     tft.setTextDatum(MC_DATUM);
+    if (wifiConnected) tft.drawString("WiFi Connected! " + WebManager::getIPAddress(), bootCX, bootCY - 26, 2);
     tft.drawString("Loading Apps...", bootCX, bootCY, 2);
     tft.drawRect(bootCX - 102, bootCY + 30, 204, 14, TFT_WHITE); // Loading bar outline centered
     LauncherUI::scanLocalApps();
