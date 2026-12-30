@@ -23,6 +23,7 @@ Suites (all of them when none is named):
     benchmark   com.kryonos.benchmark, only reports the scores
     emulator    com.kryonos.emulatortest: a game's speed, also while the app draws, its sound, and a tone after it
     frames      com.kryonos.frametest and its .wasm twin: whole frames as fast as they go, and what is drawn right after one
+    leftovers   com.kryonos.leftovertest.wasm: what an app has switched on is off when it has ended
     webassembly com.kryonos.benchmark.wasm and .aot run to their end
 
 The exit code is 0 when everything passed. Needs pyserial.
@@ -765,6 +766,59 @@ def suite_frames(board, report, save):
         report(bool(board.wait_for(r"\[TEST\] app ended", 10)), "It ends")
 
 
+def suite_leftovers(board, report, save):
+    """An app switches Bluetooth and a PWM output on, creates a texture and ends. Afterwards both have to be off, and the
+    place of the texture and the memory free. So has the memory of a 3D picture whose app is ended by the back button."""
+    MARGIN = 4096  # what may stay taken, as after any app
+
+    def memory(kind="heap"):
+        return int(re.search(kind + r" (\d+)", board.ask("info"))[1])
+
+    board.restart()
+    time.sleep(1)
+    before = memory("psram")
+    board.ask("run /local/apps/com.kryonos.cube3d")
+    time.sleep(3)
+    during = memory("psram") if before else 0
+    if not before:
+        print("        no PSRAM for a 3D picture")
+    elif board.send("back 500") and board.wait_for(r"\[TEST\] app ended", 5):
+        time.sleep(1)
+        after = memory("psram")
+        report(after > before - 32768, "The memory of a 3D picture is free after its app", f"{before} bytes before, {during} meanwhile, {after} after")
+    else:
+        print("        no back button on this board")
+
+    def ran(what):
+        """What the app says about Bluetooth, the output, and the number of textures"""
+        match = board.wait_for(rf"\[LeftoverTest\] {what} (\d) (\d) (\d)", 20)
+        return (match[1] == "1", match[2] == "1", int(match[3])) if match else (None, None, None)
+
+    app = "com.kryonos.leftovertest.wasm"
+    board.run(app)
+    if ran("found")[:2] != (False, False):  # from before. Then the app only switches them off
+        board.run(app)
+    on = ran("on")
+    if on[0] is None:
+        return report(False, "Bluetooth and a PWM output", "the app does not switch them on")
+    board.wait_for(r"\[TEST\] app ended", 20)
+    time.sleep(1)
+    after = memory()
+    board.ask(f"run /local/apps/{app}")  # without a restart
+    found = ran("found")
+    board.wait_for(r"\[TEST\] app ended", 20)
+    time.sleep(1)
+    if on[0]:
+        report(found[0] is False, "Bluetooth is off after the app that has switched it on")
+    if on[1]:
+        report(found[1] is False, "The PWM output is off after it")
+    report(found[2] == 0, "The place of its texture is free again")
+    board.restart()
+    time.sleep(1)
+    fresh = memory()
+    report(after > fresh - MARGIN, "Its memory is free again", f"{fresh} bytes after a start, {after} after the app")
+
+
 def suite_webassembly(board, report, save):
     """The same benchmark twice. Compiled for another processor, or too large for this board, it is its .wasm that runs."""
     for app, what in (("com.kryonos.benchmark.wasm", "KryonBench 3D as .wasm"),
@@ -1013,6 +1067,7 @@ SUITES = {"screens": (suite_screens, "com.kryonos.permissiontest", "com.kryonos.
           "benchmark": (suite_benchmark, "com.kryonos.benchmark"),
           "emulator": (suite_emulator, "com.kryonos.emulatortest"),
           "frames": (suite_frames, "com.kryonos.frametest", "com.kryonos.frametest.wasm"),
+          "leftovers": (suite_leftovers, "com.kryonos.leftovertest.wasm", "com.kryonos.cube3d"),
           "webassembly": (suite_webassembly, "com.kryonos.benchmark.wasm", "com.kryonos.benchmark.aot")}
 
 
